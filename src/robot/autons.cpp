@@ -13,15 +13,6 @@ using namespace FBLIB;
 
 namespace {
 
-// MCL ignores sensor rays that cross these lines during the left-side
-// routes, so readings only come from walls on the robot's side
-const std::vector<MclTracking::LineObstacle> leftAutonObstacles = {
-    {{-72.0f, 72.0f}, {32.0f, -32.0f}},
-    {{32.0f, 32.0f}, {-72.0f, -72.0f}},
-    {{32.0f, -32.0f}, {32.0f, -72.0f}},
-    {{32.0f, 32.0f}, {32.0f, 72.0f}},
-};
-
 // A preview only needs the path, so it skips the waits
 void wait(uint32_t ms) {
     if (!chassis.isDryRun()) pros::delay(ms);
@@ -51,25 +42,10 @@ void startLocalization(const Pose& start, const std::vector<MclTracking::LineObs
                        int wallSensor) {
     chassis.setPose(start);
     if (chassis.isDryRun()) return;  // the preview simulates from `start`
-    if (wallSensor >= 0) resetFromSensor(wallSensor);
+    // Also re-centres MCL's particles and the RCL estimate on the result
+    if (wallSensor >= 0) chassis.resetFromSensor(wallSensor);
     chassis.mcl().setObstacles(mclObstacles);
     chassis.mcl().startTracking();
-}
-
-bool resetFromSensor(int slot) {
-    if (chassis.isDryRun()) return false;  // real sensors, simulated pose
-    const Pose pose = chassis.getPose();
-    chassis.rcl().updateSensorPoses(pose);
-    const auto [axis, value] = chassis.rcl().getBotCoordFromSensor(slot);
-    // setPosition() also moves MCL's particles and the RCL estimate
-    if (axis == CoordType::X) {
-        chassis.setPosition(value, pose.y);
-    } else if (axis == CoordType::Y) {
-        chassis.setPosition(pose.x, value);
-    } else {
-        return false;
-    }
-    return true;
 }
 
 void startAutonomous() {

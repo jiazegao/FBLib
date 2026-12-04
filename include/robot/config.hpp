@@ -32,16 +32,18 @@ namespace robot {
 inline pros::Controller controller(pros::E_CONTROLLER_MASTER);
 
 // ----------------------------------------------------------------------------
-// Drivetrain: 2 + 2 blue motors, 3.25" wheels at 450 rpm
+// Drivetrain: 2 + 2 blue motors, 3.25" wheels at 360 rpm
 // ----------------------------------------------------------------------------
 
 inline pros::MotorGroup leftMotors({10, 9}, pros::MotorGearset::blue);
 inline pros::MotorGroup rightMotors({-19, -17}, pros::MotorGearset::blue);
 
+// The wheel rpm turns motor encoder counts into inches for odometry, so MCL
+// and every motion depend on it being right
 inline FBLIB::Drivetrain drivetrain(&leftMotors, &rightMotors,
                                     10.4f,   // track width (inches)
                                     3.25f,   // wheel diameter (inches)
-                                    450.0f,  // wheel RPM
+                                    360.0f,  // wheel RPM
                                     2.0f);   // horizontal drift
 
 // ----------------------------------------------------------------------------
@@ -110,12 +112,37 @@ inline FBLIB::ChassisConfig chassisConfig = {
     }},
 
     // Each route starts MCL itself (startLocalization); RCL is only used for
-    // one-off wall resets (resetFromSensor)
+    // one-off wall resets (chassis.resetFromSensor)
     .useMclTracking = false,
     .useRclTracking = false,
-    .mclConfig = {.distSyncProp = 0.05f, .confidenceThreshold = 20, .minSensorRange = 10.0f,
-                  .highSensors = HIGH_SENSORS},
-    .rclConfig = {.angleTolerance = 15.0f, .confidenceThreshold = 60, .autoSync = false},
+    .mclConfig = {
+        .particleCount = 2048,
+        .resampleThreshold = 1024,
+        .distResampleVariance = 1.0f,
+        .thetaResampleVariance = 0.0f,
+        .maxThetaDeviation = 0.0f,      // particles keep the IMU heading
+        .trackingWheelVariance = 0.05f,
+        .imeVariance = 0.05f,           // the drive encoders measure travel here
+        .imuVariance = 0.0f,
+        .horizDependentVarianceProp = 0.02f,
+        .horizConstantNoise = 0.02f,
+        .distSyncProp = 0.05f,
+        .updatePeriodMs = 30.0f,
+        .confidenceThreshold = 20,
+        .minSensorRange = 10.0f,
+        .highSensors = HIGH_SENSORS,
+        .sensorCountScaling = 0.20f,
+    },
+    // For RCL tracking, if enabled: a fix a second, never synced on its own
+    .rclConfig = {
+        .updatePeriodMs = 1000.0f,
+        .angleTolerance = 15.0f,
+        .confidenceThreshold = 60,
+        .autoSync = false,
+        .maxSyncPerSec = 6.0f,
+        .minDelta = 0.5f,
+        .maxDelta = 4.0f,
+    },
 };
 
 inline FBLIB::Chassis chassis(drivetrain, odomSensors, chassisConfig);
@@ -159,6 +186,27 @@ inline const FBLIB::MclTracking::FieldMap fieldMap = {
         {{66.5f, -60.75f}, {70.5f, -60.75f}},
     },
     .universalCircles = {},
+};
+
+// MCL ignores sensor beams that cross these lines, so on each side of the
+// field its readings only come from the walls near the route. Pass a set to
+// startLocalization(); it must outlive the route.
+inline const std::vector<FBLIB::MclTracking::LineObstacle> leftAutonObstacles = {
+    {{-72.0f, 72.0f}, {32.0f, -32.0f}},
+    {{32.0f, 32.0f}, {-72.0f, -72.0f}},
+    {{32.0f, -32.0f}, {32.0f, -72.0f}},
+    {{32.0f, 32.0f}, {32.0f, 72.0f}},
+};
+// 1239E's right-side set. It is the left set turned 90° about the centre, not
+// 180° (the field's symmetry): at the right start (-60, 0) facing -X it
+// blocks the left, right and back beams, leaving MCL only the front sensors
+// on the west wall, where the left set leaves a left start the side walls
+// too. Check which you want.
+inline const std::vector<FBLIB::MclTracking::LineObstacle> rightAutonObstacles = {
+    {{-72.0f, -72.0f}, {32.0f, 32.0f}},
+    {{32.0f, 32.0f}, {72.0f, 32.0f}},
+    {{72.0f, -72.0f}, {-32.0f, 32.0f}},
+    {{-32.0f, 32.0f}, {-72.0f, 32.0f}},
 };
 
 // Goal bases block wall readings for RCL resets: {x, y, radius}

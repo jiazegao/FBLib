@@ -14,17 +14,14 @@ namespace robot {
 /// readings. Call once from initialize().
 void initLocalization();
 
-/// Route start: set the starting pose, square one coordinate up on a wall
-/// with `wallSensor` (a DistanceSlot, or -1 for none), then start MCL with
-/// `mclObstacles` (rays crossing them are ignored; must outlive the route).
-/// In a preview only the pose is set.
+/// Route start: set the starting pose, correct one coordinate from the wall
+/// `wallSensor` faces (a DistanceSlot, or -1 for none; see
+/// Chassis::resetFromSensor), then start MCL with `mclObstacles`
+/// (leftAutonObstacles or rightAutonObstacles from config.hpp: beams crossing
+/// them are ignored). In a preview only the pose is set.
 void startLocalization(const FBLIB::Pose& start,
                        const std::vector<FBLIB::MclTracking::LineObstacle>* mclObstacles,
                        int wallSensor);
-
-/// Correct X or Y (whichever the sensor's wall gives) from one distance
-/// sensor. Returns false, changing nothing, without a usable reading.
-bool resetFromSensor(int slot);
 
 /// Call at the start of autonomous(), before the route: brakes on hold, the
 /// lift holding its target, and the effector homing (~1.2 s, while the route

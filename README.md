@@ -217,8 +217,8 @@ Both use V5 distance sensors to correct the odometry **position**. They never ch
 
 | | How it works |
 |---|---|
-| **MCL** | A 1024-particle filter at 40 Hz. Particles move with odometry and are weighted by comparing each distance reading with a ray cast against the walls and the season's field map. It gently pulls the odometry position toward the estimate (10% per update). |
-| **RCL** | At 100 Hz, each sensor that points squarely at a wall gives one coordinate (east/west walls → X, north/south → Y), averaged per axis. It moves odometry toward that, at most 5" per update. |
+| **MCL** | A particle filter (1024 particles by default, up to 2048) at 40 Hz. Particles move with odometry and are weighted by comparing each distance reading with a ray cast against the walls and the season's field map. It gently pulls the odometry position toward the estimate (10% per update). |
+| **RCL** | Each sensor that points squarely at a wall gives one coordinate (east/west walls → X, north/south → Y). At 25 Hz RCL takes a fix per axis from the mean of the readings within `maxDelta` (4") of its estimate, skipping fixes that would move it less than `minDelta` (0.5"). Between fixes the estimate follows odometry, and odometry is pulled toward it at up to `maxSyncPerSec` (3"/s). |
 
 ```cpp
 pros::Distance frontDist(1), leftDist(2);
@@ -243,6 +243,10 @@ void autonomous() {
 }
 ```
 
+Wall resets need no tracking task:
+- `chassis.resetFromSensor(slot)` sets X or Y from one sensor facing a wall, and re-centres MCL and RCL on the result. Use it at the start of a route, for example. `resetFromSensor(slot, 200)` averages the sensor's readings over 200 ms first (the robot must keep still).
+- `chassis.rcl().accumulateFor(ms)` averages every sensor's readings for `ms`, takes one RCL fix from the averages and moves odometry to it. While RCL tracking runs, `startAccumulating()` and `stopAccumulating()` do the same around other work.
+
 Field geometry:
 - **Walls:** the 140.4" × 140.4" perimeter is built in.
 - **MCL field map:** `chassis.mcl().setFieldMap(map)` sets the season's elements, as lines and circles. A particle expects each reading to end at the first thing the beam hits, searched in tiers, each only if the one before hits nothing:
@@ -251,9 +255,9 @@ Field geometry:
   3. the walls.
 
   An earlier tier's hit counts even when a later tier's is nearer, so the universal tier suits elements against the walls, such as match loaders. [config.hpp](include/robot/config.hpp) has the 2026-27 map, and `chassis.mcl().expectedReading(pose, slot)` gives what a sensor should read at a pose, for checking a map against real readings.
-- **MCL reading noise:** where a particle expects the beam to end at a wall, the reading is trusted less the further off square the beam meets it (`mclConfig.wallAngleSigmaGain`). A reading far from what a particle expects, say with a robot in the beam, scales the particle's weight down by `mclConfig.faultTolerance` rather than ruling it out.
+- **MCL reading noise:** where a particle expects the beam to end at a wall, the reading is trusted less the further off square the beam meets it (`mclConfig.wallAngleSigmaGain`). The more sensors read at once, the less each counts (`mclConfig.sensorCountScaling`). A reading far from what a particle expects, say with a robot in the beam, scales the particle's weight down by `mclConfig.faultTolerance` rather than ruling it out.
 - **MCL disabling obstacles:** `chassis.mcl().setObstacles(&lines, &circles)` sets obstacles that disqualify any sensor whose beam crosses one, for that update. Use them, for example, to keep the sensors on the robot's own side of the field.
-- **RCL obstacles:** add sensor-blocking obstacles at runtime with `chassis.rcl().addLineObstacle(...)` or `addCircleObstacle(...)`. A lifetime in ms makes one temporary.
+- **RCL obstacles:** a reading only counts if no obstacle lies between the sensor and its wall, wherever the reading ends. Add them, such as the goal bases, with `chassis.rcl().addLineObstacle(...)` or `addCircleObstacle(...)`. A lifetime in ms makes one temporary.
 
 ## Autonomous selector and path preview
 
@@ -314,10 +318,10 @@ The routine itself really executes, so:
 
 | File | Contents |
 |---|---|
-| [config.hpp](include/robot/config.hpp) | Ports, sensor mounts, gains, drive curves and the season's field data |
+| [config.hpp](include/robot/config.hpp) | Ports, sensor mounts, gains, drive curves, MCL/RCL settings and the season's field data: field map, goal bases, and the MCL obstacles for each side's routes |
 | [mechanisms.cpp](src/robot/mechanisms.cpp) | Intakes, end effector (PID and homing), lift (PID hold) and the scoring macros, run by one task |
 | [driver.cpp](src/robot/driver.cpp) | Tank drive and the button map documented in [driver.hpp](include/robot/driver.hpp) |
-| [autons.cpp](src/robot/autons.cpp) | The `Left 30` route, plus `startLocalization()` and `resetFromSensor()` |
+| [autons.cpp](src/robot/autons.cpp) | The `Left 30` route and `startLocalization()` |
 | [field_image.c](src/robot/field_image.c) | The Override field picture behind the path preview |
 | [main.cpp](src/main.cpp) | The PROS lifecycle: calibration, the selector with its preview, autonomous and driver control |
 
@@ -332,6 +336,7 @@ Porting a LemLib route:
 - **Drive curves:** `DriveCurve` uses LemLib's `ExpoDriveCurve` formula, so the same three numbers feel the same.
 - **Timing:** with LemLib exit ranges of 0, every motion ran for its full timeout. A LemLib async call also waited for the previous motion before starting. FBLib motions end once they settle at the target. Where the robot was meant to stay put for the rest of a motion, for example while intaking, `waitUntil(start, ms)` in [autons.cpp](src/robot/autons.cpp) keeps that time.
 - **Direct motor commands during a motion:** these were overwritten by LemLib's motion loop and are overwritten by FBLib's too. Cancel or finish the motion first.
+- **Localization:** `startMcl(60, 0, 90, true, false, false, false)` with `MclMain.setObstacles(&leftAutonObstacles, nullptr)` becomes `startLocalization({60, 0, vexToStdRad(90)}, &leftAutonObstacles, FRONT_L)`, and `RclMain.updateBotPose(&left_rcl)` becomes `chassis.resetFromSensor(LEFT)`.
 
 ## Tuning
 
@@ -409,7 +414,7 @@ The `Chassis` constructor starts two tasks:
 - **Odometry**, at 100 Hz: the only caller of `OdomTracking::update()`.
 - **Motion:** the only task that runs motions.
 
-`startTracking()` adds the MCL (40 Hz) and RCL (100 Hz) tasks. The movement, pose, calibration and tracking calls lock the state they share, so you can make them from any task. The selector adds a preview task for dry runs and Recal, and draws through LVGL timers on the PROS display task.
+`startTracking()` adds the MCL and RCL tasks (40 Hz and 25 Hz by default). The movement, pose, calibration and tracking calls lock the state they share, so you can make them from any task. The selector adds a preview task for dry runs and Recal, and draws through LVGL timers on the PROS display task.
 
 ## Build
 
@@ -436,8 +441,9 @@ make -C tests SAN=thread               # with ThreadSanitizer
 
 They compile the library's own sources against stand-ins for the PROS API ([tests/fakepros](tests/fakepros)):
 - **Tasks** are real threads, so ThreadSanitizer sees real races.
-- **Time** is virtual and only moves forward when every task is waiting. A 15 s routine takes milliseconds and runs the same way every time.
+- **Time** is virtual and only moves forward when every task is waiting. A 15 s routine takes milliseconds and, MCL's random particles aside, runs the same way every time.
 - **A simulated drivetrain** ([tests/sim](tests/sim)) moves the fake motors, IMU and tracking wheels. Each side follows its voltage with a 0.1 s lag after 1 V of friction, and the motors and IMU report every 10 ms, like the real ones.
+- **A simulated field**, where a test asks for one: walls that stop the robot (its wheels stall), and V5 distance sensors that read the walls, the season's field elements at their height, and other objects. Readings follow the real sensor: 2000 mm range, confidence only beyond 200 mm, about 1% noise, a new reading every 33 ms.
 
 | File | Covers |
 |---|---|
@@ -445,7 +451,10 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | [test_pid.cpp](tests/test_pid.cpp) | PID integral zone and limit, sign-flip reset, no carry-over between motions, derivative smoothing |
 | [test_ramsete.cpp](tests/test_ramsete.cpp) | RAMSETE gain scaling, no speed bias from the lookahead, offset correction, settling at the end, chaining |
 | [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits (a chained motion never brakes below `minSpeed`); `MotionResult` and the result logs |
-| [template/test_template.cpp](tests/template/test_template.cpp) | The template's `Left 30` route: as a path preview, and run on the simulated drivetrain, where it must finish inside the 15 s autonomous period (12.9 s) |
+| [test_mcl.cpp](tests/test_mcl.cpp) | MCL's motion noise is fresh every update; MCL finds the robot from wall readings and corrects odometry |
+| [test_rcl.cpp](tests/test_rcl.cpp) | One-off wall resets; readings with an obstacle in the way; the `minDelta`/`maxDelta` gate; the estimate between fixes; the sync rate; accumulation |
+| [test_sim.cpp](tests/test_sim.cpp) | The simulation's distance sensors and walls |
+| [template/test_template.cpp](tests/template/test_template.cpp) | The template's `Left 30` route: as a path preview, and on the simulated field with its sensors and MCL, set down 3" off its start. It must finish inside the 15 s autonomous period (13.7 s) and within 1.5" of its target |
 
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display, and the simulation is idealized: passing tests don't replace tuning on the robot.
 
