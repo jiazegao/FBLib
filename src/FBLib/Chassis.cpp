@@ -172,6 +172,15 @@ private:
 };
 }  // namespace
 
+namespace {
+/// Fold the deprecated windup-range / flip-reset settings into PIDOptions.
+PIDOptions withLegacyOptions(PIDOptions options, float windupRange, bool flipReset) {
+    if (windupRange > 0.0f && options.integralLimit <= 0.0f) options.integralLimit = windupRange;
+    if (flipReset) options.signFlipReset = true;
+    return options;
+}
+}  // namespace
+
 Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
                  const ChassisConfig& config)
     : mDrivetrain(drivetrain),
@@ -179,8 +188,10 @@ Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
       mOdom(sensors),
       mRcl(mOdom, config.rclConfig),
       mMcl(mOdom, config.distanceSensors, Pose{}, config.mclConfig),
-      mLateralPID(config.lateralGains, config.lateralWindupRange, config.lateralFlipReset),
-      mAngularPID(config.angularGains, config.angularWindupRange, config.angularFlipReset),
+      mLateralPID(config.lateralGains,
+                  withLegacyOptions(config.lateralOptions, config.lateralWindupRange, config.lateralFlipReset)),
+      mAngularPID(config.angularGains,
+                  withLegacyOptions(config.angularOptions, config.angularWindupRange, config.angularFlipReset)),
       mLateralGains(config.lateralGains),
       mAngularGains(config.angularGains),
       mExits(config.exits),

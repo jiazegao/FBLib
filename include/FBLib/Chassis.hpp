@@ -130,16 +130,21 @@ struct ChassisConfig {
     // rest inside its tolerance, so kP must also push the last degrees
     // against friction: if turns end Stopped a few degrees off, raise it.
     // Leave kI=0 unless a steady-state error persists — then start kI at
-    // ~kP/10 with a windup range set.
+    // ~kP/10 with an integral zone (PIDOptions) of a few inches or degrees.
     // ========================================================================
     PIDGains lateralGains{10.0f, 0.0f, 0.3f};
     PIDGains angularGains{100.0f, 0.0f, 5.0f};
 
-    // Lateral PID settings
+    // Integral zone and limit, sign-flip reset, derivative smoothing
+    // (PIDOptions). Zones and limits use the same units as the errors.
+    PIDOptions lateralOptions;
+    PIDOptions angularOptions;
+
+    // Deprecated, kept for one release: a windup range is
+    // PIDOptions::integralLimit and a flip reset PIDOptions::signFlipReset.
+    // Applied on top of the options above.
     float lateralWindupRange{0.0f};
     bool lateralFlipReset{false};
-
-    // Angular PID settings
     float angularWindupRange{0.0f};
     bool angularFlipReset{false};
 

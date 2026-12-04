@@ -328,6 +328,7 @@ Porting a LemLib route:
 - **Backwards turns:** `turnToPoint(..., {.forwards = false})` becomes `{.offset = 180}`.
 - **Relative moves:** use `moveDistance()`. It measures from where the motion starts, so it stays correct when chained after an async motion.
 - **Gains:** LemLib's derivative is per 10 ms tick, and its angular error is in degrees. Multiply lateral kD by 0.01. Multiply angular kP by 57.3 and angular kD by 0.573.
+- **PID options:** LemLib's `windupRange` is an integral zone: use `PIDOptions::integralZone`. LemLib doesn't smooth its derivative; `derivativeFilter = 1` matches it exactly. In the simulator the default smoothing settled the template's turns better, so the template keeps it.
 - **Drive curves:** `DriveCurve` uses LemLib's `ExpoDriveCurve` formula, so the same three numbers feel the same.
 - **Timing:** with LemLib exit ranges of 0, every motion ran for its full timeout. A LemLib async call also waited for the previous motion before starting. FBLib motions end once they settle at the target. Where the robot was meant to stay put for the rest of a motion, for example while intaking, `waitUntil(start, ms)` in [autons.cpp](src/robot/autons.cpp) keeps that time.
 - **Direct motor commands during a motion:** these were overwritten by LemLib's motion loop and are overwritten by FBLib's too. Cancel or finish the motion first.
@@ -339,10 +340,28 @@ PID errors are in inches (lateral) and radians (angular); outputs are motor unit
 1. **Tune the angular gains first,** with `turnToHeading`. Raise kP until turns overshoot, then raise kD until the overshoot is gone.
 2. **Then tune the lateral gains,** with `moveDistance`.
 3. **Check the results.** A motion only counts as settled once the robot is at rest inside its tolerance. If motions end `Stopped` a few degrees or inches off (`chassis.recentResults()`), friction is beating the P term at that error. Raise kP, or add kI. Turns need the most: 100 (the default) can't push the last 6° against 1 V of friction.
-   - **Add `kI` if a motion stops short.** A small kI with a `windupRange` helps when motions consistently stop a few degrees or inches early. Give it time to act: raise `ExitConditions::nearMs`, the time a robot stuck near the target is given before it ends `Stopped`.
+   - **Add `kI` if a motion stops short.** A small kI with `PIDOptions` keeps it to the last few inches or degrees (see [PID options](#pid-options)). Give it time to act: raise `ExitConditions::nearMs`, the time a robot stuck near the target is given before it ends `Stopped`. In the simulator, angular kI 600 with an 8° zone and sign-flip reset took the default gains from stopping 3.8° short to settling in 710 ms.
 4. **Gain changes apply to the next motion.** `setLateralGains()` and `setAngularGains()` don't affect a motion that is already running.
 5. **RAMSETE:** keep `lookaheadDist` short. Long lookaheads cut corners.
 6. **Boomerang:** raise `lead` for wider curves. Raising `leadDecay` straightens the approach, but leaves less room to line up the final heading.
+
+### PID options
+
+`ChassisConfig::lateralOptions` and `angularOptions` (and the `PID` constructor) take a `PIDOptions`:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `integralZone` | 0 (everywhere) | the integral only builds while the error is inside this, and is cleared outside it, so it can't wind up on the way to a far target |
+| `integralLimit` | 0 (no limit) | upper bound on the integral (of error × seconds) |
+| `signFlipReset` | `false` | clear the integral when the error changes sign, so it stops pushing the robot past the target |
+| `derivativeFilter` | 0.1 | weight of each new derivative sample: 1 = no smoothing, 0.1 ≈ a 95 ms time constant |
+
+```cpp
+.angularGains = {100, 600, 5},
+.angularOptions = {.integralZone = degToRad(8), .signFlipReset = true},  // errors are in radians
+```
+
+`reset()`, which runs at both ends of every motion, clears the integral, so nothing carries into the next motion. The older `windupRange` and `flipReset` settings keep working for one release: the `ChassisConfig` fields as they are, the `PID` constructor arguments and setters with a deprecation warning. `windupRange` is now `integralLimit`. `flipReset` is now `signFlipReset`: it used to negate the integral on reset, and the two resets per motion cancelled out, so the integral silently carried over.
 
 ## Architecture
 
@@ -369,7 +388,7 @@ FBLib/
 │   │   └── Path_Selector.hpp     ← PathPreview
 │   └── Util/
 │       ├── Util.hpp              ← Pose, angle and unit helpers, Field constants
-│       ├── pid.hpp               ← PID controller
+│       ├── pid.hpp               ← PID controller, PIDOptions
 │       ├── FastTrig.hpp          ← lookup-table sin/cos for MCL
 │       └── ScaledIMU.hpp         ← IMU with a scale correction
 ├── include/robot/, src/robot/    ← competition template: config, mechanisms, driver, autons
@@ -422,6 +441,7 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | File | Covers |
 |---|---|
 | [test_chassis.cpp](tests/test_chassis.cpp) | Odometry against the simulated robot; the motion queue: blocking, async, cancel, timeout, stall; dry-run previews |
+| [test_pid.cpp](tests/test_pid.cpp) | PID integral zone and limit, sign-flip reset, no carry-over between motions, derivative smoothing |
 | [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits; `MotionResult` and the result logs |
 | [template/test_template.cpp](tests/template/test_template.cpp) | The template's `Left 30` route, run as a path preview |
 
