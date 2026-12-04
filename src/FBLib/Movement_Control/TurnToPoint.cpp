@@ -82,7 +82,11 @@ TurnCommand computeTurn(float rawErrorRad, TurnDirectionResolver& resolver, floa
     TurnCommand cmd{};
     cmd.error = resolver.resolve(rawErrorRad);
     cmd.angular = clamp(ctx.angularPID.update(cmd.error, dt), -maxSpeed, maxSpeed);
-    cmd.angular = applyMinSpeed(cmd.angular, minSpeed);
+    // Toward the target; on the tick it is crossed (the motion's last), keep
+    // turning the way it was
+    float toward = (cmd.error >= 0.0f) ? 1.0f : -1.0f;
+    if (resolver.crossedTarget()) toward = -toward;
+    cmd.angular = applyMinSpeed(cmd.angular, minSpeed, toward);
     return cmd;
 }
 

@@ -38,6 +38,13 @@ float applyMinSpeed(float command, float minSpeed) {
     return command;
 }
 
+float applyMinSpeed(float command, float minSpeed, float towardSign) {
+    const float floor = std::fabs(minSpeed);
+    if (floor == 0.0f || command == 0.0f) return command;
+    const float toward = (towardSign < 0.0f) ? -1.0f : 1.0f;
+    return (command * toward < floor) ? toward * floor : command;
+}
+
 Proximity proximityOf(float error, float tolerance, float nearFactor) {
     if (error < tolerance) return Proximity::InTolerance;
     if (error < tolerance * std::max(nearFactor, 1.0f)) return Proximity::Near;

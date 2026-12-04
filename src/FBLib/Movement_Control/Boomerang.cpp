@@ -76,7 +76,7 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
         // Far away, turn toward a carrot on the wrong side instead of reversing.
         lateral = mParams.forwards ? std::max(lateral, 0.0f) : std::min(lateral, 0.0f);
     }
-    lateral = applyMinSpeed(lateral, mParams.minSpeed);
+    lateral = applyMinSpeed(lateral, mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
 
     MotionOutput out = mixDrive(lateral, angular, mParams.maxSpeed);
     // Distance plus the turn still needed toward the current steering target

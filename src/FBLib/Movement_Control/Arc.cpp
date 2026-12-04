@@ -138,7 +138,7 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
 
     // Speed along the direction of travel (negative = backing up after an overshoot)
     float travel = clamp(ctx.lateralPID.update(remaining, dt), -mParams.maxSpeed, mParams.maxSpeed);
-    travel = applyMinSpeed(travel, mParams.minSpeed);
+    travel = applyMinSpeed(travel, mParams.minSpeed, 1.0f);
     travel *= std::max(std::cos(angularError), 0.0f);  // turn first if facing away from the arc
 
     // Following a circle of radius r at speed v needs (vR - vL) = v * W / r;

@@ -124,6 +124,12 @@ MotionOutput mixDrive(float lateral, float angular, float maxSpeed);
 /// Raise a non-zero command to at least minSpeed in magnitude (sign kept).
 float applyMinSpeed(float command, float minSpeed);
 
+/// The chained-motion floor: never slower than minSpeed on the way to the
+/// target (`towardSign` +1 or -1: the direction that gets there). A command
+/// below that, braking or reversing included, becomes minSpeed toward the
+/// target. 0 stays 0: the caller chose not to drive (e.g. turning first).
+float applyMinSpeed(float command, float minSpeed, float towardSign);
+
 /// InTolerance when error < tolerance, Near when error < nearFactor x
 /// tolerance, else Far (error and tolerance >= 0, same units).
 Proximity proximityOf(float error, float tolerance, float nearFactor);

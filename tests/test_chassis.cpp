@@ -2,6 +2,7 @@
 // queue (blocking, async, cancel, timeout, stall) and dry-run previews.
 
 #include <cmath>
+#include <mutex>
 
 #include "fakepros.hpp"
 #include "framework/fbtest.hpp"
@@ -14,6 +15,18 @@ using fbtest::TestRobot;
 namespace {
 
 float headingErrorDeg(float aRad, float bRad) { return std::fabs(radToDeg(angleDiffRad(aRad, bRad))); }
+
+/// The voltage commanded to every drive motor of a default TestRobot is 0
+bool driveCommandedOff(const TestRobot& r) {
+    std::lock_guard<std::mutex> g(fakepros::deviceMutex());
+    for (int port : r.world.spec().leftPorts) {
+        if (fakepros::motor(port).voltageMv != 0.0) return false;
+    }
+    for (int port : r.world.spec().rightPorts) {
+        if (fakepros::motor(port).voltageMv != 0.0) return false;
+    }
+    return true;
+}
 
 /// Drive with fixed voltages (motor units) for `ms`, then stop and let the robot come to rest.
 void driveOpenLoop(TestRobot& r, float left, float right, std::uint32_t ms) {
@@ -104,8 +117,9 @@ TEST(Queue_AsyncWaitAndCancel) {
     CHECK_LT(r.chassis.getPose().y, 20.0f);
     r.chassis.cancelMotion();
     CHECK(r.chassis.isSettled());
-    CHECK_NEAR(r.world.leftVolts(), 0.0, 1e-9);
-    CHECK_NEAR(r.world.rightVolts(), 0.0, 1e-9);
+    // The motors are off once cancelMotion() returns (the physics only sees
+    // it at its next step)
+    CHECK(driveCommandedOff(r));
     pros::delay(800);
     CHECK_LT(r.world.pose().y, 40.0f);  // stopped well short of 60
 }
