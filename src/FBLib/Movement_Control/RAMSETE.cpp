@@ -52,9 +52,14 @@ int lookaheadIndex(const std::vector<Pose>& path, const Pose& pose,
 //   ω  = ω_d + b·v_d·sinc(e_θ)·e_y + k·e_θ             [rad/s]
 //
 // Everything is in real units: v/v_d in inches/second, ω/ω_d in
-// radians/second. v_d comes from a velocity profile over the path
-// (accel/decel), NOT a constant. `b` is taken in the conventional
-// meter-based parameterization (b≈2.0, ζ≈0.7) and scaled to inches.
+// radians/second, b in rad²/in². v_d comes from a velocity profile over the
+// path (accel/decel), NOT a constant.
+//
+// b has units of 1/length², so a fixed value means different things on
+// different robots: WPILib's b = 2 assumes metres and a ~1 m track. Scaling
+// it by the track width (b = b̄/W², Road Runner's form) makes b̄ ≈ 2 right
+// for any robot. On a 10.4" VEX track, WPILib's b = 2 is b̄ ≈ 0.14: in the
+// host simulation it left 2 of a 3" offset uncorrected after 24".
 // ============================================================================
 
 RamseteMotion::RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params)
@@ -69,6 +74,13 @@ void RamseteMotion::start(const Pose& pose, const MotionContext& ctx) {
     mTotalLen = n > 0 ? mCumLen.back() : 0.0f;
     mCruise = ctx.maxSpeedInPerSec * clamp(mParams.maxSpeed, 0.0f, 127.0f) / 127.0f;
     mClosest = std::max(closestPathIndex(mPath, pose), 0);
+
+    // Gain on sideways error, rad²/in² (see above); the old meter-based b,
+    // if set, keeps its exact old meaning.
+    const float width = std::max(ctx.trackWidth, 1.0f);
+    mB = mParams.b > 0.0f ? mParams.b * (INCH_TO_METER * INCH_TO_METER)
+                          : std::max(mParams.bBar, 0.0f) / (width * width);
+    mSettling = false;
 
     // Direction of travel at the end: last segment with non-zero length.
     mEndTangent = n > 0 ? mPath.back().theta : 0.0f;
@@ -105,7 +117,6 @@ float RamseteMotion::progressAlongPath(const Pose& pose) const {
 }
 
 MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
-    (void)dt;
     MotionOutput out;
     const int n = static_cast<int>(mPath.size());
     if (n < 2) {
@@ -127,6 +138,46 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
         if (mCumLen[i] - mCumLen[mClosest] > mParams.lookaheadDist) break;
     }
     float progress = progressAlongPath(pose);
+
+    // — The end: errors to the final pose, reported throughout —
+    const Pose& end = mPath.back();
+    const float distToEnd = distanceToPoint(pose, end.x, end.y);
+    const float aheadOfEnd =
+        (end.x - pose.x) * std::cos(mEndTangent) + (end.y - pose.y) * std::sin(mEndTangent);
+    const float endHeadingError = angleDiffRad(pose.theta, end.theta);
+    out.distanceError = distToEnd;
+    out.headingError = std::fabs(radToDeg(endHeadingError));
+    const Proximity atEnd = furthest(proximityOf(distToEnd, mParams.targetTolerance, ctx.nearFactor),
+                                     proximityOf(out.headingError, mParams.headingTolerance, ctx.nearFactor));
+    const bool passedEnd = mClosest == n - 1 && aheadOfEnd < 0.0f;
+
+    if (mParams.minSpeed > 0.0f) {
+        // Chained: hand over at speed on reaching or passing the end.
+        if (passedEnd || atEnd == Proximity::InTolerance) {
+            out.done = true;
+            out.exit = MotionExit::Passed;
+            return out;
+        }
+    } else if (!mSettling && (passedEnd || mTotalLen - progress <= std::max(mParams.lookaheadDist, 0.5f))) {
+        // The reference has reached the end of the path: RAMSETE has nothing
+        // left to track (its gain fades with the reference speed), so settle
+        // on the final pose instead of rolling through it.
+        mSettling = true;
+    }
+
+    if (mSettling) {
+        // Drive the distance left along the heading (negative once past the
+        // end, so an overshoot backs up) and turn to the final heading.
+        const float along = (end.x - pose.x) * std::cos(pose.theta) + (end.y - pose.y) * std::sin(pose.theta);
+        const float lateral = clamp(ctx.lateralPID.update(along, dt), -mParams.maxSpeed, mParams.maxSpeed);
+        const float angular = clamp(ctx.angularPID.update(endHeadingError, dt), -mParams.maxSpeed, mParams.maxSpeed);
+        MotionOutput settle = mixDrive(lateral, angular, mParams.maxSpeed);
+        settle.distanceError = out.distanceError;
+        settle.headingError = out.headingError;
+        settle.proximity = atEnd;
+        settle.remaining = std::fabs(along) + std::fabs(endHeadingError) * ctx.trackWidth * 0.5f;
+        return settle;
+    }
 
     // — Reference pose: lookaheadDist of arc length ahead of the progress —
     int targetIdx = mClosest;
@@ -153,44 +204,32 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
         }
     }
 
-    // — Pose error in the robot frame —
+    // — Pose error in the robot frame. The reference sits ahead of the
+    //   robot's own progress by design; that arc length is not a position
+    //   error, so it comes off e_x. Left in, k·e_x would add k × lookahead
+    //   (20+ in/s at the default gain) to the speed and override the profile. —
     float dx = target.x - pose.x;
     float dy = target.y - pose.y;
-    float e_x = dx * std::cos(pose.theta) + dy * std::sin(pose.theta);
+    float e_x = dx * std::cos(pose.theta) + dy * std::sin(pose.theta) - std::max(mCumLen[targetIdx] - progress, 0.0f);
     float e_y = -dx * std::sin(pose.theta) + dy * std::cos(pose.theta);
     float e_theta = angleDiffRad(pose.theta, target.theta);
 
-    // — RAMSETE gains + law (b scaled meters→inches) —
-    float b = mParams.b * (INCH_TO_METER * INCH_TO_METER);
-    float k = 2.0f * mParams.zeta * std::sqrt(w_d * w_d + b * v_d * v_d);
+    // — RAMSETE gains + law —
+    float k = 2.0f * mParams.zeta * std::sqrt(w_d * w_d + mB * v_d * v_d);
     float sinc = (std::fabs(e_theta) < 1e-4f) ? 1.0f : std::sin(e_theta) / e_theta;
     float v = v_d * std::cos(e_theta) + k * e_x;           // in/s
-    float w = w_d + b * v_d * sinc * e_y + k * e_theta;    // rad/s
+    float w = w_d + mB * v_d * sinc * e_y + k * e_theta;   // rad/s
 
     // — (v, ω) → wheel speeds → motor units. CCW ω speeds up the right side. —
     float halfTrack = ctx.trackWidth * 0.5f;
     float toMotor = (ctx.maxSpeedInPerSec > 1e-3f) ? (127.0f / ctx.maxSpeedInPerSec) : 0.0f;
     float lateral = v * toMotor;
     float angular = w * halfTrack * toMotor;
-    out = mixDrive(lateral, angular, mParams.maxSpeed);
-
-    // — Completion —
-    const Pose& end = mPath.back();
-    float distToEnd = distanceToPoint(pose, end.x, end.y);
-    float aheadOfEnd = (end.x - pose.x) * std::cos(mEndTangent) + (end.y - pose.y) * std::sin(mEndTangent);
-    out.distanceError = distToEnd;
-    out.headingError = std::fabs(radToDeg(angleDiffRad(pose.theta, end.theta)));
-    out.proximity = furthest(proximityOf(distToEnd, mParams.targetTolerance, ctx.nearFactor),
-                             proximityOf(out.headingError, mParams.headingTolerance, ctx.nearFactor));
-    // RAMSETE's feed-forward keeps pushing along the path, so once the robot
-    // is past the endpoint it would drive away forever — stop there instead.
-    bool passedEnd = mClosest == n - 1 && aheadOfEnd < 0.0f;
-    if (passedEnd || (mParams.minSpeed > 0.0f && out.proximity == Proximity::InTolerance)) {
-        out.done = true;
-        out.exit = MotionExit::Passed;
-    }
-    out.remaining = std::max(mTotalLen - progress, 0.0f) + (mClosest == n - 1 ? distToEnd : 0.0f);
-    return out;
+    MotionOutput track = mixDrive(lateral, angular, mParams.maxSpeed);
+    track.distanceError = out.distanceError;
+    track.headingError = out.headingError;
+    track.remaining = std::max(mTotalLen - progress, 0.0f) + (mClosest == n - 1 ? distToEnd : 0.0f);
+    return track;
 }
 
 }  // namespace FBLIB

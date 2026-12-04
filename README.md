@@ -73,7 +73,7 @@ Convert with `vexToStdRad()` and `stdRadToVexDeg()` when you work with `Pose.the
 | `swingToHeading(deg, side, …)` | Turns by pivoting on one side: `SwingSide::Left` keeps the left wheels still. |
 | `moveArc(x, y, radius, …)` | Follows the circle of `radius` through the start position and the target: positive = counter-clockwise, always the shorter arc, 0 = straight line. |
 | `moveBoomerang(x, y, deg, …)` | Curves into a pose, arriving at heading `deg`. Inside 7.5" it only drives along the final heading, so it can't fix a sideways offset there: for a target that close and off to one side, use `moveToPoint` then `turnToHeading`. |
-| `moveRAMSETE(path, …)` | Follows a list of poses; each `theta` is the direction of travel, in radians. |
+| `moveRAMSETE(path, …)` | Follows a list of poses; each `theta` is the direction of travel, in radians. Within `lookaheadDist` of the end it stops tracking and settles on the last pose (it backs up after an overshoot), unless it's chained. |
 | `runMotion(motion, timeout, async)` | Runs your own `Motion` subclass (see [Custom motions](#custom-motions)). |
 
 ### Parameters
@@ -96,9 +96,9 @@ chassis.moveToPoint(24, 24, 2000, {.forwards = false, .maxSpeed = 80});
 | `headingTolerance` | 2° | final heading window | boomerang, RAMSETE |
 | `lead` | 0.5 | how far behind the target the boomerang's carrot point sits, as a fraction of the distance | boomerang |
 | `leadDecay` | 0 | fraction of that offset dropped while far away | boomerang |
-| `b`, `zeta` | 2.0, 0.7 | RAMSETE gains (meter-based textbook values; scaled to inches internally) | RAMSETE |
+| `bBar`, `zeta` | 2.0, 0.7 | RAMSETE gains. The correction for a sideways error is b = `bBar` / track width², so one `bBar` suits any robot. The old metre-based `b` still works for one release: its old default of 2 was `bBar` 0.14 on a 10.4" track, far too soft. | RAMSETE |
 | `lookaheadDist` | 2" | reference point this far ahead along the path | RAMSETE |
-| `useVelocityProfile`, `maxAccel` | `true`, 50 in/s² | accelerate into and slow down at the end of the path | RAMSETE |
+| `useVelocityProfile`, `maxAccel` | `true`, 100 in/s² | the speed along the path: accelerate into it, slow down at the end | RAMSETE |
 
 `MoveToPointParams::lead` and `ArcParams::lead` have no effect. Use `moveBoomerang()` for a curved approach.
 
@@ -342,7 +342,8 @@ PID errors are in inches (lateral) and radians (angular); outputs are motor unit
 3. **Check the results.** A motion only counts as settled once the robot is at rest inside its tolerance. If motions end `Stopped` a few degrees or inches off (`chassis.recentResults()`), friction is beating the P term at that error. Raise kP, or add kI. Turns need the most: 100 (the default) can't push the last 6° against 1 V of friction.
    - **Add `kI` if a motion stops short.** A small kI with `PIDOptions` keeps it to the last few inches or degrees (see [PID options](#pid-options)). Give it time to act: raise `ExitConditions::nearMs`, the time a robot stuck near the target is given before it ends `Stopped`. In the simulator, angular kI 600 with an 8° zone and sign-flip reset took the default gains from stopping 3.8° short to settling in 710 ms.
 4. **Gain changes apply to the next motion.** `setLateralGains()` and `setAngularGains()` don't affect a motion that is already running.
-5. **RAMSETE:** keep `lookaheadDist` short. Long lookaheads cut corners.
+5. **RAMSETE:** keep `lookaheadDist` short; long lookaheads cut corners. Raise `bBar` (2 to 4) to pull back onto the path harder, lower it if the robot weaves. The speed comes from `maxSpeed` and `maxAccel` alone.
+   - **Simulation results:** from a start 3" off a straight path, `bBar` 2 was 0.25" off after 24", against 2" with the old default gain.
 6. **Boomerang:** raise `lead` for wider curves. Raising `leadDecay` straightens the approach, but leaves less room to line up the final heading.
 
 ### PID options
@@ -442,6 +443,7 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 |---|---|
 | [test_chassis.cpp](tests/test_chassis.cpp) | Odometry against the simulated robot; the motion queue: blocking, async, cancel, timeout, stall; dry-run previews |
 | [test_pid.cpp](tests/test_pid.cpp) | PID integral zone and limit, sign-flip reset, no carry-over between motions, derivative smoothing |
+| [test_ramsete.cpp](tests/test_ramsete.cpp) | RAMSETE gain scaling, no speed bias from the lookahead, offset correction, settling at the end, chaining |
 | [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits; `MotionResult` and the result logs |
 | [template/test_template.cpp](tests/template/test_template.cpp) | The template's `Left 30` route, run as a path preview |
 
