@@ -21,6 +21,24 @@ FBLIB::OdomSensors buildSensors(const RobotOptions& o, FBLIB::TrackingWheel* ver
     return s;
 }
 
+std::vector<std::unique_ptr<pros::Distance>> makeDistanceSensors(const RobotOptions& o) {
+    std::vector<std::unique_ptr<pros::Distance>> out;
+    for (const auto& d : o.drive.distanceSensors) out.push_back(std::make_unique<pros::Distance>(d.port));
+    return out;
+}
+
+/// The chassis config with the simulated distance sensors in its slots
+FBLIB::ChassisConfig withSensors(const RobotOptions& o, const std::vector<std::unique_ptr<pros::Distance>>& sensors) {
+    FBLIB::ChassisConfig config = o.config;
+    for (std::size_t i = 0; i < sensors.size() && i < static_cast<std::size_t>(FBLIB::MAX_DISTANCE_SENSORS); i++) {
+        const auto& d = o.drive.distanceSensors[i];
+        config.distanceSensors[i] = sensors[i].get();
+        config.sensorMounts[i] = {static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.theta)};
+        if (d.high) config.mclConfig.highSensors |= static_cast<uint8_t>(1u << i);
+    }
+    return config;
+}
+
 }  // namespace
 
 FBLIB::ChassisConfig simTunedConfig() {
@@ -28,6 +46,17 @@ FBLIB::ChassisConfig simTunedConfig() {
     config.lateralGains = {20.0f, 0.0f, 1.0f};
     config.angularGains = {400.0f, 0.0f, 15.0f};
     return config;
+}
+
+RobotOptions withDistanceSensors(RobotOptions options) {
+    options.drive.distanceSensors = {
+        {13, 4.656, 5.694, 0.0, true},             // FRONT_L
+        {14, 4.656, -5.694, 0.0, true},            // FRONT_R
+        {15, -3.000, 5.857, FBLIB::HALF_PI, false},  // LEFT
+        {16, -0.920, 5.694, FBLIB::PI, true},      // BACK
+        {17, -3.000, -5.857, -FBLIB::HALF_PI, false},  // RIGHT
+    };
+    return options;
 }
 
 RobotOptions withTrackingWheels(RobotOptions options) {
@@ -54,10 +83,11 @@ TestRobot::TestRobot(const RobotOptions& o)
                                         *horizRotation, static_cast<float>(o.drive.horizDiameter),
                                         static_cast<float>(o.drive.horizOffset))
                                   : nullptr),
+      distanceSensors(makeDistanceSensors(o)),
       drivetrain(&left, &right, static_cast<float>(o.drive.trackWidth), static_cast<float>(o.drive.wheelDiameter),
                  static_cast<float>(o.drive.wheelRpm)),
       sensors(buildSensors(o, vertWheel.get(), horizWheel.get(), &imu, &drivetrain)),
-      chassis(drivetrain, sensors, o.config) {
+      chassis(drivetrain, sensors, withSensors(o, distanceSensors)) {
     chassis.calibrate();
     chassis.setPose(o.start);
 }

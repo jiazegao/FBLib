@@ -5,8 +5,10 @@
 // at the start pose. Destroying it shuts the Chassis tasks down first.
 
 #include <memory>
+#include <vector>
 
 #include "FBLib/FB_API.hpp"
+#include "pros/distance.hpp"
 #include "pros/motor_group.hpp"
 #include "pros/rotation.hpp"
 #include "sim/drive_world.hpp"
@@ -20,7 +22,7 @@ namespace fbtest {
 FBLIB::ChassisConfig simTunedConfig();
 
 struct RobotOptions {
-    sim::DriveSpec drive{};
+    sim::DriveSpec drive{};  // its distance sensors go in the chassis's slots, in order
     FBLIB::Pose start{0.0f, 0.0f, FBLIB::HALF_PI};  // true and believed start pose (facing +Y)
     FBLIB::ChassisConfig config{simTunedConfig()};
     bool trackingWheels{false};  // vertical + horizontal wheels on rotation sensors 11 and 12
@@ -39,6 +41,7 @@ public:
     std::unique_ptr<pros::Rotation> horizRotation;
     std::unique_ptr<FBLIB::TrackingWheel> vertWheel;
     std::unique_ptr<FBLIB::TrackingWheel> horizWheel;
+    std::vector<std::unique_ptr<pros::Distance>> distanceSensors;
     FBLIB::Drivetrain drivetrain;
     FBLIB::OdomSensors sensors;
     FBLIB::Chassis chassis;
@@ -53,5 +56,12 @@ public:
 
 /// The options with tracking wheels fitted (ports 11, 12)
 RobotOptions withTrackingWheels(RobotOptions options = {});
+
+/// Distance sensor slots of withDistanceSensors(), as on the template robot
+enum SensorSlot { FRONT_L, FRONT_R, LEFT, BACK, RIGHT };
+
+/// The options with the template robot's five distance sensors (ports 13-17,
+/// in SensorSlot order; the front two and the back one mounted high)
+RobotOptions withDistanceSensors(RobotOptions options = {});
 
 }  // namespace fbtest

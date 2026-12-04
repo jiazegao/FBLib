@@ -10,14 +10,33 @@
 //
 // The world installs itself as the kernel's physics step: it only moves while
 // virtual time advances, i.e. while every task is blocked.
+//
+// Optional: the field's walls, which stop the robot (`DriveSpec::walls`), and
+// V5 distance sensors that read the walls, the field elements and any other
+// objects (setField, setObjects).
 
 #include <cstdint>
 #include <mutex>
+#include <random>
 #include <vector>
 
+#include "FBLib/Tracking/MCL_Tracking.hpp"
 #include "FBLib/Util/Util.hpp"
 
 namespace sim {
+
+/// A V5 distance sensor on the robot. Like the real one it reports the
+/// distance to the nearest surface in mm up to 2000 mm (9999 and confidence 0
+/// beyond), confidence 63 beyond 200 mm and 10 nearer (the sensor only rates
+/// far readings), with Gaussian noise, and a new reading every
+/// DriveSpec::distancePeriodMs.
+struct DistanceSensorSpec {
+    int port{0};
+    double x{0.0};      // inches ahead of the tracking centre
+    double y{0.0};      // inches left of it
+    double theta{0.0};  // where it points: radians CCW from straight ahead
+    bool high{false};   // mounted high: sees the field map's high elements, not its low ones
+};
 
 struct DriveSpec {
     std::vector<int> leftPorts{1, 2, 3};
@@ -40,6 +59,23 @@ struct DriveSpec {
     int horizPort{0};
     double horizOffset{0.0};
     double horizDiameter{2.0};
+    // Field walls, inside faces at +-fieldHalf. The distance sensors always
+    // see them; with `walls` they also stop the robot: its footprint (a
+    // rectangle 2 halfLength long and 2 halfWidth wide around the tracking
+    // centre) stays inside, and its wheels stall against a wall.
+    bool walls{false};
+    double fieldHalf{70.2};
+    double halfLength{7.5};
+    double halfWidth{7.5};
+    std::vector<DistanceSensorSpec> distanceSensors;
+    std::uint32_t distancePeriodMs{33};
+    double distanceNoise{0.01};  // sigma as a fraction of the distance (3 mm at least)
+    std::uint32_t seed{1};       // for the reading noise
+};
+
+/// A round object the distance sensors see (inches)
+struct Disc {
+    double x, y, r;
 };
 
 class DriveWorld {
@@ -61,11 +97,28 @@ public:
     /// Move the robot without turning its wheels (a push, or wheel slip)
     void shove(double dx, double dy, double dTheta = 0.0);
 
+    /// What the distance sensors see inside the walls. The MCL field map is
+    /// the best description of the real field there is: high sensors see its
+    /// high and universal elements, low sensors its low and universal ones.
+    void setField(const FBLIB::MclTracking::FieldMap& map);
+    /// Other objects every sensor sees, e.g. a robot in the way
+    void setObjects(const std::vector<Disc>& objects);
+
     const DriveSpec& spec() const { return mSpec; }
     double freeSpeed() const;  // in/s at 12 V
 
 private:
+    struct Segment {
+        double x1, y1, x2, y2;
+    };
+
     void step(double dt);
+    void keepInsideWalls(double dt);
+    /// Distance (inches) along a ray to the nearest surface a sensor at that
+    /// height sees: a wall, a field element or an object
+    double castRay(double x, double y, double c, double s, bool high) const;
+    /// New readings for every distance sensor (caller holds mMutex)
+    void readDistanceSensors();
 
     DriveSpec mSpec;
     mutable std::mutex mMutex;
@@ -76,6 +129,12 @@ private:
     double mSVert{0.0}, mSHoriz{0.0};
     double mVoltsL{0.0}, mVoltsR{0.0};
     double mSinceSampleMs{0.0};
+    double mSinceDistanceMs{0.0};
+    std::vector<Segment> mHighSegments, mLowSegments, mSegments;  // high only, low only, every height
+    std::vector<Disc> mHighDiscs, mLowDiscs, mDiscs;
+    std::vector<Disc> mObjects;
+    std::mt19937 mRng;
+    std::normal_distribution<double> mNoise{0.0, 1.0};
 };
 
 }  // namespace sim
