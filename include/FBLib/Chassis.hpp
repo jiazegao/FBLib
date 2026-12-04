@@ -2,8 +2,10 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <queue>
+#include <utility>
 #include <vector>
 
 #include "pros/distance.hpp"
@@ -319,6 +321,15 @@ public:
     /// Start/stop all tracking systems
     void startTracking();
     void stopTracking();
+
+    /// Correct one coordinate from distance sensor `slot`, pointed square at
+    /// a wall: X from an east/west wall, Y from a north/south one (e.g. at
+    /// the start of a route). Averages its readings over `averageMs`
+    /// (blocking; keep the robot still), or with 0 uses its current reading.
+    /// Sets the pose with setPosition(), so MCL and RCL follow. Returns the
+    /// axis and its new value, or CoordType::INVALID (changing nothing)
+    /// without a usable reading. Does nothing in a preview.
+    std::pair<CoordType, float> resetFromSensor(int slot, uint32_t averageMs = 0);
 
     // ========================================================================
     // Tuning

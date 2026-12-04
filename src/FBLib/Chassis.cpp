@@ -765,6 +765,19 @@ void Chassis::stopTracking() {
     mMcl.stopTracking();
 }
 
+std::pair<CoordType, float> Chassis::resetFromSensor(int slot, uint32_t averageMs) {
+    if (previewing()) return {CoordType::INVALID, 0.0f};  // real sensors, simulated pose
+    const auto [axis, value] = mRcl.getBotCoordFromSensor(slot, mOdom.getPose(), averageMs);
+    if (axis == CoordType::INVALID) return {axis, value};
+    const Pose pose = mOdom.getPose();
+    if (axis == CoordType::X) {
+        setPosition(value, pose.y);
+    } else {
+        setPosition(pose.x, value);
+    }
+    return {axis, value};
+}
+
 // ========================================================================
 // Tuning
 // ========================================================================
