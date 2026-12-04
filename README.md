@@ -445,7 +445,7 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | [test_pid.cpp](tests/test_pid.cpp) | PID integral zone and limit, sign-flip reset, no carry-over between motions, derivative smoothing |
 | [test_ramsete.cpp](tests/test_ramsete.cpp) | RAMSETE gain scaling, no speed bias from the lookahead, offset correction, settling at the end, chaining |
 | [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits; `MotionResult` and the result logs |
-| [template/test_template.cpp](tests/template/test_template.cpp) | The template's `Left 30` route, run as a path preview |
+| [template/test_template.cpp](tests/template/test_template.cpp) | The template's `Left 30` route: as a path preview, and run on the simulated drivetrain, where it must finish inside the 15 s autonomous period (12.9 s) |
 
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display, and the simulation is idealized: passing tests don't replace tuning on the robot.
 
