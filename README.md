@@ -339,7 +339,7 @@ PID errors are in inches (lateral) and radians (angular); outputs are motor unit
 
 1. **Tune the angular gains first,** with `turnToHeading`. Raise kP until turns overshoot, then raise kD until the overshoot is gone.
 2. **Then tune the lateral gains,** with `moveDistance`.
-3. **Check the results.** A motion only counts as settled once the robot is at rest inside its tolerance. If motions end `Stopped` a few degrees or inches off (`chassis.recentResults()`), friction is beating the P term at that error. Raise kP, or add kI. Turns need the most: 100 (the default) can't push the last 6° against 1 V of friction.
+3. **Check the results.** A motion only counts as settled once the robot is at rest inside its tolerance. If motions end `Stopped` a few degrees or inches off (`chassis.recentResults()`), friction is beating the P term at that error. Raise kP, or add kI. Turns need it most: in the simulator, with 1 V of friction, the default angular kP of 100 can't push the last 6°.
    - **Add `kI` if a motion stops short.** A small kI with `PIDOptions` keeps it to the last few inches or degrees (see [PID options](#pid-options)). Give it time to act: raise `ExitConditions::nearMs`, the time a robot stuck near the target is given before it ends `Stopped`. In the simulator, angular kI 600 with an 8° zone and sign-flip reset took the default gains from stopping 3.8° short to settling in 710 ms.
 4. **Gain changes apply to the next motion.** `setLateralGains()` and `setAngularGains()` don't affect a motion that is already running.
 5. **RAMSETE:** keep `lookaheadDist` short; long lookaheads cut corners. Raise `bBar` (2 to 4) to pull back onto the path harder, lower it if the robot weaves. The speed comes from `maxSpeed` and `maxAccel` alone.
@@ -428,7 +428,7 @@ The Makefile builds an application (`IS_LIBRARY:=0`). To build a reusable librar
 The tests run on your computer, not the brain. They need `make` and g++ or clang++ with C++20; no PROS toolchain.
 
 ```bash
-make -C tests                          # build and run every test (about a second)
+make -C tests                          # build and run every test (the run takes about a second)
 make -C tests ARGS=Odom                # only the tests whose name contains "Odom"
 make -C tests SAN=address,undefined    # with AddressSanitizer and UBSan
 make -C tests SAN=thread               # with ThreadSanitizer
