@@ -72,7 +72,7 @@ Convert with `vexToStdRad()` and `stdRadToVexDeg()` when you work with `Pose.the
 | `turnToPoint(x, y, …)` | Turns in place to face a point. |
 | `swingToHeading(deg, side, …)` | Turns by pivoting on one side: `SwingSide::Left` keeps the left wheels still. |
 | `moveArc(x, y, radius, …)` | Follows the circle of `radius` through the start position and the target: positive = counter-clockwise, always the shorter arc, 0 = straight line. |
-| `moveBoomerang(x, y, deg, …)` | Curves into a pose, arriving at heading `deg`. |
+| `moveBoomerang(x, y, deg, …)` | Curves into a pose, arriving at heading `deg`. Inside 7.5" it only drives along the final heading, so it can't fix a sideways offset there: for a target that close and off to one side, use `moveToPoint` then `turnToHeading`. |
 | `moveRAMSETE(path, …)` | Follows a list of poses; each `theta` is the direction of travel, in radians. |
 | `runMotion(motion, timeout, async)` | Runs your own `Motion` subclass (see [Custom motions](#custom-motions)). |
 
@@ -89,8 +89,8 @@ chassis.moveToPoint(24, 24, 2000, {.forwards = false, .maxSpeed = 80});
 | `forwards` | `true` | `false` drives backwards | distance, point, arc, boomerang |
 | `maxSpeed` | 127 | output limit | all |
 | `minSpeed` | 0 | if > 0, never slows below this and ends as soon as it passes the target (motion chaining) | all; for RAMSETE it is the slowest profiled speed |
-| `targetTolerance` | 1" or 2° | settle window | all |
-| `earlyExitRange` | 0 | ends the motion this far from the target | distance, point |
+| `targetTolerance` | 1" or 2° | how close counts as arrived: true distance to the target (along the start heading for `moveDistance`), or heading error for turns | all |
+| `earlyExitRange` | 0 | ends the motion this far from the target, without stopping | distance, point |
 | `direction` | `SHORTEST` | `CW` or `CCW` forces the turn direction until the robot first passes the target | turns, swing |
 | `offset` | 0 | faces this many VEX degrees clockwise of the point (180 = face away) | turn to point |
 | `headingTolerance` | 2° | final heading window | boomerang, RAMSETE |
@@ -116,10 +116,33 @@ chassis.cancelMotion();                       // stop the running motion and dro
 ```
 
 A motion ends when the first of these happens:
-1. It reaches its target (within tolerance), its `earlyExitRange`, or, with `minSpeed > 0`, passes the target.
-2. Its timeout expires.
-3. It stops making progress for `ChassisConfig::stallTimeoutMs` (default 1000 ms; 0 disables this). This covers a pinned robot, or friction stopping it just short of its tolerance, even when the timeout is 0.
-4. `cancelMotion()` is called.
+1. **Settled:** it is within tolerance and has stopped, for 60 ms. Stopped means slower than 8 in/s and 13°/s. Speed is measured as travel over the last 30 ms, never from one 10 ms tick, which is too coarse.
+2. **Stopped:** it came to rest near the target but outside tolerance (within 3× the tolerance, no longer getting closer for 200 ms). The result says how far off it ended.
+3. **Chained:** with `minSpeed > 0`, it reaches or passes the target; with `earlyExitRange`, it gets that close. Either way it ends without stopping, so the next motion takes over at speed.
+4. **Timeout:** its timeout expires.
+5. **Stalled:** it makes no progress for `ChassisConfig::stallTimeoutMs` (default 1000 ms; 0 disables this). This covers a pinned robot, even when the timeout is 0.
+6. **Cancelled:** `cancelMotion()` is called.
+
+Tolerances are judged on the true distance to the target. Close in, `moveToPoint` and `moveBoomerang` stop steering, so a robot that ends up beside its target reports the miss instead of arriving.
+
+`ChassisConfig::exits` (an `ExitConditions`) holds these numbers; `chassis.setExitConditions()` changes them from the next motion.
+
+A blocking call returns a `MotionResult`; an async call returns one with `exit == MotionExit::Pending`, and `chassis.lastResult()` has it once the motion is done:
+
+```cpp
+MotionResult r = chassis.moveToPoint(24, 24, 2000);
+if (!r.reached()) printf("%s, %.1f in off\n", toString(r.exit), r.distanceError);
+```
+
+| Field | Meaning |
+|---|---|
+| `exit` | `Settled`, `Stopped`, `Passed` (chained), `EarlyExit`, `Finished` (the motion ended itself), `Stalled`, `Timeout`, `Cancelled` |
+| `reached()` | true for `Settled`, `Passed`, `EarlyExit` and `Finished` |
+| `distanceError`, `headingError` | inches and degrees from the target at the end; NaN where the motion has no such target (a turn has no position target) |
+| `durationMs`, `exitSpeed`, `exitTurnSpeed` | how long it ran, and how fast the robot was still moving when it ended (in/s, °/s) |
+| `id` | 1, 2, 3, … in the order motions were issued |
+
+`chassis.recentResults()` returns the last 16. Printing them after a routine shows which motions lost time or accuracy. A preview keeps its own results.
 
 Joystick input to `tank()`, `arcade()` and `curvature()` is ignored while a motion is queued or running, so a macro triggered from driver control isn't fought by the sticks.
 
@@ -149,7 +172,12 @@ private:
 chassis.runMotion(std::make_unique<DriveForTime>(0.5f));
 ```
 
-`MotionContext` gives a motion the shared lateral and angular PID controllers, the track width and the drivetrain's top speed. Set `MotionOutput::remaining` (wheel travel still needed, in inches) if you want the stall exit to apply. The helpers in Motion.hpp mix lateral and angular commands into left/right (`mixDrive`, positive angular = counter-clockwise) and apply a minimum speed (`applyMinSpeed`).
+`MotionContext` gives a motion the shared lateral and angular PID controllers, the track width and the drivetrain's top speed. A motion that sets `done` ends with `exit` (default `Finished`). Optional `MotionOutput` fields bring in the other exits:
+- `remaining`: wheel travel still needed, in inches. The stall exit needs it.
+- `proximity`: `Far`, `Near` or `InTolerance`. With it, the motion settles like the built-in ones; `proximityOf(error, tolerance, ctx.nearFactor)` computes it.
+- `distanceError`, `headingError`: copied into the result.
+
+The helpers in Motion.hpp mix lateral and angular commands into left/right (`mixDrive`, positive angular = counter-clockwise) and apply a minimum speed (`applyMinSpeed`).
 
 ## Localization
 
@@ -301,7 +329,7 @@ Porting a LemLib route:
 - **Relative moves:** use `moveDistance()`. It measures from where the motion starts, so it stays correct when chained after an async motion.
 - **Gains:** LemLib's derivative is per 10 ms tick, and its angular error is in degrees. Multiply lateral kD by 0.01. Multiply angular kP by 57.3 and angular kD by 0.573.
 - **Drive curves:** `DriveCurve` uses LemLib's `ExpoDriveCurve` formula, so the same three numbers feel the same.
-- **Timing:** with LemLib exit ranges of 0, every motion ran for its full timeout. A LemLib async call also waited for the previous motion before starting. FBLib motions end when they arrive. Where the robot was meant to stay put for the rest of a motion, for example while intaking, `waitUntil(start, ms)` in [autons.cpp](src/robot/autons.cpp) keeps that time.
+- **Timing:** with LemLib exit ranges of 0, every motion ran for its full timeout. A LemLib async call also waited for the previous motion before starting. FBLib motions end once they settle at the target. Where the robot was meant to stay put for the rest of a motion, for example while intaking, `waitUntil(start, ms)` in [autons.cpp](src/robot/autons.cpp) keeps that time.
 - **Direct motor commands during a motion:** these were overwritten by LemLib's motion loop and are overwritten by FBLib's too. Cancel or finish the motion first.
 
 ## Tuning
@@ -310,7 +338,8 @@ PID errors are in inches (lateral) and radians (angular); outputs are motor unit
 
 1. **Tune the angular gains first,** with `turnToHeading`. Raise kP until turns overshoot, then raise kD until the overshoot is gone.
 2. **Then tune the lateral gains,** with `moveDistance`.
-3. **Add `kI` if a motion stops short.** A small kI with a `windupRange` helps when motions consistently stop a few degrees or inches early. Friction can stop the P term short of the tolerance; the motion then ends through the stall exit about 1 s later.
+3. **Check the results.** A motion only counts as settled once the robot is at rest inside its tolerance. If motions end `Stopped` a few degrees or inches off (`chassis.recentResults()`), friction is beating the P term at that error. Raise kP, or add kI. Turns need the most: 100 (the default) can't push the last 6° against 1 V of friction.
+   - **Add `kI` if a motion stops short.** A small kI with a `windupRange` helps when motions consistently stop a few degrees or inches early. Give it time to act: raise `ExitConditions::nearMs`, the time a robot stuck near the target is given before it ends `Stopped`.
 4. **Gain changes apply to the next motion.** `setLateralGains()` and `setAngularGains()` don't affect a motion that is already running.
 5. **RAMSETE:** keep `lookaheadDist` short. Long lookaheads cut corners.
 6. **Boomerang:** raise `lead` for wider curves. Raising `leadDecay` straightens the approach, but leaves less room to line up the final heading.
@@ -321,10 +350,10 @@ PID errors are in inches (lateral) and radians (angular); outputs are motor unit
 FBLib/
 ├── include/FBLib/
 │   ├── FB_API.hpp                ← single include for the whole library
-│   ├── Chassis.hpp               ← coordination: Chassis (motion queue, tasks, timeouts,
+│   ├── Chassis.hpp               ← coordination: Chassis (motion queue, tasks, exits, timeouts,
 │   │                                stall exit, cancel, dry-run), Drivetrain, DriveCurve, ChassisConfig
 │   ├── Movement_Control/         ← all motion math, one module per movement type
-│   │   ├── Motion.hpp            ← Motion interface, MotionContext/MotionOutput, drive mixer
+│   │   ├── Motion.hpp            ← Motion interface, MotionContext/MotionOutput/MotionResult, drive mixer
 │   │   ├── MoveToPoint.hpp       ← MoveDistanceMotion, MoveToPointMotion
 │   │   ├── TurnToPoint.hpp       ← TurnToHeadingMotion, TurnToPointMotion, SwingMotion
 │   │   ├── Arc.hpp               ← ArcMotion + arc geometry helpers
@@ -352,7 +381,7 @@ FBLib/
 The motion math and the coordination are separate:
 1. **Build:** `chassis.moveToPoint(...)` creates a `MoveToPointMotion` and queues it.
 2. **Run:** the motion task calls the motion's `start()` once, then `update()` every 10 ms with the latest pose. It sends the returned commands to the motors, or to the simulated robot while previewing.
-3. **End:** the task ends the motion when it reports done, or on timeout, stall or cancellation.
+3. **End:** the task ends the motion once the robot has settled at the target (from the proximity the motion reports and the measured speed), when the motion reports done, or on timeout, stall or cancellation. It records a `MotionResult`.
 
 The motion classes never touch hardware or tasks, which is why they behave identically on the robot and in the preview.
 
@@ -393,6 +422,7 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | File | Covers |
 |---|---|
 | [test_chassis.cpp](tests/test_chassis.cpp) | Odometry against the simulated robot; the motion queue: blocking, async, cancel, timeout, stall; dry-run previews |
+| [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits; `MotionResult` and the result logs |
 | [template/test_template.cpp](tests/template/test_template.cpp) | The template's `Left 30` route, run as a path preview |
 
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display, and the simulation is idealized: passing tests don't replace tuning on the robot.
@@ -404,4 +434,5 @@ GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every pus
 - **Async by choice, not by default.** Every movement can block or not, and one task runs them all in order.
 - **Previews run the real routine.** No waypoints to keep in sync: the preview is whatever the routine actually does, simulated.
 - **No hangs.** With the stall exit, a motion without a timeout still ends when the robot stops making progress.
+- **Arrival is measured, not assumed.** A motion settles only when the robot is at rest inside the tolerance, judged on the true distance. Every motion reports how it ended and how far off it was.
 - **LemLib-independent.** A clean-room implementation; LemLib was a reference only.

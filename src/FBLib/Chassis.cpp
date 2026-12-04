@@ -131,6 +131,45 @@ constexpr uint32_t MOTION_PERIOD_MS = 10;
 constexpr float MOTION_PERIOD_S = MOTION_PERIOD_MS / 1000.0f;
 constexpr int DRYRUN_MAX_ITERS = 60000;       // 10 simulated minutes per motion
 constexpr float STALL_PROGRESS_EPS = 0.05f;   // inches of wheel travel that count as progress
+
+/// The robot's recent poses, so speeds are measured as travel over a time
+/// window. A single 10 ms tick is too coarse: one encoder count per tick is
+/// already a few inches per second on a typical drive.
+class PoseWindow {
+public:
+    void add(float timeMs, const Pose& pose) {
+        mTimes[mNext] = timeMs;
+        mPoses[mNext] = pose;
+        mNext = (mNext + 1) % SIZE;
+        if (mCount < SIZE) mCount++;
+    }
+
+    /// Speeds over the most recent span of at least windowMs; false until
+    /// that much history exists.
+    bool speeds(float windowMs, float& linearInPerSec, float& angularDegPerSec) const {
+        const int newest = (mNext + SIZE - 1) % SIZE;
+        for (int back = 1; back < mCount; back++) {
+            const int i = (newest + SIZE - back) % SIZE;
+            const float spanMs = mTimes[newest] - mTimes[i];
+            if (spanMs >= windowMs) {
+                const float seconds = spanMs / 1000.0f;
+                linearInPerSec = distance(mPoses[i].x, mPoses[i].y, mPoses[newest].x, mPoses[newest].y) / seconds;
+                angularDegPerSec = std::fabs(radToDeg(angleDiffRad(mPoses[i].theta, mPoses[newest].theta))) / seconds;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static constexpr float MAX_WINDOW_MS = 600.0f;  // what SIZE ticks of history cover
+
+private:
+    static constexpr int SIZE = 64;
+    std::array<float, SIZE> mTimes{};
+    std::array<Pose, SIZE> mPoses{};
+    int mNext{0};
+    int mCount{0};
+};
 }  // namespace
 
 Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
@@ -144,6 +183,7 @@ Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
       mAngularPID(config.angularGains, config.angularWindupRange, config.angularFlipReset),
       mLateralGains(config.lateralGains),
       mAngularGains(config.angularGains),
+      mExits(config.exits),
       mThrottleCurve(config.throttleCurve),
       mSteerCurve(config.steerCurve)
 {
@@ -339,48 +379,52 @@ void Chassis::curvature(float throttle, float steer) {
 // Movement Commands (public API) — build the Motion, hand it to the queue
 // ========================================================================
 
-void Chassis::moveDistance(float target, float timeout, const MoveDistanceParams& params, bool async) {
-    enqueueMotion(std::make_unique<MoveDistanceMotion>(target, params), timeout, async);
+MotionResult Chassis::moveDistance(float target, float timeout, const MoveDistanceParams& params, bool async) {
+    return enqueueMotion(std::make_unique<MoveDistanceMotion>(target, params), timeout, async);
 }
 
-void Chassis::moveToPoint(float x, float y, float timeout, const MoveToPointParams& params, bool async) {
-    enqueueMotion(std::make_unique<MoveToPointMotion>(x, y, params), timeout, async);
+MotionResult Chassis::moveToPoint(float x, float y, float timeout, const MoveToPointParams& params, bool async) {
+    return enqueueMotion(std::make_unique<MoveToPointMotion>(x, y, params), timeout, async);
 }
 
-void Chassis::turnToHeading(float thetaDeg, float timeout, const TurntoHeadingParams& params, bool async) {
-    enqueueMotion(std::make_unique<TurnToHeadingMotion>(vexToStdRad(thetaDeg), params), timeout, async);
+MotionResult Chassis::turnToHeading(float thetaDeg, float timeout, const TurntoHeadingParams& params, bool async) {
+    return enqueueMotion(std::make_unique<TurnToHeadingMotion>(vexToStdRad(thetaDeg), params), timeout, async);
 }
 
-void Chassis::turnToPoint(float x, float y, float timeout, const TurnToPointParams& params, bool async) {
-    enqueueMotion(std::make_unique<TurnToPointMotion>(x, y, params), timeout, async);
+MotionResult Chassis::turnToPoint(float x, float y, float timeout, const TurnToPointParams& params, bool async) {
+    return enqueueMotion(std::make_unique<TurnToPointMotion>(x, y, params), timeout, async);
 }
 
-void Chassis::moveArc(float x, float y, float radius, float timeout, const ArcParams& params, bool async) {
-    enqueueMotion(std::make_unique<ArcMotion>(x, y, radius, params), timeout, async);
+MotionResult Chassis::moveArc(float x, float y, float radius, float timeout, const ArcParams& params, bool async) {
+    return enqueueMotion(std::make_unique<ArcMotion>(x, y, radius, params), timeout, async);
 }
 
-void Chassis::moveBoomerang(float x, float y, float thetaDeg, float timeout, const BoomerangParams& params, bool async) {
-    enqueueMotion(std::make_unique<BoomerangMotion>(x, y, vexToStdRad(thetaDeg), params), timeout, async);
+MotionResult Chassis::moveBoomerang(float x, float y, float thetaDeg, float timeout, const BoomerangParams& params, bool async) {
+    return enqueueMotion(std::make_unique<BoomerangMotion>(x, y, vexToStdRad(thetaDeg), params), timeout, async);
 }
 
-void Chassis::moveRAMSETE(const std::vector<Pose>& path, float timeout, const RAMSETEParams& params, bool async) {
-    enqueueMotion(std::make_unique<RamseteMotion>(path, params), timeout, async);
+MotionResult Chassis::moveRAMSETE(const std::vector<Pose>& path, float timeout, const RAMSETEParams& params, bool async) {
+    return enqueueMotion(std::make_unique<RamseteMotion>(path, params), timeout, async);
 }
 
-void Chassis::swingToHeading(float thetaDeg, SwingSide side, float timeout, const SwingParams& params, bool async) {
-    enqueueMotion(std::make_unique<SwingMotion>(vexToStdRad(thetaDeg), side, params), timeout, async);
+MotionResult Chassis::swingToHeading(float thetaDeg, SwingSide side, float timeout, const SwingParams& params, bool async) {
+    return enqueueMotion(std::make_unique<SwingMotion>(vexToStdRad(thetaDeg), side, params), timeout, async);
 }
 
-void Chassis::runMotion(std::unique_ptr<Motion> motion, float timeout, bool async) {
-    enqueueMotion(std::move(motion), timeout, async);
+MotionResult Chassis::runMotion(std::unique_ptr<Motion> motion, float timeout, bool async) {
+    return enqueueMotion(std::move(motion), timeout, async);
 }
 
 // ========================================================================
 // Motion queue and execution
 // ========================================================================
 
-void Chassis::enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async) {
-    if (!motion) return;
+MotionResult Chassis::enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async) {
+    MotionResult result;  // Pending
+    if (!motion) {
+        result.exit = MotionExit::Cancelled;  // nothing to run
+        return result;
+    }
     ensureMotionTask();
 
     const bool simulate = previewing();
@@ -392,7 +436,10 @@ void Chassis::enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool 
     mQueueMutex.lock();
     while (!mMotionQueue.empty()) {
         mQueueMutex.unlock();
-        if (mCancelGeneration.load() != generation) return;  // cancelled while waiting
+        if (mCancelGeneration.load() != generation) {  // cancelled while waiting
+            result.exit = MotionExit::Cancelled;
+            return result;
+        }
         pros::delay(5);
         mQueueMutex.lock();
     }
@@ -408,14 +455,20 @@ void Chassis::enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool 
     mQueueMutex.unlock();
     mMotionTask->notify();
 
-    if (!async) {
-        // Block until the motion task finishes THIS motion (by sequence id).
-        // Every request is either executed or skipped (cancelled), so the
-        // completion counter always reaches it.
-        while (static_cast<int32_t>(mCompletedSeq.load() - seq) < 0) {
-            pros::delay(simulate ? 1 : 5);
-        }
+    result.id = seq;
+    if (async) return result;
+
+    // Block until the motion task finishes THIS motion (by sequence id).
+    // Every request is either executed or skipped (cancelled), so the
+    // completion counter always reaches it, and its result is recorded first.
+    while (static_cast<int32_t>(mCompletedSeq.load() - seq) < 0) {
+        pros::delay(simulate ? 1 : 5);
     }
+    std::lock_guard<pros::Mutex> lock(mResultsMutex);
+    const MotionResult* found = (simulate ? mDryRunResults : mResults).find(seq);
+    if (found != nullptr) return *found;
+    result.exit = MotionExit::Finished;  // 16 newer motions finished first: details gone
+    return result;
 }
 
 void Chassis::runMotionTask() {
@@ -438,35 +491,51 @@ void Chassis::runMotionTask() {
 
             // A request from before the last cancelMotion() is skipped, but its
             // sequence id is still published so a blocking caller is released.
+            MotionResult result;
+            result.id = req.seq;
+            result.exit = MotionExit::Cancelled;
             if (req.generation == mCancelGeneration.load()) {
-                executeMotion(req);
+                result = executeMotion(req);
             }
+            recordResult(result, req.dryRun);
             if (!req.dryRun) mPendingRealMotions--;
             mCompletedSeq.store(req.seq);
         }
     }
 }
 
-void Chassis::executeMotion(MotionRequest& req) {
+MotionResult Chassis::executeMotion(MotionRequest& req) {
     const bool simulate = req.dryRun;
 
-    // Start every motion with clean controllers and the latest gains.
+    // Start every motion with clean controllers and the latest settings.
+    ExitConditions exits;
     {
         std::lock_guard<pros::Mutex> lock(mGainsMutex);
         mLateralPID.setGains(mLateralGains);
         mAngularPID.setGains(mAngularGains);
+        exits = mExits;
     }
     mLateralPID.reset();
     mAngularPID.reset();
+    const float windowMs = clamp(exits.speedWindowMs, 10.0f, PoseWindow::MAX_WINDOW_MS);
 
-    MotionContext ctx{mLateralPID, mAngularPID, mDrivetrain.trackWidth, mDrivetrain.maxSpeedInPerSec()};
+    MotionContext ctx{mLateralPID, mAngularPID, mDrivetrain.trackWidth, mDrivetrain.maxSpeedInPerSec(),
+                      exits.nearFactor};
     req.motion->start(simulate ? simulatedPose() : mOdom.getPose(), ctx);
+
+    MotionResult result;
+    result.id = req.seq;
+    result.exit = MotionExit::Cancelled;  // unless something below ends it first
 
     const uint32_t startMs = pros::millis();
     uint32_t lastTickMs = startMs;
     float elapsedMs = 0.0f;           // real time, or simulated time when previewing
     float bestRemaining = std::numeric_limits<float>::infinity();
     float lastProgressMs = 0.0f;
+    float settledSinceMs = -1.0f;     // in tolerance and stopped since (< 0: not)
+    float nearSinceMs = -1.0f;        // near, stopped and not closing in since
+    float nearBest = std::numeric_limits<float>::infinity();
+    PoseWindow window;
 
     // Previews run FAST-FORWARDED: simulated time advances one period per
     // iteration without sleeping, so a 15 s auton previews in milliseconds
@@ -491,8 +560,54 @@ void Chassis::executeMotion(MotionRequest& req) {
             mDrivetrain.setVoltage(out.left, out.right);
         }
 
-        if (out.done) break;
-        if (req.timeout > 0 && elapsedMs >= req.timeout) break;
+        window.add(elapsedMs, pose);
+        float speed = 0.0f;
+        float turnSpeed = 0.0f;
+        const bool measured = window.speeds(windowMs, speed, turnSpeed);
+        result.distanceError = out.distanceError;
+        result.headingError = out.headingError;
+        result.durationMs = elapsedMs;
+        result.exitSpeed = speed;
+        result.exitTurnSpeed = turnSpeed;
+
+        if (out.done) {
+            result.exit = out.exit;
+            break;
+        }
+
+        // Settle exits (see ExitConditions). Chained motions end themselves
+        // through out.done before they get here.
+        const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
+        if (stopped && out.proximity == Proximity::InTolerance) {
+            if (settledSinceMs < 0.0f) settledSinceMs = elapsedMs;
+            if (elapsedMs - settledSinceMs >= exits.settleMs) {
+                result.exit = MotionExit::Settled;
+                break;
+            }
+        } else {
+            settledSinceMs = -1.0f;
+        }
+        if (stopped && out.proximity != Proximity::Far) {
+            const bool closing = out.remaining >= 0.0f && out.remaining < nearBest - STALL_PROGRESS_EPS;
+            if (nearSinceMs < 0.0f || closing) {
+                nearSinceMs = elapsedMs;
+                nearBest = out.remaining >= 0.0f ? out.remaining : std::numeric_limits<float>::infinity();
+            }
+            // At least settleMs: in tolerance, the settle timer decides; this
+            // one only covers a robot hovering at the edge of its tolerance.
+            if (elapsedMs - nearSinceMs >= std::max(exits.nearMs, exits.settleMs)) {
+                result.exit = out.proximity == Proximity::InTolerance ? MotionExit::Settled : MotionExit::Stopped;
+                break;
+            }
+        } else {
+            nearSinceMs = -1.0f;
+            nearBest = std::numeric_limits<float>::infinity();
+        }
+
+        if (req.timeout > 0 && elapsedMs >= req.timeout) {
+            result.exit = MotionExit::Timeout;
+            break;
+        }
 
         // Stall exit: remaining travel hasn't improved for stallTimeoutMs.
         // Motions that don't report progress (remaining < 0) are exempt.
@@ -501,12 +616,18 @@ void Chassis::executeMotion(MotionRequest& req) {
                 bestRemaining = out.remaining;
                 lastProgressMs = elapsedMs;
             }
-            if (mConfig.stallTimeoutMs > 0.0f && elapsedMs - lastProgressMs > mConfig.stallTimeoutMs) break;
+            if (mConfig.stallTimeoutMs > 0.0f && elapsedMs - lastProgressMs > mConfig.stallTimeoutMs) {
+                result.exit = MotionExit::Stalled;
+                break;
+            }
         }
 
         if (simulate) {
             elapsedMs += MOTION_PERIOD_MS;
-            if (iteration + 1 >= DRYRUN_MAX_ITERS) break;
+            if (iteration + 1 >= DRYRUN_MAX_ITERS) {
+                result.exit = MotionExit::Timeout;
+                break;
+            }
             if ((iteration & 31) == 31) pros::delay(1);  // yield CPU periodically
         } else {
             pros::delay(MOTION_PERIOD_MS);
@@ -516,6 +637,26 @@ void Chassis::executeMotion(MotionRequest& req) {
     if (!simulate) mDrivetrain.setVoltage(0, 0);
     mLateralPID.reset();
     mAngularPID.reset();
+    return result;
+}
+
+void Chassis::ResultLog::add(const MotionResult& result) {
+    entries[count % RESULT_LOG_SIZE] = result;
+    count++;
+}
+
+const MotionResult* Chassis::ResultLog::find(std::uint32_t id) const {
+    const std::uint32_t n = std::min(count, RESULT_LOG_SIZE);
+    for (std::uint32_t back = 1; back <= n; back++) {
+        const MotionResult& entry = entries[(count - back) % RESULT_LOG_SIZE];
+        if (entry.id == id) return &entry;
+    }
+    return nullptr;
+}
+
+void Chassis::recordResult(const MotionResult& result, bool dryRun) {
+    std::lock_guard<pros::Mutex> lock(mResultsMutex);
+    (dryRun ? mDryRunResults : mResults).add(result);
 }
 
 void Chassis::ensureMotionTask() {
@@ -565,6 +706,26 @@ void Chassis::waitUntilSettled() {
     }
 }
 
+MotionResult Chassis::lastResult() const {
+    const bool simulate = previewing();
+    std::lock_guard<pros::Mutex> lock(mResultsMutex);
+    const ResultLog& log = simulate ? mDryRunResults : mResults;
+    if (log.count == 0) return MotionResult{};
+    return log.entries[(log.count - 1) % RESULT_LOG_SIZE];
+}
+
+std::vector<MotionResult> Chassis::recentResults() const {
+    const bool simulate = previewing();
+    std::lock_guard<pros::Mutex> lock(mResultsMutex);
+    const ResultLog& log = simulate ? mDryRunResults : mResults;
+    std::vector<MotionResult> out;
+    const std::uint32_t n = std::min(log.count, RESULT_LOG_SIZE);
+    for (std::uint32_t i = log.count - n; i < log.count; i++) {
+        out.push_back(log.entries[i % RESULT_LOG_SIZE]);
+    }
+    return out;
+}
+
 void Chassis::waitUntilDist(float dist) {
     // getPose() follows the simulated pose while previewing. Stop waiting when
     // the motion ends — it may finish (or time out) short of `dist`.
@@ -605,6 +766,16 @@ void Chassis::setLateralGains(const PIDGains& gains) {
 void Chassis::setAngularGains(const PIDGains& gains) {
     std::lock_guard<pros::Mutex> lock(mGainsMutex);
     mAngularGains = gains;
+}
+
+void Chassis::setExitConditions(const ExitConditions& exits) {
+    std::lock_guard<pros::Mutex> lock(mGainsMutex);
+    mExits = exits;
+}
+
+ExitConditions Chassis::exitConditions() const {
+    std::lock_guard<pros::Mutex> lock(mGainsMutex);
+    return mExits;
 }
 
 void Chassis::setThrottleCurve(const DriveCurve& curve) {

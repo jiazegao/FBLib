@@ -13,10 +13,16 @@
 
 namespace fbtest {
 
+/// Gains tuned for the simulated robot (sim::DriveSpec defaults: 12" track,
+/// 450 rpm on 3.25" wheels, 1 V of friction), the way a real robot would be
+/// tuned. The library defaults are weaker: their angular kP can't push a turn
+/// the last 6 degrees against that friction.
+FBLIB::ChassisConfig simTunedConfig();
+
 struct RobotOptions {
     sim::DriveSpec drive{};
     FBLIB::Pose start{0.0f, 0.0f, FBLIB::HALF_PI};  // true and believed start pose (facing +Y)
-    FBLIB::ChassisConfig config{};
+    FBLIB::ChassisConfig config{simTunedConfig()};
     bool trackingWheels{false};  // vertical + horizontal wheels on rotation sensors 11 and 12
 };
 
@@ -41,6 +47,8 @@ public:
     float trueDistanceTo(float x, float y) const;
     /// True heading in VEX degrees
     float trueHeadingDeg() const;
+    /// Absolute difference between the true heading and a VEX heading (wraps)
+    float trueHeadingErrorDeg(float targetVexDeg) const;
 };
 
 /// The options with tracking wheels fitted (ports 11, 12)

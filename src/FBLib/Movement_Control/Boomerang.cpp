@@ -82,12 +82,25 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
     // Distance plus the turn still needed toward the current steering target
     out.remaining = dist + std::fabs(angularError) * ctx.trackWidth * 0.5f;
 
-    bool positionOk = dist < mParams.targetTolerance ||
-                      (mClose && std::fabs(lateralError) < mParams.targetTolerance);
-    bool headingOk = std::fabs(angleDiffRad(pose.theta, mTargetTheta)) < degToRad(mParams.headingTolerance);
+    // Arrival needs the true distance AND the final heading. Close in, the
+    // controller only drives along the final heading, so it can't remove a
+    // sideways offset: a robot that ends up beside the target reports that
+    // miss (Stopped, with its distanceError) instead of arriving. In
+    // particular a target closer than MOTION_CLOSE_RANGE with a sideways
+    // offset can't be reached; use moveToPoint + turnToHeading for that.
+    out.distanceError = dist;
+    out.headingError = std::fabs(radToDeg(angleDiffRad(pose.theta, mTargetTheta)));
+    out.proximity = furthest(proximityOf(dist, mParams.targetTolerance, ctx.nearFactor),
+                             proximityOf(out.headingError, mParams.headingTolerance, ctx.nearFactor));
+
     float travelSign = mParams.forwards ? 1.0f : -1.0f;
-    bool passed = mParams.minSpeed > 0.0f && mClose && lateralError * travelSign < 0.0f;
-    out.done = (positionOk && headingOk) || passed;
+    bool passed = mClose && lateralError * travelSign < 0.0f;
+    if (mParams.minSpeed > 0.0f && (out.proximity == Proximity::InTolerance || passed)) {
+        // With a minimum speed the robot can't stop on the target: hand over
+        // once it gets there or drives past it.
+        out.done = true;
+        out.exit = MotionExit::Passed;
+    }
     return out;
 }
 

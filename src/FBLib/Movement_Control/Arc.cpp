@@ -114,6 +114,8 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
     if (mAlreadyThere) {
         MotionOutput out;
         out.done = true;
+        out.exit = MotionExit::Settled;
+        out.distanceError = distanceToPoint(pose, mTargetX, mTargetY);
         return out;
     }
     if (mLine) return mLine->update(pose, dt, ctx);
@@ -149,9 +151,17 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
     // Arc still to drive plus the turn still needed (e.g. lining up at the start)
     out.remaining = std::fabs(remaining) + std::fabs(angularError) * ctx.trackWidth * 0.5f;
 
-    bool settled = std::fabs(remaining) < mParams.targetTolerance;
-    bool passed = mParams.minSpeed > 0.0f && remaining < 0.0f;
-    out.done = settled || passed;
+    // Arrival is judged on the distance to the target point itself, not just
+    // the arc length left, so drifting off the circle shows up as a miss.
+    out.distanceError = distanceToPoint(pose, mTargetX, mTargetY);
+    out.proximity = proximityOf(out.distanceError, mParams.targetTolerance, ctx.nearFactor);
+    // With a minimum speed the robot can't stop on the target: hand over to
+    // the next motion once it gets there or passes it.
+    if (mParams.minSpeed > 0.0f &&
+        (std::fabs(remaining) < mParams.targetTolerance || remaining < 0.0f)) {
+        out.done = true;
+        out.exit = MotionExit::Passed;
+    }
     return out;
 }
 

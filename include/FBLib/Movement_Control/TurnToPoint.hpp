@@ -41,7 +41,8 @@ bool headingWithinTolerance(float headingErrorRad, float toleranceRad);
 struct TurntoHeadingParams {
     TurnDirection direction{TurnDirection::SHORTEST};
     float maxSpeed{127.0f};
-    float minSpeed{0.0f};          // > 0: never slow below this; exits on passing the target (chaining)
+    float minSpeed{0.0f};          // > 0: never slow below this; ends on reaching or passing
+                                   // the heading without stopping (chaining)
     float targetTolerance{2.0f};   // VEX degrees
 };
 

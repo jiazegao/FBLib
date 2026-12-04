@@ -36,14 +36,23 @@ MotionOutput MoveDistanceMotion::update(const Pose& pose, float dt, const Motion
                           -mParams.maxSpeed, mParams.maxSpeed);
 
     MotionOutput out = mixDrive(lateral, angular, mParams.maxSpeed);
-    out.remaining = std::fabs(remaining);
+    // The request is a distance along the start heading, so that's what is
+    // measured: sideways drift isn't an error here.
+    const float error = std::fabs(remaining);
+    out.remaining = error;
+    out.distanceError = error;
+    out.proximity = proximityOf(error, mParams.targetTolerance, ctx.nearFactor);
 
-    bool settled = std::fabs(remaining) < mParams.targetTolerance;
-    bool earlyExit = mParams.earlyExitRange > 0.0f && std::fabs(remaining) < mParams.earlyExitRange;
-    // With a minimum speed the robot can't stop on the target; end the
-    // motion once it drives past it so the next motion takes over.
-    bool passed = mParams.minSpeed > 0.0f && remaining * mTravelSign < 0.0f;
-    out.done = settled || earlyExit || passed;
+    if (mParams.earlyExitRange > 0.0f && error < mParams.earlyExitRange) {
+        out.done = true;
+        out.exit = MotionExit::EarlyExit;
+    } else if (mParams.minSpeed > 0.0f &&
+               (out.proximity == Proximity::InTolerance || remaining * mTravelSign < 0.0f)) {
+        // With a minimum speed the robot can't stop on the target: hand over
+        // to the next motion once it gets there or drives past it.
+        out.done = true;
+        out.exit = MotionExit::Passed;
+    }
     return out;
 }
 
@@ -74,21 +83,31 @@ MotionOutput MoveToPointMotion::update(const Pose& pose, float dt, const MotionC
     float lateralError = dist * std::cos(angleDiffRad(pose.theta, bearing));
 
     bool close = dist < MOTION_CLOSE_RANGE;
-    if (!mLocked && close && std::fabs(angularError) < AIM_TOLERANCE) mLocked = true;
+    if (!mLocked && close && std::fabs(angularError) < AIM_TOLERANCE) {
+        mLocked = true;
+        mLockedHeading = pose.theta;
+        ctx.angularPID.reset();  // new error source: no derivative jump from the old one
+    }
 
     float lateral = clamp(ctx.lateralPID.update(lateralError, dt), -mParams.maxSpeed, mParams.maxSpeed);
-    float angular = clamp(ctx.angularPID.update(angularError, dt), -mParams.maxSpeed, mParams.maxSpeed);
+    float angular;
     if (mLocked) {
-        angular = 0.0f;  // stop steering at the point (see MOTION_CLOSE_RANGE)
-    } else if (close) {
-        // Close but not aimed (e.g. started a few inches beside the target):
-        // turn in place first. Rotating doesn't move the bearing, so this is
-        // stable; driving while steering this close to the point is not.
-        lateral = 0.0f;
-    } else if (mParams.forwards) {
-        lateral = std::max(lateral, 0.0f);  // turn toward a target behind instead of reversing
+        // Stop steering at the point (see MOTION_CLOSE_RANGE); just hold the
+        // heading it was aimed with, so a bump doesn't send it off sideways.
+        angular = clamp(ctx.angularPID.update(angleDiffRad(pose.theta, mLockedHeading), dt),
+                        -mParams.maxSpeed, mParams.maxSpeed);
     } else {
-        lateral = std::min(lateral, 0.0f);
+        angular = clamp(ctx.angularPID.update(angularError, dt), -mParams.maxSpeed, mParams.maxSpeed);
+        if (close) {
+            // Close but not aimed (e.g. started a few inches beside the target):
+            // turn in place first. Rotating doesn't move the bearing, so this is
+            // stable; driving while steering this close to the point is not.
+            lateral = 0.0f;
+        } else if (mParams.forwards) {
+            lateral = std::max(lateral, 0.0f);  // turn toward a target behind instead of reversing
+        } else {
+            lateral = std::min(lateral, 0.0f);
+        }
     }
     lateral = applyMinSpeed(lateral, mParams.minSpeed);
 
@@ -96,13 +115,23 @@ MotionOutput MoveToPointMotion::update(const Pose& pose, float dt, const MotionC
     // Remaining wheel travel: distance plus the turn still needed
     out.remaining = (mLocked ? std::fabs(lateralError) : dist) +
                     (mLocked ? 0.0f : std::fabs(angularError) * ctx.trackWidth * 0.5f);
+    // Arrival is judged on the true distance. Once locked the controller only
+    // drives along its heading, so a robot that locked a little to one side
+    // ends Stopped with that miss as its error instead of reporting success.
+    out.distanceError = dist;
+    out.proximity = proximityOf(dist, mParams.targetTolerance, ctx.nearFactor);
 
-    bool settled = dist < mParams.targetTolerance ||
-                   (mLocked && std::fabs(lateralError) < mParams.targetTolerance);
-    bool earlyExit = mParams.earlyExitRange > 0.0f && dist < mParams.earlyExitRange;
     float travelSign = mParams.forwards ? 1.0f : -1.0f;
-    bool passed = mParams.minSpeed > 0.0f && mLocked && lateralError * travelSign < 0.0f;
-    out.done = settled || earlyExit || passed;
+    if (mParams.earlyExitRange > 0.0f && dist < mParams.earlyExitRange) {
+        out.done = true;
+        out.exit = MotionExit::EarlyExit;
+    } else if (mParams.minSpeed > 0.0f && (out.proximity == Proximity::InTolerance ||
+                                           (mLocked && lateralError * travelSign < 0.0f))) {
+        // With a minimum speed the robot can't stop on the target: hand over
+        // once it gets there or drives past it.
+        out.done = true;
+        out.exit = MotionExit::Passed;
+    }
     return out;
 }
 

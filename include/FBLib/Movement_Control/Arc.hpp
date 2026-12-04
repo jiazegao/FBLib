@@ -39,8 +39,9 @@ float arcEndHeading(const Pose& current, float targetX, float targetY,
 struct ArcParams {
     bool forwards{true};           // false drives the arc backwards
     float maxSpeed{127.0f};
-    float minSpeed{0.0f};          // > 0: never slow below this; exits on passing the target (chaining)
-    float targetTolerance{1.0f};   // inches of arc length
+    float minSpeed{0.0f};          // > 0: never slow below this; ends on reaching or passing
+                                   // the target without stopping (chaining)
+    float targetTolerance{1.0f};   // inches from the target point
     float lead{0.0f};              // no effect (reserved)
 };
 

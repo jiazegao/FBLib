@@ -75,27 +75,33 @@ namespace {
 struct TurnCommand {
     float angular;  // CCW-positive command, limited to maxSpeed
     float error;    // resolved heading error (rad)
-    bool done;
 };
 
 TurnCommand computeTurn(float rawErrorRad, TurnDirectionResolver& resolver, float maxSpeed,
-                        float minSpeed, float toleranceDeg, float dt, const MotionContext& ctx) {
+                        float minSpeed, float dt, const MotionContext& ctx) {
     TurnCommand cmd{};
     cmd.error = resolver.resolve(rawErrorRad);
     cmd.angular = clamp(ctx.angularPID.update(cmd.error, dt), -maxSpeed, maxSpeed);
     cmd.angular = applyMinSpeed(cmd.angular, minSpeed);
-
-    bool settled = std::fabs(cmd.error) < degToRad(toleranceDeg);
-    // With a minimum speed the robot can't stop on the heading; end once it
-    // passes it so a chained motion takes over.
-    bool passed = minSpeed > 0.0f && resolver.crossedTarget();
-    cmd.done = settled || passed;
     return cmd;
+}
+
+/// Heading error, proximity and the chained exit, shared by every turn.
+void reportTurn(MotionOutput& out, const TurnCommand& cmd, const TurnDirectionResolver& resolver,
+                float minSpeed, float toleranceDeg, const MotionContext& ctx) {
+    const float errorDeg = std::fabs(radToDeg(cmd.error));
+    out.headingError = errorDeg;
+    out.proximity = proximityOf(errorDeg, toleranceDeg, ctx.nearFactor);
+    // With a minimum speed the robot can't stop on the heading: hand over to
+    // the next motion once it gets there or passes it.
+    if (minSpeed > 0.0f && (out.proximity == Proximity::InTolerance || resolver.crossedTarget())) {
+        out.done = true;
+        out.exit = MotionExit::Passed;
+    }
 }
 
 MotionOutput inPlaceTurn(const TurnCommand& cmd, float maxSpeed, float trackWidth) {
     MotionOutput out = mixDrive(0.0f, cmd.angular, maxSpeed);
-    out.done = cmd.done;
     out.remaining = std::fabs(cmd.error) * trackWidth * 0.5f;  // wheel arc length
     return out;
 }
@@ -111,8 +117,10 @@ TurnToHeadingMotion::TurnToHeadingMotion(float targetHeadingRad, const TurntoHea
 
 MotionOutput TurnToHeadingMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, mTarget), mResolver, mParams.maxSpeed,
-                                  mParams.minSpeed, mParams.targetTolerance, dt, ctx);
-    return inPlaceTurn(cmd, mParams.maxSpeed, ctx.trackWidth);
+                                  mParams.minSpeed, dt, ctx);
+    MotionOutput out = inPlaceTurn(cmd, mParams.maxSpeed, ctx.trackWidth);
+    reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, ctx);
+    return out;
 }
 
 // ============================================================================
@@ -126,8 +134,10 @@ MotionOutput TurnToPointMotion::update(const Pose& pose, float dt, const MotionC
     // Offset is clockwise in VEX degrees; standard-math angles grow CCW.
     float desired = bearingToPoint(pose, mTargetX, mTargetY) - degToRad(mParams.offset);
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, desired), mResolver, mParams.maxSpeed,
-                                  mParams.minSpeed, mParams.targetTolerance, dt, ctx);
-    return inPlaceTurn(cmd, mParams.maxSpeed, ctx.trackWidth);
+                                  mParams.minSpeed, dt, ctx);
+    MotionOutput out = inPlaceTurn(cmd, mParams.maxSpeed, ctx.trackWidth);
+    reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, ctx);
+    return out;
 }
 
 // ============================================================================
@@ -139,7 +149,7 @@ SwingMotion::SwingMotion(float targetHeadingRad, SwingSide side, const SwingPara
 
 MotionOutput SwingMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, mTarget), mResolver, mParams.maxSpeed,
-                                  mParams.minSpeed, mParams.targetTolerance, dt, ctx);
+                                  mParams.minSpeed, dt, ctx);
     MotionOutput out;
     // Pivoting on a stationary side: the moving side alone sets the rotation.
     // Counter-clockwise needs the right side forward or the left side back.
@@ -150,8 +160,8 @@ MotionOutput SwingMotion::update(const Pose& pose, float dt, const MotionContext
         out.left = -cmd.angular;
         out.right = 0.0f;
     }
-    out.done = cmd.done;
     out.remaining = std::fabs(cmd.error) * ctx.trackWidth;  // the moving wheel's arc
+    reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, ctx);
     return out;
 }
 

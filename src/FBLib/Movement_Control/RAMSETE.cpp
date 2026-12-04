@@ -110,6 +110,7 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
     const int n = static_cast<int>(mPath.size());
     if (n < 2) {
         out.done = true;
+        out.exit = MotionExit::Finished;
         return out;
     }
 
@@ -177,12 +178,17 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
     const Pose& end = mPath.back();
     float distToEnd = distanceToPoint(pose, end.x, end.y);
     float aheadOfEnd = (end.x - pose.x) * std::cos(mEndTangent) + (end.y - pose.y) * std::sin(mEndTangent);
-    bool atEnd = distToEnd < mParams.targetTolerance &&
-                 std::fabs(angleDiffRad(pose.theta, end.theta)) < degToRad(mParams.headingTolerance);
+    out.distanceError = distToEnd;
+    out.headingError = std::fabs(radToDeg(angleDiffRad(pose.theta, end.theta)));
+    out.proximity = furthest(proximityOf(distToEnd, mParams.targetTolerance, ctx.nearFactor),
+                             proximityOf(out.headingError, mParams.headingTolerance, ctx.nearFactor));
     // RAMSETE's feed-forward keeps pushing along the path, so once the robot
     // is past the endpoint it would drive away forever — stop there instead.
     bool passedEnd = mClosest == n - 1 && aheadOfEnd < 0.0f;
-    out.done = atEnd || passedEnd;
+    if (passedEnd || (mParams.minSpeed > 0.0f && out.proximity == Proximity::InTolerance)) {
+        out.done = true;
+        out.exit = MotionExit::Passed;
+    }
     out.remaining = std::max(mTotalLen - progress, 0.0f) + (mClosest == n - 1 ? distToEnd : 0.0f);
     return out;
 }

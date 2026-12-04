@@ -83,6 +83,31 @@ struct DriveCurve {
 };
 
 // ============================================================================
+// ExitConditions — when a motion that isn't chained has finished
+// ============================================================================
+//
+// "Stopped" means slower than stopSpeed AND stopTurnSpeed, measured as the
+// travel over speedWindowMs, never from a single 10 ms tick (one encoder
+// count per tick is already a few inches per second). A motion ends:
+//   Settled  within its tolerance and stopped for settleMs;
+//   Stopped  within nearFactor x its tolerance, stopped and no longer getting
+//            closer for nearMs (it came to rest short; its error says how far).
+// Chained motions (minSpeed > 0 or earlyExitRange > 0) skip these and end as
+// soon as they reach or pass the target. Timeouts, the stall exit
+// (ChassisConfig::stallTimeoutMs) and cancelMotion() end any motion.
+// ============================================================================
+
+struct ExitConditions {
+    float settleMs{60.0f};         // in tolerance and stopped this long: Settled
+    float nearFactor{3.0f};        // "near" = within this many tolerances
+    float nearMs{200.0f};          // near, stopped and not closing in this long: Stopped.
+                                   // Raise it if kI needs time to push the last inch.
+    float stopSpeed{8.0f};         // inches/second
+    float stopTurnSpeed{13.0f};    // degrees/second
+    float speedWindowMs{30.0f};    // speeds are travel over this window (10-600 ms)
+};
+
+// ============================================================================
 // ChassisConfig — all configuration needed to construct a Chassis
 // ============================================================================
 
@@ -101,8 +126,11 @@ struct ChassisConfig {
     //
     // Tune on your robot: raise kP until the motion overshoots/oscillates,
     // then raise kD until the overshoot disappears. Tune angular first
-    // (moveToPoint uses both). Leave kI=0 unless a steady-state error
-    // persists — then start kI at ~kP/10 with a windup range set.
+    // (moveToPoint uses both). A motion only settles once the robot is at
+    // rest inside its tolerance, so kP must also push the last degrees
+    // against friction: if turns end Stopped a few degrees off, raise it.
+    // Leave kI=0 unless a steady-state error persists — then start kI at
+    // ~kP/10 with a windup range set.
     // ========================================================================
     PIDGains lateralGains{10.0f, 0.0f, 0.3f};
     PIDGains angularGains{100.0f, 0.0f, 5.0f};
@@ -133,10 +161,12 @@ struct ChassisConfig {
     MclTracking::Config mclConfig;
     RclTracking::Config rclConfig;
 
+    // When a motion has settled (see ExitConditions)
+    ExitConditions exits;
+
     // End a motion whose remaining wheel travel has not shrunk for this long
-    // (robot pinned, or stalled just short of its tolerance). Without it a
-    // motion with no timeout can block the autonomous routine forever.
-    // 0 disables the check.
+    // (robot pinned, or stuck far from its target). Without it a motion with
+    // no timeout can block the autonomous routine forever. 0 disables it.
     float stallTimeoutMs{1000.0f};
 };
 
@@ -148,7 +178,7 @@ struct ChassisConfig {
 // lives in Movement_Control/ (one Motion subclass per movement type); Chassis
 // only builds the Motion, queues it, runs it on its motion task every 10 ms,
 // applies the output to the motors (or to the dry-run simulation) and ends it
-// on completion, timeout, stall or cancellation.
+// once it has settled (ExitConditions), or on timeout, stall or cancellation.
 //
 // Example:
 //   Drivetrain dt(&leftMotors, &rightMotors, 10.4f, 3.25f);
@@ -156,8 +186,8 @@ struct ChassisConfig {
 //   Chassis chassis(dt, sensors, config);
 //   chassis.calibrate();
 //   chassis.setPose({0, 0, 0});
-//   chassis.moveToPoint(24, 0, 2000);  // blocking, 2s timeout
-//   chassis.moveToPoint(48, 24, 0, {}, true);  // async, no timeout
+//   MotionResult r = chassis.moveToPoint(24, 0, 2000);  // blocking, 2s timeout
+//   chassis.moveToPoint(48, 24, 0, {}, true);           // async, no timeout
 // ============================================================================
 
 class Chassis {
@@ -210,38 +240,40 @@ public:
     //
     // All heading values are in VEX degrees (0–360, clockwise positive).
     // timeout in milliseconds — 0 = no timeout.
+    // A blocking call returns how the motion went; an async call returns at
+    // once with exit == MotionExit::Pending (see lastResult()).
     // ========================================================================
 
     /// Drive a specific distance forward/backward
-    void moveDistance(float target, float timeout = 0, const MoveDistanceParams& params = {}, bool async = false);
+    MotionResult moveDistance(float target, float timeout = 0, const MoveDistanceParams& params = {}, bool async = false);
 
     /// Drive to a field coordinate
-    void moveToPoint(float x, float y, float timeout = 0, const MoveToPointParams& params = {}, bool async = false);
+    MotionResult moveToPoint(float x, float y, float timeout = 0, const MoveToPointParams& params = {}, bool async = false);
 
     /// Turn to an absolute heading (VEX degrees, 0–360 clockwise)
-    void turnToHeading(float thetaDeg, float timeout = 0, const TurntoHeadingParams& params = {}, bool async = false);
+    MotionResult turnToHeading(float thetaDeg, float timeout = 0, const TurntoHeadingParams& params = {}, bool async = false);
 
     /// Turn to face a field coordinate
-    void turnToPoint(float x, float y, float timeout = 0, const TurnToPointParams& params = {}, bool async = false);
+    MotionResult turnToPoint(float x, float y, float timeout = 0, const TurnToPointParams& params = {}, bool async = false);
 
     /// Drive an arc to a target point with a given radius
     /// (positive = counter-clockwise, negative = clockwise)
-    void moveArc(float x, float y, float radius, float timeout = 0, const ArcParams& params = {}, bool async = false);
+    MotionResult moveArc(float x, float y, float radius, float timeout = 0, const ArcParams& params = {}, bool async = false);
 
     /// Boomerang: curved approach to a pose
     /// @param thetaDeg  final heading in VEX degrees (0–360, clockwise positive)
-    void moveBoomerang(float x, float y, float thetaDeg, float timeout = 0, const BoomerangParams& params = {}, bool async = false);
+    MotionResult moveBoomerang(float x, float y, float thetaDeg, float timeout = 0, const BoomerangParams& params = {}, bool async = false);
 
     /// Follow a path of poses using RAMSETE
-    void moveRAMSETE(const std::vector<Pose>& path, float timeout = 0, const RAMSETEParams& params = {}, bool async = false);
+    MotionResult moveRAMSETE(const std::vector<Pose>& path, float timeout = 0, const RAMSETEParams& params = {}, bool async = false);
 
     /// Swing turn using one side of the drive
     /// @param thetaDeg  target heading in VEX degrees (0–360, clockwise positive)
-    void swingToHeading(float thetaDeg, SwingSide side, float timeout = 0, const SwingParams& params = {}, bool async = false);
+    MotionResult swingToHeading(float thetaDeg, SwingSide side, float timeout = 0, const SwingParams& params = {}, bool async = false);
 
     /// Run any Motion (e.g. your own subclass) with the same queueing,
-    /// timeout, stall and cancellation handling as the built-in movements.
-    void runMotion(std::unique_ptr<Motion> motion, float timeout = 0, bool async = false);
+    /// exits, timeout, stall and cancellation handling as the built-in movements.
+    MotionResult runMotion(std::unique_ptr<Motion> motion, float timeout = 0, bool async = false);
 
     // ========================================================================
     // Motion Status
@@ -262,6 +294,15 @@ public:
     /// (returns early if the motion ends first)
     void waitUntilDist(float dist);
 
+    /// How the most recently finished motion went (exit == Pending if none
+    /// has finished yet). Inside a previewing task: its simulated motions.
+    MotionResult lastResult() const;
+
+    /// The last (up to) 16 finished motions, oldest first; same split as
+    /// lastResult(). Print them after a run to see where a routine loses time
+    /// or accuracy.
+    std::vector<MotionResult> recentResults() const;
+
     // ========================================================================
     // Tracking Access (advanced use)
     // ========================================================================
@@ -281,6 +322,9 @@ public:
     /// New gains take effect from the next motion that starts.
     void setLateralGains(const PIDGains& gains);
     void setAngularGains(const PIDGains& gains);
+    /// Likewise for the exit conditions.
+    void setExitConditions(const ExitConditions& exits);
+    ExitConditions exitConditions() const;
     void setThrottleCurve(const DriveCurve& curve);
     void setSteerCurve(const DriveCurve& curve);
 
@@ -327,10 +371,21 @@ private:
     /// Queue a motion for the motion task. When async is false, blocks until
     /// THIS motion completes. All motions run on the one motion task, so the
     /// motors, PIDs and dry-run simulation are only touched by one thread.
-    void enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async);
+    MotionResult enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async);
     void runMotionTask();
-    void executeMotion(MotionRequest& req);
+    MotionResult executeMotion(MotionRequest& req);
     void ensureMotionTask();
+
+    /// The last RESULT_LOG_SIZE results, by id (one log for the real robot,
+    /// one for previews). Guarded by mResultsMutex.
+    static constexpr std::uint32_t RESULT_LOG_SIZE = 16;
+    struct ResultLog {
+        std::array<MotionResult, RESULT_LOG_SIZE> entries{};
+        std::uint32_t count{0};  // results ever added
+        void add(const MotionResult& result);
+        const MotionResult* find(std::uint32_t id) const;
+    };
+    void recordResult(const MotionResult& result, bool dryRun);
 
     /// Background odometry task body — the SOLE caller of mOdom.update().
     /// Runs at 100 Hz for the lifetime of the Chassis so the pose is always
@@ -368,9 +423,15 @@ private:
     // are staged here and applied when the next motion starts.
     PID mLateralPID;
     PID mAngularPID;
-    pros::Mutex mGainsMutex;
+    mutable pros::Mutex mGainsMutex;   // also guards mExits
     PIDGains mLateralGains;
     PIDGains mAngularGains;
+    ExitConditions mExits;
+
+    // Results of finished motions
+    mutable pros::Mutex mResultsMutex;
+    ResultLog mResults;          // real robot
+    ResultLog mDryRunResults;    // previews
 
     // Motion state
     std::atomic<bool> mTaskShouldStop{false};

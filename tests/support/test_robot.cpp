@@ -23,6 +23,13 @@ FBLIB::OdomSensors buildSensors(const RobotOptions& o, FBLIB::TrackingWheel* ver
 
 }  // namespace
 
+FBLIB::ChassisConfig simTunedConfig() {
+    FBLIB::ChassisConfig config;
+    config.lateralGains = {20.0f, 0.0f, 1.0f};
+    config.angularGains = {400.0f, 0.0f, 15.0f};
+    return config;
+}
+
 RobotOptions withTrackingWheels(RobotOptions options) {
     options.trackingWheels = true;
     options.drive.vertPort = 11;
@@ -63,5 +70,9 @@ float TestRobot::trueDistanceTo(float x, float y) const {
 }
 
 float TestRobot::trueHeadingDeg() const { return FBLIB::stdRadToVexDeg(world.pose().theta); }
+
+float TestRobot::trueHeadingErrorDeg(float targetVexDeg) const {
+    return std::fabs(FBLIB::radToDeg(FBLIB::angleDiffRad(world.pose().theta, FBLIB::vexToStdRad(targetVexDeg))));
+}
 
 }  // namespace fbtest

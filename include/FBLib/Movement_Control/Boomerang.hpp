@@ -12,7 +12,8 @@ namespace FBLIB {
 struct BoomerangParams {
     bool forwards{true};            // false approaches the pose driving backwards
     float maxSpeed{127.0f};
-    float minSpeed{0.0f};           // > 0: never slow below this; exits on passing the target (chaining)
+    float minSpeed{0.0f};           // > 0: never slow below this; ends on reaching or passing
+                                    // the target without stopping (chaining)
     float targetTolerance{1.0f};    // inches
     float headingTolerance{2.0f};   // VEX degrees
     float lead{0.5f};               // carrot offset as a fraction of the distance to the target
@@ -30,7 +31,9 @@ struct BoomerangParams {
 // robot arrives facing the requested direction. Between 12" and
 // MOTION_CLOSE_RANGE the steering blends from the carrot to the final
 // heading; inside it the robot only holds the final heading and drives on
-// the signed distance, so it cannot orbit the target.
+// the signed distance, so it cannot orbit the target. Arrival needs both the
+// true distance and the heading in tolerance, so a sideways miss is reported
+// as one (the robot can't correct it this close in).
 // ============================================================================
 
 class BoomerangMotion : public Motion {

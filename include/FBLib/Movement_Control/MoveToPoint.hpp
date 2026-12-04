@@ -12,17 +12,19 @@ namespace FBLIB {
 struct MoveDistanceParams {
     bool forwards{true};            // false drives the distance backwards
     float maxSpeed{127.0f};
-    float minSpeed{0.0f};           // > 0: never slow below this; exits on passing the target (chaining)
+    float minSpeed{0.0f};           // > 0: never slow below this; ends on reaching or passing
+                                    // the target without stopping (chaining)
     float targetTolerance{1.0f};    // inches
-    float earlyExitRange{0.0f};     // exit early if within this range (0 = disabled)
+    float earlyExitRange{0.0f};     // end as soon as within this range, without stopping (0 = off)
 };
 
 struct MoveToPointParams {
     bool forwards{true};            // false approaches the point driving backwards
     float maxSpeed{127.0f};
-    float minSpeed{0.0f};           // > 0: never slow below this; exits on passing the target (chaining)
+    float minSpeed{0.0f};           // > 0: never slow below this; ends on reaching or passing
+                                    // the target without stopping (chaining)
     float targetTolerance{1.0f};    // inches
-    float earlyExitRange{0.0f};     // exit early if within this range (0 = disabled)
+    float earlyExitRange{0.0f};     // end as soon as within this range, without stopping (0 = off)
     float lead{0.0f};               // no effect: a point has no final heading to curve into.
                                     // Use moveBoomerang() for a curved approach.
 };
@@ -60,8 +62,9 @@ private:
 // Steers at the target while far away and drives on the signed projection
 // of the error (negative when the target is behind). Inside
 // MOTION_CLOSE_RANGE it first turns in place until it is aimed at the
-// target, then stops steering and drives straight, so overshooting backs the
-// robot up instead of spinning it around the point.
+// target, then stops steering and drives straight, holding that heading, so
+// overshooting backs the robot up instead of spinning it around the point.
+// Arrival is judged on the true distance to the point.
 // ============================================================================
 
 class MoveToPointMotion : public Motion {
@@ -74,7 +77,8 @@ private:
     float mTargetX;
     float mTargetY;
     MoveToPointParams mParams;
-    bool mLocked{false};  // aimed at the target inside MOTION_CLOSE_RANGE: heading held
+    bool mLocked{false};         // aimed at the target inside MOTION_CLOSE_RANGE: heading held
+    float mLockedHeading{0.0f};  // the heading held once locked (rad)
 };
 
 }  // namespace FBLIB
