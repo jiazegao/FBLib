@@ -125,9 +125,28 @@ MclTracking::RayHit MclTracking::castRay(float rayX, float rayY, float rayCos, f
 // Noise generation
 // ============================================================================
 
+// Each predict() and resample() starts reading the pool at a new random
+// place (mNoiseBase), so a particle's noise is fresh every update. From the
+// same place every time, each particle would get the same draws again: a
+// steady drift instead of noise. Particle i reads NOISE_RUN draws from its
+// own place; NOISE_RUN * NOISE_STEP is odd and the pool size a power of two,
+// so no two particles get the same draws for the same purpose (with an even
+// run, particles i and i + NOISE_POOL_SIZE / 2 would move as one).
+namespace {
+constexpr int NOISE_STEP = 123;  // pool entries between consecutive draws
+constexpr int NOISE_RUN = 7;     // odd, and at least the draws a particle takes per step
+}  // namespace
+static_assert(((NOISE_RUN * NOISE_STEP) & 1) == 1, "particles would share noise draws");
+static_assert((MclTracking::NOISE_POOL_SIZE & MclTracking::NOISE_MASK) == 0, "the pool size must be a power of two");
+static_assert(MclTracking::NOISE_POOL_SIZE >= MclTracking::PARTICLE_MAX, "particles would share noise draws");
+
 float MclTracking::nextNoise() {
-    mNoiseIdx = (mNoiseIdx + 123) & NOISE_MASK;
+    mNoiseIdx = (mNoiseIdx + NOISE_STEP) & NOISE_MASK;
     return mNoisePool[mNoiseIdx];
+}
+
+void MclTracking::seekNoise(int particle) {
+    mNoiseIdx = (mNoiseBase + particle * (NOISE_RUN * NOISE_STEP)) & NOISE_MASK;
 }
 
 void MclTracking::regenerateNoise() {
@@ -384,9 +403,11 @@ void MclTracking::predictUnlocked() {
     // Select vertical noise: tracking wheel → low, IME → higher
     float vertVariance = hasVertWheel ? mConfig.trackingWheelVariance : mConfig.imeVariance;
 
+    mNoiseBase = static_cast<int>(mGen() & NOISE_MASK);
     auto& particles = *mParticles;
     for (int i = 0; i < mConfig.particleCount; i++) {
         auto& p = particles[i];
+        seekNoise(i);
 
         // — Vertical axis (always measured: tracking wheel or IME) —
         float vertNoise = 1.0f + nextNoise() * vertVariance;
@@ -515,7 +536,7 @@ void MclTracking::updateWeightsUnlocked() {
     // Compute per-sensor sigma (measurement noise estimate)
     float invSigmas[SENSOR_COUNT];      // reading ends at a field element
     float wallInvSigmas[SENSOR_COUNT];  // reading ends at a wall
-    float sensorCountMult = (activeSensors > 0.0f) ? std::sqrt(activeSensors * 0.25f) : 1.0f;
+    float sensorCountMult = (activeSensors > 0.0f) ? std::sqrt(activeSensors * mConfig.sensorCountScaling) : 1.0f;
 
     for (int i = 0; i < SENSOR_COUNT; i++) {
         if (!mValidSensors[i]) continue;
@@ -644,6 +665,7 @@ void MclTracking::resampleUnlocked() {
 
     float cumWeight = particles[0].weight;
     int index = 0;
+    mNoiseBase = static_cast<int>(mGen() & NOISE_MASK);
 
     for (int m = 0; m < mConfig.particleCount; m++) {
         // Walk to target position
@@ -654,6 +676,7 @@ void MclTracking::resampleUnlocked() {
 
         // Select and jitter
         Particle selected = particles[index];
+        seekNoise(m);
         selected.pose.x     += nextNoise() * mConfig.distResampleVariance;
         selected.pose.y     += nextNoise() * mConfig.distResampleVariance;
         selected.pose.theta  = wrapRad(selected.pose.theta +
@@ -875,6 +898,25 @@ void MclTracking::setDrift(float verticalDrift, float horizontalDrift) {
 // ============================================================================
 // Accessors
 // ============================================================================
+
+std::pair<float, float> MclTracking::spread() const {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    const auto& particles = *mParticles;
+    const int n = mConfig.particleCount;
+    double sumX = 0.0, sumY = 0.0;
+    for (int i = 0; i < n; i++) {
+        sumX += particles[i].pose.x;
+        sumY += particles[i].pose.y;
+    }
+    const double meanX = sumX / n;
+    const double meanY = sumY / n;
+    double varX = 0.0, varY = 0.0;
+    for (int i = 0; i < n; i++) {
+        varX += (particles[i].pose.x - meanX) * (particles[i].pose.x - meanX);
+        varY += (particles[i].pose.y - meanY) * (particles[i].pose.y - meanY);
+    }
+    return {static_cast<float>(std::sqrt(varX / n)), static_cast<float>(std::sqrt(varY / n))};
+}
 
 Pose MclTracking::getRawEstimate() const {
     std::lock_guard<pros::Mutex> lock(mMutex);

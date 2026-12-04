@@ -20,7 +20,7 @@ namespace FBLIB {
 // MclTracking — Monte Carlo Localization via particle filter
 // ============================================================================
 //
-// Uses 1024 particles with a Gaussian sensor model to estimate the robot's
+// Uses up to 2048 particles with a Gaussian sensor model to estimate the robot's
 // absolute position on the field. Particles are propagated using odometry
 // (IMU + tracking wheels) and weighted by comparing ray-cast distances
 // against actual V5 distance sensor readings.
@@ -79,6 +79,10 @@ public:
         float faultTolerance = 0.005f;     // weight factor for a reading beyond 4
                                            //   sigma of what a particle expects
                                            //   (e.g. a robot in the beam)
+        float sensorCountScaling = 0.25f;  // each reading's sigma is multiplied by
+                                           //   sqrt(valid readings × this), so more
+                                           //   readings don't make the filter
+                                           //   overconfident
     };
 
     // ========================================================================
@@ -86,8 +90,8 @@ public:
     // ========================================================================
 
     static constexpr int SENSOR_COUNT = MAX_DISTANCE_SENSORS;
-    static constexpr int PARTICLE_MAX = 1024;
-    static constexpr int NOISE_POOL_SIZE = 1024;
+    static constexpr int PARTICLE_MAX = 2048;
+    static constexpr int NOISE_POOL_SIZE = 2048;  // a power of two, at least PARTICLE_MAX
     static constexpr int NOISE_MASK = NOISE_POOL_SIZE - 1;
     static constexpr int GAUSSIAN_LUT_SIZE = 1024;
 
@@ -235,6 +239,10 @@ public:
     /// Get the raw MCL estimate (before sync)
     Pose getRawEstimate() const;
 
+    /// Standard deviation of the particles' X and Y positions (inches): how
+    /// spread out the filter's belief is.
+    std::pair<float, float> spread() const;
+
     /// Get the distance sensor readings (inches), index 0-7
     const std::array<float, SENSOR_COUNT>& sensorReadings() const { return mSensorReadingsInch; }
 
@@ -285,6 +293,8 @@ private:
     // ========================================================================
 
     float nextNoise();
+    /// Point nextNoise() at the given particle's draws for this step
+    void seekNoise(int particle);
     void regenerateNoise();
 
     // ========================================================================
@@ -345,6 +355,7 @@ private:
 
     // Noise pool
     alignas(64) std::array<float, NOISE_POOL_SIZE> mNoisePool{};
+    int mNoiseBase{0};  // where this predict()/resample() starts reading
     int mNoiseIdx{0};
     int mRegenIdx{0};
 
