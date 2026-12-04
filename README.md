@@ -345,7 +345,8 @@ FBLib/
 │       └── ScaledIMU.hpp         ← IMU with a scale correction
 ├── include/robot/, src/robot/    ← competition template: config, mechanisms, driver, autons
 ├── src/FBLib/                    ← implementations, same layout as include/FBLib
-└── src/main.cpp                  ← competition template: PROS lifecycle
+├── src/main.cpp                  ← competition template: PROS lifecycle
+└── tests/                        ← host tests: PROS stand-ins, simulated drivetrain, test cases
 ```
 
 The motion math and the coordination are separate:
@@ -372,6 +373,29 @@ pros upload        # upload to the V5 Brain
 ```
 
 The Makefile builds an application (`IS_LIBRARY:=0`). To build a reusable library template instead, set `IS_LIBRARY:=1` and `LIBNAME:=FBLib`.
+
+## Tests
+
+The tests run on your computer, not the brain. They need `make` and g++ or clang++ with C++20; no PROS toolchain.
+
+```bash
+make -C tests                          # build and run every test (about a second)
+make -C tests ARGS=Odom                # only the tests whose name contains "Odom"
+make -C tests SAN=address,undefined    # with AddressSanitizer and UBSan
+make -C tests SAN=thread               # with ThreadSanitizer
+```
+
+They compile the library's own sources against stand-ins for the PROS API ([tests/fakepros](tests/fakepros)):
+- **Tasks** are real threads, so ThreadSanitizer sees real races.
+- **Time** is virtual and only moves forward when every task is waiting. A 15 s routine takes milliseconds and runs the same way every time.
+- **A simulated drivetrain** ([tests/sim](tests/sim)) moves the fake motors, IMU and tracking wheels. Each side follows its voltage with a 0.1 s lag after 1 V of friction, and the motors and IMU report every 10 ms, like the real ones.
+
+| File | Covers |
+|---|---|
+| [test_chassis.cpp](tests/test_chassis.cpp) | Odometry against the simulated robot; the motion queue: blocking, async, cancel, timeout, stall; dry-run previews |
+| [template/test_template.cpp](tests/template/test_template.cpp) | The template's `Left 30` route, run as a path preview |
+
+GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display, and the simulation is idealized: passing tests don't replace tuning on the robot.
 
 ## Design decisions
 
