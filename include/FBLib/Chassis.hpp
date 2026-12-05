@@ -320,6 +320,33 @@ public:
     std::vector<MotionResult> recentResults() const;
 
     // ========================================================================
+    // Finishing autonomous off the field perimeter
+    // ========================================================================
+    // The autonomous win point needs both robots off the field perimeter
+    // when autonomous ends (SC8 in the 2026-27 manual, v2.2).
+
+    /// Start the autonomous clock: call first thing in autonomous(). Also
+    /// disarms a finishOffWallAt() left from a previous run.
+    void startAutonClock();
+
+    /// Milliseconds since startAutonClock() (0 before it)
+    uint32_t autonElapsedMs() const;
+
+    /// Drive straight away from the nearest wall until the robot's centre is
+    /// `distance` inches farther from it: forward or backward, whichever
+    /// leaves it (in a corner, both walls), with more travel when the robot
+    /// meets the wall at an angle. Uses odometry. Can't help a robot lying
+    /// along a wall: it can only drive along it.
+    MotionResult backOffFromWall(float distance = 2.0f, float timeout = 1000.0f);
+
+    /// For a route that may run long: at `atMs` on the autonomous clock,
+    /// refuse new motions for `refuseMs` (until autonomous is surely over),
+    /// stop the running one, and backOffFromWall(distance). Arm it after
+    /// startAutonClock(); finishing earlier is still the route's own job.
+    void finishOffWallAt(uint32_t atMs, float distance = 2.0f, uint32_t refuseMs = 3000);
+    void disarmFinish();
+
+    // ========================================================================
     // Tracking Access (advanced use)
     // ========================================================================
 
@@ -396,7 +423,11 @@ private:
     /// Queue a motion for the motion task. When async is false, blocks until
     /// THIS motion completes. All motions run on the one motion task, so the
     /// motors, PIDs and dry-run simulation are only touched by one thread.
-    MotionResult enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async);
+    MotionResult enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async,
+                               bool evenIfRefusing = false);
+    /// backOffFromWall()'s motion, from the current pose
+    std::unique_ptr<Motion> backOffMotion(float distance);
+    void runFinishTask();
     void runMotionTask();
     MotionResult executeMotion(MotionRequest& req);
     /// A real motion is waiting to run next (and hasn't been cancelled)
@@ -474,6 +505,17 @@ private:
     // Background odometry task — sole caller of mOdom.update()
     std::atomic<bool> mOdomTaskShouldStop{false};
     pros::Task* mOdomTask{nullptr};
+
+    // The autonomous clock and finishOffWallAt()
+    std::atomic<uint32_t> mAutonStartMs{0};
+    std::atomic<bool> mAutonClockStarted{false};
+    std::atomic<uint32_t> mRefuseUntilMs{0};    // motions issued before then are refused (0: none)
+    std::atomic<bool> mFinishArmed{false};
+    std::atomic<uint32_t> mFinishAtMs{0};
+    std::atomic<float> mFinishDistance{2.0f};
+    std::atomic<uint32_t> mFinishRefuseMs{3000};
+    std::atomic<bool> mFinishTaskShouldStop{false};
+    pros::Task* mFinishTask{nullptr};
 
     // Drive curves
     DriveCurve mThrottleCurve;

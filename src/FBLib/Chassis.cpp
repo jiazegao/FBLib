@@ -272,6 +272,9 @@ Chassis::~Chassis() {
     // Stop the odometry task
     mOdomTaskShouldStop = true;
     joinTask(mOdomTask, 200);
+
+    mFinishTaskShouldStop = true;
+    joinTask(mFinishTask, 200);
 }
 
 void Chassis::runOdomTask() {
@@ -453,7 +456,8 @@ MotionResult Chassis::runMotion(std::unique_ptr<Motion> motion, float timeout, b
 // Motion queue and execution
 // ========================================================================
 
-MotionResult Chassis::enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async) {
+MotionResult Chassis::enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async,
+                                    bool evenIfRefusing) {
     MotionResult result;  // Pending
     if (!motion) {
         result.exit = MotionExit::Cancelled;  // nothing to run
@@ -463,6 +467,16 @@ MotionResult Chassis::enqueueMotion(std::unique_ptr<Motion> motion, float timeou
 
     const bool simulate = previewing();
     const uint32_t generation = mCancelGeneration.load();
+    // finishOffWallAt() fired: the route is out of time. (Checked after
+    // reading the generation: the finish sets the refusal before it cancels,
+    // so a call that read the new generation also sees the refusal, and one
+    // that read the old one is skipped as cancelled.)
+    const uint32_t refuseUntil = mRefuseUntilMs.load();
+    if (!simulate && !evenIfRefusing && refuseUntil != 0 &&
+        static_cast<int32_t>(refuseUntil - pros::millis()) > 0) {
+        result.exit = MotionExit::Cancelled;
+        return result;
+    }
     uint32_t seq;
 
     // Serialize enqueues: wait until no motion is queued so we keep the
@@ -785,6 +799,84 @@ std::vector<MotionResult> Chassis::recentResults() const {
         out.push_back(log.entries[i % RESULT_LOG_SIZE]);
     }
     return out;
+}
+
+// ========================================================================
+// Finishing autonomous off the field perimeter
+// ========================================================================
+
+void Chassis::startAutonClock() {
+    mFinishArmed = false;
+    mRefuseUntilMs = 0;
+    mAutonStartMs = pros::millis();
+    mAutonClockStarted = true;
+}
+
+uint32_t Chassis::autonElapsedMs() const {
+    return mAutonClockStarted ? pros::millis() - mAutonStartMs.load() : 0;
+}
+
+std::unique_ptr<Motion> Chassis::backOffMotion(float distance) {
+    const Pose p = previewing() ? simulatedPose() : mOdom.getPose();
+    const float c = std::cos(p.theta);
+    const float s = std::sin(p.theta);
+    // Each wall's clearance from the robot's centre and its inward normal
+    struct Wall {
+        float clearance, nx, ny;
+    };
+    const float half = Field::FIELD_HALF_WALL;
+    const Wall walls[4] = {{half - p.x, -1.0f, 0.0f}, {p.x + half, 1.0f, 0.0f},
+                           {half - p.y, 0.0f, -1.0f}, {p.y + half, 0.0f, 1.0f}};
+    const Wall* nearest = &walls[0];
+    for (const Wall& w : walls) {
+        if (w.clearance < nearest->clearance) nearest = &w;
+    }
+    // Forward or backward: whichever moves away from the walls near it (one,
+    // or two in a corner)
+    float away = 0.0f;
+    for (const Wall& w : walls) {
+        if (w.clearance < nearest->clearance + 6.0f) away += c * w.nx + s * w.ny;
+    }
+    // At an angle to the wall, the centre gains only cos(angle) of the travel
+    const float square = std::fabs(c * nearest->nx + s * nearest->ny);
+    MoveDistanceParams params;
+    params.forwards = away >= 0.0f;
+    params.targetTolerance = 0.5f;
+    return std::make_unique<MoveDistanceMotion>(std::fabs(distance) / std::max(square, 0.5f), params);
+}
+
+MotionResult Chassis::backOffFromWall(float distance, float timeout) {
+    return enqueueMotion(backOffMotion(distance), timeout, false);
+}
+
+void Chassis::finishOffWallAt(uint32_t atMs, float distance, uint32_t refuseMs) {
+    if (previewing()) return;  // a preview only simulates the route
+    mFinishAtMs = atMs;
+    mFinishDistance = distance;
+    mFinishRefuseMs = std::max<uint32_t>(refuseMs, 1);
+    mFinishArmed = true;
+    if (mFinishTask == nullptr) {
+        mFinishTaskShouldStop = false;
+        mFinishTask = new pros::Task([this]() { runFinishTask(); });
+    }
+}
+
+void Chassis::disarmFinish() {
+    mFinishArmed = false;
+}
+
+void Chassis::runFinishTask() {
+    while (!mFinishTaskShouldStop) {
+        if (mFinishArmed && mAutonClockStarted && autonElapsedMs() >= mFinishAtMs.load()) {
+            mFinishArmed = false;
+            // Refuse the route's motions first, then stop the running one (see
+            // enqueueMotion), then back off past both
+            mRefuseUntilMs = std::max<uint32_t>(pros::millis() + mFinishRefuseMs.load(), 1);
+            cancelMotion();
+            enqueueMotion(backOffMotion(mFinishDistance.load()), 1000.0f, false, true);
+        }
+        pros::delay(5);
+    }
 }
 
 void Chassis::waitUntilDist(float dist) {

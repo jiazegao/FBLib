@@ -157,3 +157,65 @@ TEST(Drive_SimZeroVoltsCoastsUnlessToldOtherwise) {
         }
     }
 }
+
+// The autonomous win point needs the robot off the field perimeter at the
+// end. backOffFromWall() drives away from the nearest wall, forward or back.
+TEST(Drive_BacksOffTheWallItIsAgainst) {
+    struct Case {
+        Pose start;
+        float push;  // drive this far first: into the wall
+        const char* what;
+    };
+    const Case cases[] = {
+        {{55.0f, 0.0f, 0.0f}, 20.0f, "facing the east wall"},
+        {{-55.0f, 0.0f, 0.0f}, -20.0f, "backed into the west wall"},
+        {{0.0f, 55.0f, degToRad(45.0f)}, 20.0f, "45 deg into the north wall"},
+    };
+    for (const Case& k : cases) {
+        RobotOptions o;
+        o.drive.walls = true;
+        o.start = k.start;
+        TestRobot r(o);
+        r.chassis.moveDistance(k.push, 1500);
+        const Pose against = r.world.pose();
+        const MotionResult res = r.chassis.backOffFromWall(2.0f);
+        pros::delay(300);
+        const Pose after = r.world.pose();
+        // Clearance of the robot's centre from the nearest wall, before and after
+        auto clearance = [](const Pose& p) {
+            return std::min({70.2f - p.x, p.x + 70.2f, 70.2f - p.y, p.y + 70.2f});
+        };
+        fbtest::note(fbtest::format("%s: centre %.2f in from the wall, %.2f after backing off (%s)", k.what,
+                                    clearance(against), clearance(after), toString(res.exit)));
+        CHECK_NEAR(clearance(after) - clearance(against), 2.0f, 0.6f);
+    }
+}
+
+// A route that runs long: at the deadline the running motion stops, the
+// robot backs off the wall, and the route's later motions are refused.
+TEST(Drive_FinishOffWallStopsALateRoute) {
+    RobotOptions o;
+    o.drive.walls = true;
+    o.start = {45.0f, 0.0f, 0.0f};
+    o.config.stallTimeoutMs = 5000.0f;  // keep pushing past the deadline
+    TestRobot r(o);
+    r.chassis.startAutonClock();
+    r.chassis.finishOffWallAt(1500, 2.0f);
+    // The route: pushes into the east wall for 2.5 s...
+    const MotionResult pushing = r.chassis.moveDistance(40.0f, 2500);
+    const std::uint32_t at = r.chassis.autonElapsedMs();
+    // ...then wants to do more
+    const MotionResult late = r.chassis.moveDistance(10.0f, 1000);
+    pros::delay(600);
+    const Pose p = r.world.pose();
+    fbtest::note(fbtest::format("push ended %s at %u ms; the next motion: %s; robot front %.2f in from the wall",
+                                toString(pushing.exit), at, toString(late.exit), 70.2f - (p.x + 7.5f)));
+    CHECK(pushing.exit == MotionExit::Cancelled);
+    CHECK_NEAR(static_cast<float>(at), 1500.0f, 50.0f);
+    CHECK(late.exit == MotionExit::Cancelled);
+    CHECK_EQ(late.durationMs, 0.0f);       // refused, never started
+    CHECK_GT(70.2f - (p.x + 7.5f), 1.4f);  // off the wall
+    // A new autonomous run clears it
+    r.chassis.startAutonClock();
+    CHECK(r.chassis.moveDistance(-2.0f, 1000).exit != MotionExit::Cancelled);
+}
