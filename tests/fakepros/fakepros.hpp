@@ -50,6 +50,7 @@ struct MotorState {
     // Configuration
     double zeroOffsetDeg{0.0};  // get_position() = rawPositionDeg - zeroOffsetDeg
     int gearset{2};             // 0 red, 1 green, 2 blue
+    int type{0};                // 0 an 11 W motor, 1 a 5.5 W one
     int brakeMode{0};           // 0 coast, 1 brake, 2 hold
     int encoderUnits{0};        // 0 degrees, 1 rotations, 2 counts
     bool connected{true};

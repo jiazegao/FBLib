@@ -157,12 +157,16 @@ MotionOutput SwingMotion::update(const Pose& pose, float dt, const MotionContext
     MotionOutput out;
     // Pivoting on a stationary side: the moving side alone sets the rotation.
     // Counter-clockwise needs the right side forward or the left side back.
+    // The pivot side brakes (its brake mode holds it; 0 V would let it be
+    // dragged along).
     if (mSide == SwingSide::Left) {
         out.left = 0.0f;
+        out.brakeLeft = true;
         out.right = cmd.angular;
     } else {
         out.left = -cmd.angular;
         out.right = 0.0f;
+        out.brakeRight = true;
     }
     out.remaining = std::fabs(cmd.error) * ctx.trackWidth;  // the moving wheel's arc
     reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, ctx);

@@ -65,6 +65,8 @@ const char* toString(MotionExit exit);
 struct MotionOutput {
     float left{0.0f};       // left side command, -127..127
     float right{0.0f};      // right side command, -127..127
+    bool brakeLeft{false};  // hold this side with its brake mode instead of
+    bool brakeRight{false}; //   driving it (a swing's pivot side)
     bool done{false};       // end the motion now (chained exits, or a motion that
                             // decides for itself); `exit` says why
     MotionExit exit{MotionExit::Finished};

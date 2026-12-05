@@ -12,23 +12,30 @@ constexpr double PI = 3.14159265358979323846;
 
 double sgn(int port) { return port < 0 ? -1.0 : 1.0; }
 
-/// Target wheel speed (in/s) for one side from its motors' commands, and the
-/// side's average voltage.
-double targetSpeed(const std::vector<int>& ports, const DriveSpec& spec, double freeSpeed, double& voltsOut) {
+/// Target wheel speed (in/s) for one side from its motors' commands, the
+/// side's average voltage, and how fast its speed follows (time constant, s).
+double targetSpeed(const std::vector<int>& ports, const DriveSpec& spec, double freeSpeed, double& voltsOut,
+                   double& tauOut) {
     double volts = 0.0;
     double velocityRpm = 0.0;
     int voltageMotors = 0;
     int velocityMotors = 0;
+    tauOut = spec.timeConstant;
     for (int p : ports) {
         const auto& m = fakepros::motor(p);
+        bool braking = m.mode == fakepros::MotorMode::Brake;
         if (m.mode == fakepros::MotorMode::Voltage) {
             volts += sgn(p) * m.voltageMv / 1000.0;
             voltageMotors++;
+            braking = spec.zeroVoltsBrakes && m.voltageMv == 0.0;
         } else if (m.mode == fakepros::MotorMode::Velocity) {
             velocityRpm += sgn(p) * m.velocityRpm;
             velocityMotors++;
         }
-        // Brake mode: no drive, so the lag brings the side to rest
+        // A braking motor drives nothing; its brake mode decides how fast
+        // the side stops (COAST: like 0 V)
+        if (braking && m.brakeMode == 1) tauOut = std::min(tauOut, spec.brakeTimeConstant);
+        if (braking && m.brakeMode == 2) tauOut = std::min(tauOut, spec.holdTimeConstant);
     }
     if (velocityMotors > 0 && voltageMotors == 0) {
         voltsOut = 0.0;
@@ -42,6 +49,10 @@ double targetSpeed(const std::vector<int>& ports, const DriveSpec& spec, double 
     return (volts > 0 ? 1.0 : -1.0) * magnitude / (12.0 - spec.staticVolts) * freeSpeed;
 }
 
+bool isSmallMotor(const DriveSpec& spec, int port) {
+    return std::find(spec.smallMotorPorts.begin(), spec.smallMotorPorts.end(), port) != spec.smallMotorPorts.end();
+}
+
 }  // namespace
 
 DriveWorld::DriveWorld(const DriveSpec& spec, const FBLIB::Pose& start)
@@ -50,8 +61,13 @@ DriveWorld::DriveWorld(const DriveSpec& spec, const FBLIB::Pose& start)
     {
         std::lock_guard<std::mutex> g(fakepros::deviceMutex());
         const int gearset = spec.cartridgeRpm >= 500 ? 2 : (spec.cartridgeRpm >= 150 ? 1 : 0);
-        for (int p : spec.leftPorts) fakepros::motor(p).gearset = gearset;
-        for (int p : spec.rightPorts) fakepros::motor(p).gearset = gearset;
+        for (const auto* ports : {&spec.leftPorts, &spec.rightPorts}) {
+            for (int p : *ports) {
+                auto& m = fakepros::motor(p);
+                m.gearset = isSmallMotor(spec, p) ? 1 : gearset;  // 5.5 W: 200 rpm
+                m.type = isSmallMotor(spec, p) ? 1 : 0;
+            }
+        }
     }
     {
         std::lock_guard<std::mutex> lock(mMutex);
@@ -66,19 +82,18 @@ double DriveWorld::freeSpeed() const { return mSpec.wheelRpm / 60.0 * PI * mSpec
 
 void DriveWorld::step(double dt) {
     const double vFree = freeSpeed();
-    double targetL, targetR, voltsL, voltsR;
+    double targetL, targetR, voltsL, voltsR, tauL, tauR;
     {
         std::lock_guard<std::mutex> g(fakepros::deviceMutex());
-        targetL = targetSpeed(mSpec.leftPorts, mSpec, vFree, voltsL);
-        targetR = targetSpeed(mSpec.rightPorts, mSpec, vFree, voltsR);
+        targetL = targetSpeed(mSpec.leftPorts, mSpec, vFree, voltsL, tauL);
+        targetR = targetSpeed(mSpec.rightPorts, mSpec, vFree, voltsR, tauR);
     }
 
     std::lock_guard<std::mutex> lock(mMutex);
     mVoltsL = voltsL;
     mVoltsR = voltsR;
-    const double blend = 1.0 - std::exp(-dt / mSpec.timeConstant);
-    mVL += (targetL - mVL) * blend;
-    mVR += (targetR - mVR) * blend;
+    mVL += (targetL - mVL) * (1.0 - std::exp(-dt / tauL));
+    mVR += (targetR - mVR) * (1.0 - std::exp(-dt / tauR));
     if (targetL == 0.0 && std::fabs(mVL) < 0.05) mVL = 0.0;
     if (targetR == 0.0 && std::fabs(mVR) < 0.05) mVR = 0.0;
 
@@ -106,22 +121,21 @@ void DriveWorld::step(double dt) {
     if (mSinceSampleMs + 1e-9 >= static_cast<double>(mSpec.sensorPeriodMs)) {
         mSinceSampleMs = 0.0;
         // Lock order: kernel, world, devices (nothing takes them the other way)
-        const double motorDegPerInch = 360.0 / (PI * mSpec.wheelDiameter) * (mSpec.cartridgeRpm / mSpec.wheelRpm);
-        const double tick = mSpec.cartridgeRpm >= 500 ? 1.2 : (mSpec.cartridgeRpm >= 150 ? 0.4 : 0.2);
-        auto quantize = [&](double deg) {
-            return mSpec.quantizeEncoders ? std::round(deg / tick) * tick : deg;
+        // Each motor turns at its own rpm for the same wheel speed (a 5.5 W
+        // motor is a 200 rpm one), and counts its own ticks (300 per rev at
+        // 600 rpm, 900 at 200 rpm)
+        auto encode = [&](int p, double travel, double speed) {
+            const double motorRpm = isSmallMotor(mSpec, p) ? 200.0 : mSpec.cartridgeRpm;
+            const double degPerInch = 360.0 / (PI * mSpec.wheelDiameter) * (motorRpm / mSpec.wheelRpm);
+            const double tick = motorRpm >= 500 ? 1.2 : (motorRpm >= 150 ? 0.4 : 0.2);
+            const double deg = travel * degPerInch;
+            auto& m = fakepros::motor(p);
+            m.rawPositionDeg = sgn(p) * (mSpec.quantizeEncoders ? std::round(deg / tick) * tick : deg);
+            m.actualRpm = sgn(p) * speed * degPerInch / 6.0;
         };
         std::lock_guard<std::mutex> g(fakepros::deviceMutex());
-        for (int p : mSpec.leftPorts) {
-            auto& m = fakepros::motor(p);
-            m.rawPositionDeg = sgn(p) * quantize(mSL * motorDegPerInch);
-            m.actualRpm = sgn(p) * mVL * motorDegPerInch / 6.0;
-        }
-        for (int p : mSpec.rightPorts) {
-            auto& m = fakepros::motor(p);
-            m.rawPositionDeg = sgn(p) * quantize(mSR * motorDegPerInch);
-            m.actualRpm = sgn(p) * mVR * motorDegPerInch / 6.0;
-        }
+        for (int p : mSpec.leftPorts) encode(p, mSL, mVL);
+        for (int p : mSpec.rightPorts) encode(p, mSR, mVR);
         fakepros::imu(mSpec.imuPort).rawRotationDeg = -mThetaTotal * 180.0 / PI * mSpec.imuScale;
         if (mSpec.vertPort != 0) {
             fakepros::rotation(mSpec.vertPort).rawCentideg =

@@ -37,6 +37,7 @@ enum class MotorGears {
     ratio_6_to_1 = 2, blue = 2, rpm_600 = 2,
     invalid = INT32_MAX
 };
+enum class MotorType { v5 = 0, exp = 1, invalid = INT32_MAX };  // 11 W, 5.5 W
 using MotorGearset = MotorGears;
 using MotorCart = MotorGears;
 using MotorCartridge = MotorGears;
@@ -61,6 +62,9 @@ public:
     std::vector<double> get_position_all() const;
     double get_actual_velocity(std::uint8_t index = 0) const;
     MotorGears get_gearing(std::uint8_t index = 0) const;
+    std::vector<MotorGears> get_gearing_all() const;
+    MotorType get_type(std::uint8_t index = 0) const;
+    std::vector<MotorType> get_type_all() const;
 
     std::int32_t set_zero_position(double position, std::uint8_t index = 0) const;
     std::int32_t set_zero_position_all(double position) const;

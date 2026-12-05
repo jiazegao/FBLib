@@ -118,16 +118,11 @@ float OdomTracking::currentVertDistance() const {
     if (!mSensors.vertWheelCollection.empty()) {
         return averageDistance(mSensors.vertWheelCollection);
     }
-    // 2. Integrated motor encoders (drivetrain fallback)
+    // 2. Integrated motor encoders (drivetrain fallback). Each motor's
+    //    encoder measures its own shaft, converted to the wheel by its own
+    //    gearing (see Drivetrain::averageWheelDeg).
     if (mSensors.drivetrain != nullptr) {
-        float avgDeg = mSensors.drivetrain->averagePositionDeg();
-        float motorRevolutions = avgDeg / 360.0f;
-        // Motor encoders measure the MOTOR shaft. With an external gear ratio
-        // (e.g. 600 RPM blue cartridge driving a 450 RPM wheel), one motor rev
-        // is only wheelRPM/cartridgeRPM wheel revs. Omitting this factor
-        // overestimated distance by 33% on a 600→450 geared drive.
-        float wheelRevolutions = motorRevolutions *
-            mSensors.drivetrain->externalGearRatio();
+        float wheelRevolutions = mSensors.drivetrain->averageWheelDeg() / 360.0f;
         return wheelRevolutions * mSensors.drivetrain->wheelDiameter * PI;
     }
     // 3. No vertical tracking source

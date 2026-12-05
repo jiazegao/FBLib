@@ -50,24 +50,29 @@ public:
     void setRightVoltage(float voltage);
     void setVoltage(float left, float right);
 
+    // Stop using the brake mode (setBrakeMode). A voltage command never
+    // applies it: PROS documents that move_voltage() "will not respect brake
+    // modes", so 0 V leaves a HOLD drive free to roll.
+    void brake();
+    void brakeLeft();
+    void brakeRight();
+
     // Brake modes (applied to every motor in both groups)
     void setBrakeMode(pros::motor_brake_mode_e mode);
 
-    // Get average motor positions (degrees).
-    // Ignores PROS_ERR readings from disconnected motors.
-    float averagePositionDeg() const;
+    // Wheel rotation (degrees) averaged over every connected drive motor.
+    // Each motor's encoder is converted on its own, so a drive can mix
+    // motors: a 5.5 W motor always turns at 200 rpm and an 11 W one at its
+    // cartridge's rpm, each geared to `rpm` at the wheel (e.g. 600 → 450 is
+    // 0.75 wheel turns per motor turn, 200 → 450 is 2.25).
+    float averageWheelDeg() const;
 
-    // Wheel revolutions per motor revolution (wheel RPM / cartridge RPM).
-    // e.g. blue cartridge (600) geared to a 450 RPM drive → 0.75.
-    // Derived from get_gearing() and cached after the first valid read;
-    // returns 1.0 while the gearset is unknown (motor not yet responding).
-    float externalGearRatio() const;
+    // Rated power of the drive motors: 11 W each, 5.5 W for the 5.5 W ones.
+    // R11 of the 2026-27 game manual caps a drivetrain at 55 W.
+    float motorWatts() const;
 
     // Top linear speed at full voltage, inches/second (rpm/60 · π · diameter).
     float maxSpeedInPerSec() const;
-
-private:
-    mutable float mExtGearRatio{0.0f};   // 0 = not yet resolved
 };
 
 // ============================================================================
@@ -390,6 +395,8 @@ private:
     MotionResult enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async);
     void runMotionTask();
     MotionResult executeMotion(MotionRequest& req);
+    /// A real motion is waiting to run next (and hasn't been cancelled)
+    bool nextMotionQueued();
     void ensureMotionTask();
 
     /// The last RESULT_LOG_SIZE results, by id (one log for the real robot,

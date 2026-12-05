@@ -48,6 +48,16 @@ struct DriveSpec {
     double cartridgeRpm{600.0};       // the motors' cartridge (blue)
     double timeConstant{0.10};        // seconds for the speed to cover 63% of a change
     double staticVolts{1.0};          // volts that only overcome friction
+    // Stopping. A motor told to brake() applies its brake mode: COAST slows
+    // like 0 V (timeConstant), BRAKE and HOLD much faster. A voltage command
+    // ignores the brake mode (PROS documents this for move_voltage), so 0 V
+    // coasts unless zeroVoltsBrakes says otherwise.
+    double brakeTimeConstant{0.05};   // vexsim: 8 in/s rolls 0.42" in BRAKE, 0.76" in COAST
+    double holdTimeConstant{0.003};   //   and 0.02" in HOLD
+    bool zeroVoltsBrakes{false};
+    // Drive motors (ports as in leftPorts/rightPorts) that are 5.5 W: a fixed
+    // 200 rpm, geared to the same wheel speed as the others
+    std::vector<int> smallMotorPorts;
     std::uint32_t sensorPeriodMs{10}; // motors and IMU report this often
     bool quantizeEncoders{true};      // whole encoder ticks (300 per rev on blue)
     double imuScale{1.0};             // the IMU reports imuScale x the real rotation

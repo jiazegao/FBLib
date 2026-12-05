@@ -50,6 +50,19 @@ void Drivetrain::setVoltage(float left, float right) {
     setRightVoltage(right);
 }
 
+void Drivetrain::brake() {
+    brakeLeft();
+    brakeRight();
+}
+
+void Drivetrain::brakeLeft() {
+    if (leftMotors != nullptr) leftMotors->brake();
+}
+
+void Drivetrain::brakeRight() {
+    if (rightMotors != nullptr) rightMotors->brake();
+}
+
 void Drivetrain::setBrakeMode(pros::motor_brake_mode_e mode) {
     // set_brake_mode() on a MotorGroup only changes ONE motor (index 0);
     // the _all variant is needed to reach every motor in the group.
@@ -57,47 +70,55 @@ void Drivetrain::setBrakeMode(pros::motor_brake_mode_e mode) {
     if (rightMotors != nullptr) rightMotors->set_brake_mode_all(mode);
 }
 
-float Drivetrain::averagePositionDeg() const {
-    if (leftMotors == nullptr && rightMotors == nullptr) return 0.0f;
+namespace {
 
+/// A motor's top speed (rpm): 5.5 W motors are fixed at 200, 11 W ones run at
+/// their cartridge's. 0 if the motor isn't answering (unplugged, booting).
+float motorRpm(pros::MotorType type, pros::MotorGears gears) {
+    if (type == pros::MotorType::exp) return 200.0f;
+    if (type != pros::MotorType::v5) return 0.0f;
+    switch (gears) {
+        case pros::MotorGears::red:   return 100.0f;
+        case pros::MotorGears::green: return 200.0f;
+        case pros::MotorGears::blue:  return 600.0f;
+        default:                      return 0.0f;
+    }
+}
+
+}  // namespace
+
+float Drivetrain::averageWheelDeg() const {
     // A disconnected motor reports PROS_ERR (INT32_MAX ≈ 2.1e9 "degrees").
     // One bad reading would catapult the average — and odometry with it —
     // thousands of miles. Skip error readings; average the healthy motors.
-    auto accumulate = [](const std::vector<double>& positions,
-                         double& sum, int& count) {
-        for (double pos : positions) {
-            if (!std::isfinite(pos) || std::fabs(pos) >= 2147483647.0) continue;
-            sum += pos;
-            count++;
-        }
-    };
-
     double sum = 0.0;
     int count = 0;
-    if (leftMotors != nullptr)  accumulate(leftMotors->get_position_all(),  sum, count);
-    if (rightMotors != nullptr) accumulate(rightMotors->get_position_all(), sum, count);
+    for (pros::MotorGroup* side : {leftMotors, rightMotors}) {
+        if (side == nullptr) continue;
+        const std::vector<double> positions = side->get_position_all();
+        const std::vector<pros::MotorType> types = side->get_type_all();
+        const std::vector<pros::MotorGears> gears = side->get_gearing_all();
+        for (std::size_t i = 0; i < positions.size() && i < types.size() && i < gears.size(); i++) {
+            const double pos = positions[i];
+            if (!std::isfinite(pos) || std::fabs(pos) >= 2147483647.0) continue;
+            const float free = motorRpm(types[i], gears[i]);
+            if (free <= 0.0f) continue;
+            sum += pos * rpm / free;  // motor degrees → wheel degrees
+            count++;
+        }
+    }
     return (count > 0) ? static_cast<float>(sum / count) : 0.0f;
 }
 
-float Drivetrain::externalGearRatio() const {
-    if (mExtGearRatio > 0.0f) return mExtGearRatio;   // cached
-
-    // Resolve cartridge RPM from the configured gearset. get_gearing() can
-    // return invalid before the motor responds (e.g. during boot) — in that
-    // case return 1.0 WITHOUT caching so a later call can retry.
-    pros::MotorGroup* group = (leftMotors != nullptr) ? leftMotors : rightMotors;
-    if (group == nullptr || rpm <= 0.0f) return 1.0f;
-
-    float cartridgeRpm;
-    switch (group->get_gearing()) {
-        case pros::MotorGears::red:   cartridgeRpm = 100.0f; break;
-        case pros::MotorGears::green: cartridgeRpm = 200.0f; break;
-        case pros::MotorGears::blue:  cartridgeRpm = 600.0f; break;
-        default:                      return 1.0f;   // unknown — retry later
+float Drivetrain::motorWatts() const {
+    float watts = 0.0f;
+    for (pros::MotorGroup* side : {leftMotors, rightMotors}) {
+        if (side == nullptr) continue;
+        for (pros::MotorType type : side->get_type_all()) {
+            watts += (type == pros::MotorType::exp) ? 5.5f : 11.0f;
+        }
     }
-
-    mExtGearRatio = rpm / cartridgeRpm;
-    return mExtGearRatio;
+    return watts;
 }
 
 float Drivetrain::maxSpeedInPerSec() const {
@@ -566,9 +587,18 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         MotionOutput out = req.motion->update(pose, dt, ctx);
 
         if (simulate) {
-            stepSimulation(out.left, out.right, MOTION_PERIOD_S);
+            stepSimulation(out.brakeLeft ? 0.0f : out.left, out.brakeRight ? 0.0f : out.right, MOTION_PERIOD_S);
         } else {
-            mDrivetrain.setVoltage(out.left, out.right);
+            if (out.brakeLeft) {
+                mDrivetrain.brakeLeft();
+            } else {
+                mDrivetrain.setLeftVoltage(out.left);
+            }
+            if (out.brakeRight) {
+                mDrivetrain.brakeRight();
+            } else {
+                mDrivetrain.setRightVoltage(out.right);
+            }
         }
 
         window.add(elapsedMs, pose);
@@ -645,10 +675,28 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         }
     }
 
-    if (!simulate) mDrivetrain.setVoltage(0, 0);
+    if (!simulate) {
+        if (result.exit != MotionExit::Passed) {
+            // Hold where it ended, using the brake mode (0 V would ignore it)
+            mDrivetrain.brake();
+        } else if (!nextMotionQueued()) {
+            // Chained, but nothing follows (yet): coast rather than lock the
+            // wheels at speed
+            mDrivetrain.setVoltage(0, 0);
+        }
+        // Chained into a queued motion: keep the last command until its first
+        // tick, so the drive never sees a 0 V gap
+    }
     mLateralPID.reset();
     mAngularPID.reset();
     return result;
+}
+
+bool Chassis::nextMotionQueued() {
+    std::lock_guard<pros::Mutex> lock(mQueueMutex);
+    if (mMotionQueue.empty()) return false;
+    const MotionRequest& next = mMotionQueue.front();
+    return !next.dryRun && next.generation == mCancelGeneration.load();
 }
 
 void Chassis::ResultLog::add(const MotionResult& result) {
@@ -707,8 +755,8 @@ void Chassis::cancelMotion() {
         pros::delay(5);
     }
 
-    // Safety: ensure motors are off (defense in depth)
-    if (!previewing()) mDrivetrain.setVoltage(0, 0);
+    // Safety: ensure the drive is stopped (defense in depth)
+    if (!previewing()) mDrivetrain.brake();
 }
 
 void Chassis::waitUntilSettled() {

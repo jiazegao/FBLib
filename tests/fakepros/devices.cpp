@@ -174,6 +174,26 @@ MotorGears MotorGroup::get_gearing(std::uint8_t index) const {
     return static_cast<MotorGears>(s.gearset);
 }
 
+std::vector<MotorGears> MotorGroup::get_gearing_all() const {
+    std::vector<MotorGears> out;
+    for (std::uint8_t i = 0; i < mPorts.size(); i++) out.push_back(get_gearing(i));
+    return out;
+}
+
+MotorType MotorGroup::get_type(std::uint8_t index) const {
+    if (index >= mPorts.size()) return MotorType::invalid;
+    Guard g(deviceMutex());
+    const auto& s = fakepros::motor(mPorts[index]);
+    if (!s.connected) return MotorType::invalid;
+    return static_cast<MotorType>(s.type);
+}
+
+std::vector<MotorType> MotorGroup::get_type_all() const {
+    std::vector<MotorType> out;
+    for (std::uint8_t i = 0; i < mPorts.size(); i++) out.push_back(get_type(i));
+    return out;
+}
+
 std::int32_t MotorGroup::set_zero_position(double position, std::uint8_t index) const {
     if (index >= mPorts.size()) return PROS_ERR;
     Guard g(deviceMutex());

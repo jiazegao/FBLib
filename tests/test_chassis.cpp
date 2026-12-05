@@ -16,14 +16,14 @@ namespace {
 
 float headingErrorDeg(float aRad, float bRad) { return std::fabs(radToDeg(angleDiffRad(aRad, bRad))); }
 
-/// The voltage commanded to every drive motor of a default TestRobot is 0
-bool driveCommandedOff(const TestRobot& r) {
+/// Every drive motor of a TestRobot was last told to brake() (stop with its
+/// brake mode), not just to drive at 0 V
+bool driveBraking(const TestRobot& r) {
     std::lock_guard<std::mutex> g(fakepros::deviceMutex());
-    for (int port : r.world.spec().leftPorts) {
-        if (fakepros::motor(port).voltageMv != 0.0) return false;
-    }
-    for (int port : r.world.spec().rightPorts) {
-        if (fakepros::motor(port).voltageMv != 0.0) return false;
+    for (const auto* ports : {&r.world.spec().leftPorts, &r.world.spec().rightPorts}) {
+        for (int port : *ports) {
+            if (fakepros::motor(port).mode != fakepros::MotorMode::Brake) return false;
+        }
     }
     return true;
 }
@@ -117,9 +117,9 @@ TEST(Queue_AsyncWaitAndCancel) {
     CHECK_LT(r.chassis.getPose().y, 20.0f);
     r.chassis.cancelMotion();
     CHECK(r.chassis.isSettled());
-    // The motors are off once cancelMotion() returns (the physics only sees
-    // it at its next step)
-    CHECK(driveCommandedOff(r));
+    // The drive is braking once cancelMotion() returns (the physics only
+    // sees it at its next step)
+    CHECK(driveBraking(r));
     pros::delay(800);
     CHECK_LT(r.world.pose().y, 40.0f);  // stopped well short of 60
 }
