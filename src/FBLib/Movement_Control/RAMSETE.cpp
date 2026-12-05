@@ -1,7 +1,9 @@
 #include "FBLib/Movement_Control/RAMSETE.hpp"
 
+#include <algorithm>
 #include <cmath>
 
+#include "FBLib/Movement_Control/Velocity_Profiles.hpp"
 #include "FBLib/Util/Util.hpp"
 
 namespace FBLIB {
@@ -38,6 +40,274 @@ int lookaheadIndex(const std::vector<Pose>& path, const Pose& pose,
         }
     }
     return static_cast<int>(path.size()) - 1;
+}
+
+// ============================================================================
+// RamseteMotion
+// ============================================================================
+//
+// Standard unicycle tracking law (WPILib / De Luca convention):
+//   k  = 2ζ·√(ω_d² + b·v_d²)
+//   v  = v_d·cos(e_θ) + k·e_x                          [in/s]
+//   ω  = ω_d + b·v_d·sinc(e_θ)·e_y + k·e_θ             [rad/s]
+//
+// Everything is in real units: v/v_d in inches/second, ω/ω_d in
+// radians/second, b in rad²/in². v_d comes from a velocity profile over the
+// path (accel/decel), NOT a constant.
+//
+// b has units of 1/length², so a fixed value means different things on
+// different robots: WPILib's b = 2 assumes metres and a ~1 m track. Scaling
+// it by the track width (b = b̄/W², Road Runner's form) makes b̄ ≈ 2 right
+// for any robot. On a 10.4" VEX track, WPILib's b = 2 is b̄ ≈ 0.14: in the
+// host simulation it left 2 of a 3" offset uncorrected after 24".
+// ============================================================================
+
+RamseteMotion::RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params)
+    : mPath(path), mParams(params) {}
+
+void RamseteMotion::start(const Pose& pose, const MotionContext& ctx) {
+    const size_t n = mPath.size();
+    mCumLen.assign(n, 0.0f);
+    for (size_t i = 1; i < n; ++i) {
+        mCumLen[i] = mCumLen[i - 1] + distance(mPath[i - 1].x, mPath[i - 1].y, mPath[i].x, mPath[i].y);
+    }
+    mTotalLen = n > 0 ? mCumLen.back() : 0.0f;
+    mCruise = ctx.maxSpeedInPerSec * clamp(mParams.maxSpeed, 0.0f, 127.0f) / 127.0f;
+    mClosest = std::max(closestPathIndex(mPath, pose), 0);
+
+    // Gain on sideways error, rad²/in² (see above); the old meter-based b,
+    // if set, keeps its exact old meaning.
+    const float width = std::max(ctx.trackWidth, 1.0f);
+    mB = mParams.b > 0.0f ? mParams.b * (INCH_TO_METER * INCH_TO_METER)
+                          : std::max(mParams.bBar, 0.0f) / (width * width);
+    mSettling = false;
+
+    // Direction of travel at the end: last segment with non-zero length.
+    mEndTangent = n > 0 ? mPath.back().theta : 0.0f;
+    for (size_t i = n; i >= 2; --i) {
+        float dx = mPath[i - 1].x - mPath[i - 2].x;
+        float dy = mPath[i - 1].y - mPath[i - 2].y;
+        if (dx * dx + dy * dy > 1e-6f) {
+            mEndTangent = std::atan2(dy, dx);
+            break;
+        }
+    }
+}
+
+float RamseteMotion::progressAlongPath(const Pose& pose) const {
+    // Project onto the segment after the closest point (or before it, if the
+    // robot hasn't reached that point yet) for progress that moves smoothly
+    // between points instead of jumping at each one.
+    const int n = static_cast<int>(mPath.size());
+    auto project = [&](int a) {
+        const Pose& p0 = mPath[a];
+        const Pose& p1 = mPath[a + 1];
+        float sx = p1.x - p0.x, sy = p1.y - p0.y;
+        float len2 = sx * sx + sy * sy;
+        if (len2 < 1e-9f) return mCumLen[a];
+        float t = ((pose.x - p0.x) * sx + (pose.y - p0.y) * sy) / len2;
+        return mCumLen[a] + clamp(t, 0.0f, 1.0f) * std::sqrt(len2);
+    };
+    if (mClosest + 1 < n) {
+        float ahead = project(mClosest);
+        if (ahead > mCumLen[mClosest] || mClosest == 0) return ahead;
+    }
+    if (mClosest > 0) return project(mClosest - 1);
+    return mCumLen[mClosest];
+}
+
+MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
+    MotionOutput out;
+    const int n = static_cast<int>(mPath.size());
+    if (n < 2) {
+        out.done = true;
+        out.exit = MotionExit::Finished;
+        return out;
+    }
+
+    // — Progress: the closest point only moves forward, searched within a
+    //   lookahead-sized window, so a path that passes near itself can't make
+    //   progress jump ahead or back. —
+    float bestDist = distanceToPoint(pose, mPath[mClosest].x, mPath[mClosest].y);
+    for (int i = mClosest + 1; i < n; ++i) {
+        float d = distanceToPoint(pose, mPath[i].x, mPath[i].y);
+        if (d < bestDist) {
+            bestDist = d;
+            mClosest = i;
+        }
+        if (mCumLen[i] - mCumLen[mClosest] > mParams.lookaheadDist) break;
+    }
+    float progress = progressAlongPath(pose);
+
+    // — The end: errors to the final pose, reported throughout —
+    const Pose& end = mPath.back();
+    const float distToEnd = distanceToPoint(pose, end.x, end.y);
+    const float aheadOfEnd =
+        (end.x - pose.x) * std::cos(mEndTangent) + (end.y - pose.y) * std::sin(mEndTangent);
+    const float endHeadingError = angleDiffRad(pose.theta, end.theta);
+    out.distanceError = distToEnd;
+    out.headingError = std::fabs(radToDeg(endHeadingError));
+    const Proximity atEnd = furthest(proximityOf(distToEnd, mParams.targetTolerance, ctx.nearFactor),
+                                     proximityOf(out.headingError, mParams.headingTolerance, ctx.nearFactor));
+    const bool passedEnd = mClosest == n - 1 && aheadOfEnd < 0.0f;
+
+    if (mParams.minSpeed > 0.0f) {
+        // Chained: hand over at speed on reaching or passing the end.
+        if (passedEnd || atEnd == Proximity::InTolerance) {
+            out.done = true;
+            out.exit = MotionExit::Passed;
+            return out;
+        }
+    } else if (!mSettling && (passedEnd || mTotalLen - progress <= std::max(mParams.lookaheadDist, 0.5f))) {
+        // The reference has reached the end of the path: RAMSETE has nothing
+        // left to track (its gain fades with the reference speed), so settle
+        // on the final pose instead of rolling through it.
+        mSettling = true;
+        mRestartProgress = true;  // the settle counts turning, which tracking didn't
+        const float offAxis = angleDiffRad(pose.theta, std::atan2(end.y - pose.y, end.x - pose.x));
+        mPhase = SettlePhase::Turn;
+        if (distToEnd > mParams.targetTolerance &&
+            std::fabs(distToEnd * std::sin(offAxis)) > mParams.targetTolerance) {
+            startAim(distToEnd * std::cos(offAxis), ctx);
+        }
+    }
+
+    if (mSettling) {
+        MotionOutput settled = settle(pose, dt, ctx, distToEnd, endHeadingError);
+        settled.distanceError = out.distanceError;
+        settled.headingError = out.headingError;
+        settled.proximity = atEnd;
+        return settled;
+    }
+
+    // — Reference pose: lookaheadDist of arc length ahead of the progress —
+    int targetIdx = mClosest;
+    while (targetIdx < n - 1 && mCumLen[targetIdx] - progress < mParams.lookaheadDist) ++targetIdx;
+    const Pose& target = mPath[targetIdx];
+
+    // — Desired forward speed v_d (in/s). The profile starts and ends at a
+    //   small non-zero speed: at exactly zero the tracking gain k is zero too
+    //   and the robot would never leave the start of the path. —
+    float minSpeedInPerSec = ctx.maxSpeedInPerSec * clamp(mParams.minSpeed, 0.0f, 127.0f) / 127.0f;
+    float edgeSpeed = std::min(mCruise, std::max(0.1f * mCruise, minSpeedInPerSec));
+    float v_d = mParams.useVelocityProfile
+                    ? trapezoidalVelocityAt(progress, mTotalLen, mCruise, mParams.maxAccel, edgeSpeed)
+                    : mCruise;
+
+    // — Reference angular velocity ω_d = v_d · curvature (rad/s) —
+    float w_d = 0.0f;
+    if (targetIdx > 0 && targetIdx < n - 1) {
+        const Pose& prev = mPath[targetIdx - 1];
+        const Pose& next = mPath[targetIdx + 1];
+        float segDist = distanceToPoint(prev, next.x, next.y);
+        if (segDist > 1e-3f) {
+            w_d = v_d * angleDiffRad(prev.theta, next.theta) / segDist;
+        }
+    }
+
+    // — Pose error in the robot frame. The reference sits ahead of the
+    //   robot's own progress by design; that arc length is not a position
+    //   error, so it comes off e_x. Left in, k·e_x would add k × lookahead
+    //   (20+ in/s at the default gain) to the speed and override the profile. —
+    float dx = target.x - pose.x;
+    float dy = target.y - pose.y;
+    float e_x = dx * std::cos(pose.theta) + dy * std::sin(pose.theta) - std::max(mCumLen[targetIdx] - progress, 0.0f);
+    float e_y = -dx * std::sin(pose.theta) + dy * std::cos(pose.theta);
+    float e_theta = angleDiffRad(pose.theta, target.theta);
+
+    // — RAMSETE gains + law —
+    float k = 2.0f * mParams.zeta * std::sqrt(w_d * w_d + mB * v_d * v_d);
+    float sinc = (std::fabs(e_theta) < 1e-4f) ? 1.0f : std::sin(e_theta) / e_theta;
+    float v = v_d * std::cos(e_theta) + k * e_x;           // in/s
+    float w = w_d + mB * v_d * sinc * e_y + k * e_theta;   // rad/s
+
+    // — (v, ω) → wheel speeds → motor units. CCW ω speeds up the right side. —
+    float halfTrack = ctx.trackWidth * 0.5f;
+    float toMotor = (ctx.maxSpeedInPerSec > 1e-3f) ? (127.0f / ctx.maxSpeedInPerSec) : 0.0f;
+    float lateral = v * toMotor;
+    float angular = w * halfTrack * toMotor;
+    MotionOutput track = mixDrive(lateral, angular, mParams.maxSpeed);
+    track.distanceError = out.distanceError;
+    track.headingError = out.headingError;
+    track.remaining = std::max(mTotalLen - progress, 0.0f) + (mClosest == n - 1 ? distToEnd : 0.0f);
+    return track;
+}
+
+// ============================================================================
+// The settle on the final pose
+// ============================================================================
+
+namespace {
+/// Aim: facing the end point within this, start driving to it
+constexpr float SETTLE_AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
+}  // namespace
+
+void RamseteMotion::startAim(float along, const MotionContext& ctx) {
+    mPhase = SettlePhase::Aim;
+    mSettleBackwards = along < 0.0f;  // past the end: back onto it instead of turning around
+    mRestartProgress = true;          // the turns there and back are new work
+    ctx.angularPID.reset();
+}
+
+MotionOutput RamseteMotion::settle(const Pose& pose, float dt, const MotionContext& ctx, float distToEnd,
+                                   float endHeadingError) {
+    const Pose& end = mPath.back();
+    const float tol = mParams.targetTolerance;
+    const float bearing = std::atan2(end.y - pose.y, end.x - pose.x);
+    const float offAxis = angleDiffRad(pose.theta, bearing);
+    // Signed distance to the end along the heading (negative once past it,
+    // so an overshoot backs up), and how far it is off to the side
+    const float along = distToEnd * std::cos(offAxis);
+    const float sideways = distToEnd * std::sin(offAxis);
+    const float halfTrack = ctx.trackWidth * 0.5f;
+
+    // Out of tolerance, and not along the heading: driving along it can't get
+    // there (a bump, a localization fix moving the pose, or what an aim
+    // within SETTLE_AIM_TOLERANCE left over), so aim again. Inside the
+    // tolerance this can't trigger, so it doesn't dither.
+    if (mPhase == SettlePhase::Turn && distToEnd > tol && std::fabs(sideways) > tol) {
+        startAim(along, ctx);
+    }
+
+    float lateral = 0.0f;
+    float angular = 0.0f;
+    float remaining = 0.0f;  // wheel travel left, for the stall and "Stopped" exits
+    if (mPhase == SettlePhase::Aim) {
+        // Driving along the heading can't remove a sideways error: face the
+        // point first (turning in place doesn't move it)
+        const float facing = mSettleBackwards ? wrapRad(pose.theta + PI) : pose.theta;
+        const float aimError = angleDiffRad(facing, bearing);
+        angular = ctx.angularPID.update(aimError, dt);
+        remaining = distToEnd + (std::fabs(aimError) + std::fabs(angleDiffRad(wrapRad(bearing + (mSettleBackwards ? PI : 0.0f)),
+                                                                              end.theta))) * halfTrack;
+        if (std::fabs(aimError) < SETTLE_AIM_TOLERANCE) {
+            mPhase = SettlePhase::Drive;
+            mSettleHeading = pose.theta;
+            ctx.lateralPID.reset();
+            ctx.angularPID.reset();
+        }
+    }
+    if (mPhase == SettlePhase::Drive) {
+        lateral = ctx.lateralPID.update(along, dt);
+        angular = ctx.angularPID.update(angleDiffRad(pose.theta, mSettleHeading), dt);
+        remaining = distToEnd + std::fabs(endHeadingError) * halfTrack;
+        // Reached it, or drew level with it: what's left is along the heading
+        if (distToEnd <= tol || (mSettleBackwards ? along >= 0.0f : along <= 0.0f)) {
+            mPhase = SettlePhase::Turn;
+            ctx.angularPID.reset();
+        }
+    } else if (mPhase == SettlePhase::Turn) {
+        lateral = ctx.lateralPID.update(along, dt);
+        angular = ctx.angularPID.update(endHeadingError, dt);
+        remaining = std::fabs(along) + std::fabs(endHeadingError) * halfTrack;
+    }
+
+    MotionOutput out = mixDrive(clamp(lateral, -mParams.maxSpeed, mParams.maxSpeed),
+                                clamp(angular, -mParams.maxSpeed, mParams.maxSpeed), mParams.maxSpeed);
+    out.remaining = remaining;
+    out.restartProgress = mRestartProgress;
+    mRestartProgress = false;
+    return out;
 }
 
 }  // namespace FBLIB

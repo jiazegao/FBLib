@@ -1,0 +1,35 @@
+name: Host tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host-tests:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: g++
+            cxx: g++
+            san: ""
+          - name: g++ ASan+UBSan
+            cxx: g++
+            san: address,undefined
+          - name: g++ TSan
+            cxx: g++
+            san: thread
+          - name: clang++
+            cxx: clang++
+            san: ""
+    steps:
+      - uses: actions/checkout@v4
+      # The sanitizers' shadow memory doesn't fit the runner kernel's default
+      # address-space randomization
+      - name: Allow sanitizers
+        if: matrix.san != ''
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Build and run the tests
+        run: make -C tests -j"$(nproc)" test CXX=${{ matrix.cxx }} SAN=${{ matrix.san }}

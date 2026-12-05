@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <mutex>
 
-#include "FBLib/Util/FastTrig.hpp"
 #include "pros/motors.hpp"
 
 namespace FBLIB {
@@ -50,52 +50,79 @@ void Drivetrain::setVoltage(float left, float right) {
     setRightVoltage(right);
 }
 
-void Drivetrain::setBrakeMode(pros::motor_brake_mode_e mode) {
-    if (leftMotors != nullptr) leftMotors->set_brake_mode(mode);
-    if (rightMotors != nullptr) rightMotors->set_brake_mode(mode);
+void Drivetrain::brake() {
+    brakeLeft();
+    brakeRight();
 }
 
-float Drivetrain::averagePositionDeg() const {
-    if (leftMotors == nullptr && rightMotors == nullptr) return 0.0f;
+void Drivetrain::brakeLeft() {
+    if (leftMotors != nullptr) leftMotors->brake();
+}
 
+void Drivetrain::brakeRight() {
+    if (rightMotors != nullptr) rightMotors->brake();
+}
+
+void Drivetrain::setBrakeMode(pros::motor_brake_mode_e mode) {
+    // set_brake_mode() on a MotorGroup only changes ONE motor (index 0);
+    // the _all variant is needed to reach every motor in the group.
+    if (leftMotors != nullptr) leftMotors->set_brake_mode_all(mode);
+    if (rightMotors != nullptr) rightMotors->set_brake_mode_all(mode);
+}
+
+namespace {
+
+/// A motor's top speed (rpm): 5.5 W motors are fixed at 200, 11 W ones run at
+/// their cartridge's. 0 if the motor isn't answering (unplugged, booting).
+float motorRpm(pros::MotorType type, pros::MotorGears gears) {
+    if (type == pros::MotorType::exp) return 200.0f;
+    if (type != pros::MotorType::v5) return 0.0f;
+    switch (gears) {
+        case pros::MotorGears::red:   return 100.0f;
+        case pros::MotorGears::green: return 200.0f;
+        case pros::MotorGears::blue:  return 600.0f;
+        default:                      return 0.0f;
+    }
+}
+
+}  // namespace
+
+float Drivetrain::averageWheelDeg() const {
     // A disconnected motor reports PROS_ERR (INT32_MAX ≈ 2.1e9 "degrees").
     // One bad reading would catapult the average — and odometry with it —
     // thousands of miles. Skip error readings; average the healthy motors.
-    auto accumulate = [](const std::vector<double>& positions,
-                         double& sum, int& count) {
-        for (double pos : positions) {
-            if (!std::isfinite(pos) || std::fabs(pos) >= 2147483647.0) continue;
-            sum += pos;
-            count++;
-        }
-    };
-
     double sum = 0.0;
     int count = 0;
-    if (leftMotors != nullptr)  accumulate(leftMotors->get_position_all(),  sum, count);
-    if (rightMotors != nullptr) accumulate(rightMotors->get_position_all(), sum, count);
+    for (pros::MotorGroup* side : {leftMotors, rightMotors}) {
+        if (side == nullptr) continue;
+        const std::vector<double> positions = side->get_position_all();
+        const std::vector<pros::MotorType> types = side->get_type_all();
+        const std::vector<pros::MotorGears> gears = side->get_gearing_all();
+        for (std::size_t i = 0; i < positions.size() && i < types.size() && i < gears.size(); i++) {
+            const double pos = positions[i];
+            if (!std::isfinite(pos) || std::fabs(pos) >= 2147483647.0) continue;
+            const float free = motorRpm(types[i], gears[i]);
+            if (free <= 0.0f) continue;
+            sum += pos * rpm / free;  // motor degrees → wheel degrees
+            count++;
+        }
+    }
     return (count > 0) ? static_cast<float>(sum / count) : 0.0f;
 }
 
-float Drivetrain::externalGearRatio() const {
-    if (mExtGearRatio > 0.0f) return mExtGearRatio;   // cached
-
-    // Resolve cartridge RPM from the configured gearset. get_gearing() can
-    // return invalid before the motor responds (e.g. during boot) — in that
-    // case return 1.0 WITHOUT caching so a later call can retry.
-    pros::MotorGroup* group = (leftMotors != nullptr) ? leftMotors : rightMotors;
-    if (group == nullptr || rpm <= 0.0f) return 1.0f;
-
-    float cartridgeRpm;
-    switch (group->get_gearing()) {
-        case pros::MotorGears::red:   cartridgeRpm = 100.0f; break;
-        case pros::MotorGears::green: cartridgeRpm = 200.0f; break;
-        case pros::MotorGears::blue:  cartridgeRpm = 600.0f; break;
-        default:                      return 1.0f;   // unknown — retry later
+float Drivetrain::motorWatts() const {
+    float watts = 0.0f;
+    for (pros::MotorGroup* side : {leftMotors, rightMotors}) {
+        if (side == nullptr) continue;
+        for (pros::MotorType type : side->get_type_all()) {
+            watts += (type == pros::MotorType::exp) ? 5.5f : 11.0f;
+        }
     }
+    return watts;
+}
 
-    mExtGearRatio = rpm / cartridgeRpm;
-    return mExtGearRatio;
+float Drivetrain::maxSpeedInPerSec() const {
+    return rpm / 60.0f * wheelDiameter * PI;
 }
 
 // ============================================================================
@@ -103,24 +130,77 @@ float Drivetrain::externalGearRatio() const {
 // ============================================================================
 
 float DriveCurve::apply(float input) const {
-    if (std::fabs(input) < deadband) return 0.0f;
-
-    float sign = (input > 0.0f) ? 1.0f : -1.0f;
-    float absInput = std::fabs(input);
-
-    // Remap [deadband, 127] → [0, 1]
-    float normalized = (absInput - deadband) / (127.0f - deadband);
-
-    // Apply curve: x^curve
-    float curved = std::pow(normalized, curve);
-
-    // Remap back: [minOutput, 127]
-    return sign * (minOutput + curved * (127.0f - minOutput));
+    // LemLib's ExpoDriveCurve, term for term, so curve values tuned in a
+    // LemLib project feel the same here (https://www.desmos.com/calculator/umicbymbnl).
+    if (std::fabs(input) <= deadband) return 0.0f;
+    const float sign = (input > 0.0f) ? 1.0f : -1.0f;
+    const float gain = (curve > 0.0f) ? curve : 1.0f;
+    const float g = std::fabs(input) - deadband;      // input past the deadband
+    const float g127 = 127.0f - deadband;             // ...at full stick
+    if (g127 <= 0.0f) return sign * 127.0f;
+    const float i = std::pow(gain, g - 127.0f) * g;
+    const float i127 = std::pow(gain, g127 - 127.0f) * g127;
+    return sign * ((127.0f - minOutput) * i / i127 + minOutput);
 }
 
 // ============================================================================
 // Chassis
 // ============================================================================
+
+namespace {
+constexpr uint32_t MOTION_PERIOD_MS = 10;
+constexpr float MOTION_PERIOD_S = MOTION_PERIOD_MS / 1000.0f;
+constexpr int DRYRUN_MAX_ITERS = 60000;       // 10 simulated minutes per motion
+constexpr float STALL_PROGRESS_EPS = 0.05f;   // inches of wheel travel that count as progress
+
+/// The robot's recent poses, so speeds are measured as travel over a time
+/// window. A single 10 ms tick is too coarse: one encoder count per tick is
+/// already a few inches per second on a typical drive.
+class PoseWindow {
+public:
+    void add(float timeMs, const Pose& pose) {
+        mTimes[mNext] = timeMs;
+        mPoses[mNext] = pose;
+        mNext = (mNext + 1) % SIZE;
+        if (mCount < SIZE) mCount++;
+    }
+
+    /// Speeds over the most recent span of at least windowMs; false until
+    /// that much history exists.
+    bool speeds(float windowMs, float& linearInPerSec, float& angularDegPerSec) const {
+        const int newest = (mNext + SIZE - 1) % SIZE;
+        for (int back = 1; back < mCount; back++) {
+            const int i = (newest + SIZE - back) % SIZE;
+            const float spanMs = mTimes[newest] - mTimes[i];
+            if (spanMs >= windowMs) {
+                const float seconds = spanMs / 1000.0f;
+                linearInPerSec = distance(mPoses[i].x, mPoses[i].y, mPoses[newest].x, mPoses[newest].y) / seconds;
+                angularDegPerSec = std::fabs(radToDeg(angleDiffRad(mPoses[i].theta, mPoses[newest].theta))) / seconds;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static constexpr float MAX_WINDOW_MS = 600.0f;  // what SIZE ticks of history cover
+
+private:
+    static constexpr int SIZE = 64;
+    std::array<float, SIZE> mTimes{};
+    std::array<Pose, SIZE> mPoses{};
+    int mNext{0};
+    int mCount{0};
+};
+}  // namespace
+
+namespace {
+/// Fold the deprecated windup-range / flip-reset settings into PIDOptions.
+PIDOptions withLegacyOptions(PIDOptions options, float windupRange, bool flipReset) {
+    if (windupRange > 0.0f && options.integralLimit <= 0.0f) options.integralLimit = windupRange;
+    if (flipReset) options.signFlipReset = true;
+    return options;
+}
+}  // namespace
 
 Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
                  const ChassisConfig& config)
@@ -129,31 +209,32 @@ Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
       mOdom(sensors),
       mRcl(mOdom, config.rclConfig),
       mMcl(mOdom, config.distanceSensors, Pose{}, config.mclConfig),
-      mLateralPID(config.lateralGains, config.lateralWindupRange, config.lateralFlipReset),
-      mAngularPID(config.angularGains, config.angularWindupRange, config.angularFlipReset),
+      mLateralPID(config.lateralGains,
+                  withLegacyOptions(config.lateralOptions, config.lateralWindupRange, config.lateralFlipReset)),
+      mAngularPID(config.angularGains,
+                  withLegacyOptions(config.angularOptions, config.angularWindupRange, config.angularFlipReset)),
+      mLateralGains(config.lateralGains),
+      mAngularGains(config.angularGains),
+      mExits(config.exits),
       mThrottleCurve(config.throttleCurve),
       mSteerCurve(config.steerCurve)
 {
     // Apply user-configured sensor mount offsets (robot-specific)
     mMcl.setSensorMounts(config.sensorMounts);
+    mMcl.setSensorCalibration(config.sensorCalibration);
 
     // Auto-configure RCL sensors from config arrays.
-    // Null distance sensor entries are automatically disabled;
-    // sensorCount is set to the count of non-null entries.
+    // Null distance sensor entries are automatically disabled.
     mRcl.configureSensors(config.distanceSensors, config.sensorMounts);
+    mRcl.setSensorCalibration(config.sensorCalibration);
 
-    // Start the persistent motion task (created once, reused for all async motions)
+    // Start the persistent motion task (created once, reused for all motions)
     ensureMotionTask();
 
     // Start the background odometry task — the SOLE caller of mOdom.update().
-    // Centralizing updates in one task fixes two concurrency bugs:
-    //   1. Data race: motion loop, MCL, and RCL used to all call update()
-    //      concurrently, corrupting mPose/mPrev* (unserialized RMW).
-    //   2. Missed deltas: every update() call consumes the sensor baseline,
-    //      so MCL's per-tick getLastDelta() lost the motion consumed by other
-    //      callers' ticks — particles systematically fell behind the robot.
-    // It also keeps the pose fresh during driver control, when no motion
-    // command is running (previously the pose froze outside of motions).
+    // Centralizing updates in one task avoids racing odometry state and lets
+    // MCL consume accumulated deltas without losing any ticks. It also keeps
+    // the pose fresh during driver control, when no motion is running.
     mOdomTaskShouldStop = false;
     mOdomTask = new pros::Task([this]() { runOdomTask(); });
 }
@@ -180,8 +261,9 @@ void Chassis::joinTask(pros::Task*& task, uint32_t timeoutMs) {
 }
 
 Chassis::~Chassis() {
-    // Stop the motion task (blocks in notify_take — wake it so it can exit)
+    // Stop the motion task: end any running motion and wake it from notify_take
     mTaskShouldStop = true;
+    mCancelGeneration++;
     if (mMotionTask != nullptr) {
         mMotionTask->notify();
     }
@@ -190,6 +272,9 @@ Chassis::~Chassis() {
     // Stop the odometry task
     mOdomTaskShouldStop = true;
     joinTask(mOdomTask, 200);
+
+    mFinishTaskShouldStop = true;
+    joinTask(mFinishTask, 200);
 }
 
 void Chassis::runOdomTask() {
@@ -205,77 +290,78 @@ void Chassis::runOdomTask() {
 
 void Chassis::calibrate() {
     mOdom.calibrate();
+    // Re-centre MCL/RCL on the re-zeroed pose.
+    Pose pose = mOdom.getPose();
+    mMcl.setPose(pose);
+    mRcl.setRclPose(pose);
 }
 
 void Chassis::setPose(const Pose& pose) {
-    // Dry-run: only re-baseline the SIMULATION. The preview must be
-    // side-effect-free — auton functions call setPose() at their start, and
-    // mutating real odometry/MCL/RCL here would teleport the robot's actual
-    // localization every time a preview is generated.
-    if (mDryRun) {
-        mDryRunStartPose = pose;
+    // Previewing: only re-baseline the SIMULATION. Auton functions call
+    // setPose() at their start, and touching real odometry/MCL/RCL here would
+    // teleport the robot's actual localization every time a preview runs.
+    if (previewing()) {
+        std::lock_guard<pros::Mutex> lock(mDryRunMutex);
         mDryRunPose = pose;
         mDryRunPath.clear();
         mDryRunPath.push_back(pose);
         return;
     }
     mOdom.setPose(pose);
-    // Propagate to MCL so particles are reinitialized around the new pose.
-    // Without this, MCL particles stay at the old pose when the user changes
-    // the chassis pose (e.g. during competition_initialize).
-    mMcl.setPose(pose);
-    mRcl.setRclPose(pose);
+    // Propagate to MCL so particles are reinitialized around the new pose,
+    // and keep the RCL estimate synchronized.
+    Pose applied = mOdom.getPose();
+    mMcl.setPose(applied);
+    mRcl.setRclPose(applied);
 }
 
 void Chassis::setPosition(float x, float y) {
-    if (mDryRun) {   // side-effect-free in dry-run — adjust the sim pose only
+    if (previewing()) {
+        std::lock_guard<pros::Mutex> lock(mDryRunMutex);
         mDryRunPose.x = x;
         mDryRunPose.y = y;
         mDryRunPath.push_back(mDryRunPose);
         return;
     }
-    Pose current = mOdom.getPose();
-    Pose newPose{x, y, current.theta};
-    mOdom.setPose(newPose);
-    // Propagate to tracking systems so MCL particles stay centered and RCL
-    // estimate stays synchronized.
-    mMcl.setPose(newPose);
-    mRcl.setRclPose(newPose);
+    mOdom.setPosition(x, y);
+    Pose applied = mOdom.getPose();
+    mMcl.setPose(applied);
+    mRcl.setRclPose(applied);
 }
 
 void Chassis::setHeading(float thetaDeg) {
-    if (mDryRun) {   // side-effect-free in dry-run — adjust the sim pose only
+    if (previewing()) {
+        std::lock_guard<pros::Mutex> lock(mDryRunMutex);
         mDryRunPose.theta = vexToStdRad(thetaDeg);
         mDryRunPath.push_back(mDryRunPose);
         return;
     }
-    Pose current = mOdom.getPose();
-    Pose newPose{current.x, current.y, vexToStdRad(thetaDeg)};
-    mOdom.setPose(newPose);
-    // Propagate to tracking systems — same reason as setPosition().
-    mMcl.setPose(newPose);
-    mRcl.setRclPose(newPose);
+    mOdom.setHeading(vexToStdRad(thetaDeg));
+    Pose applied = mOdom.getPose();
+    mMcl.setPose(applied);
+    mRcl.setRclPose(applied);
 }
 
 Pose Chassis::getPose() const {
-    return mOdom.getPose();
+    return previewing() ? simulatedPose() : mOdom.getPose();
 }
 
 // ========================================================================
 // Driver Control
 // ========================================================================
+//
+// Driver input is ignored while a real motion is queued or running (so an
+// async macro isn't fought by the sticks) and from a previewing task.
 
 void Chassis::tank(float left, float right) {
-    if (mDryRun) return;
-    if (!isSettled()) return;   // yield to running OR queued async motion
+    if (previewing() || mPendingRealMotions.load() > 0) return;
     float l = mThrottleCurve.apply(left);
     float r = mThrottleCurve.apply(right);
     mDrivetrain.setVoltage(l, r);
 }
 
 void Chassis::arcade(float throttle, float steer) {
-    if (mDryRun) return;
-    if (!isSettled()) return;   // yield to running OR queued async motion
+    if (previewing() || mPendingRealMotions.load() > 0) return;
     float t = mThrottleCurve.apply(throttle);
     float s = mSteerCurve.apply(steer);
 
@@ -294,8 +380,7 @@ void Chassis::arcade(float throttle, float steer) {
 
 void Chassis::curvature(float throttle, float steer) {
     // Curvature drive: inside wheel slows proportionally during turns
-    if (mDryRun) return;
-    if (!isSettled()) return;   // yield to running OR queued async motion
+    if (previewing() || mPendingRealMotions.load() > 0) return;
     float t = mThrottleCurve.apply(throttle);
     float s = mSteerCurve.apply(steer);
 
@@ -328,38 +413,110 @@ void Chassis::curvature(float throttle, float steer) {
 }
 
 // ========================================================================
-// Motion error computation
+// Movement Commands (public API) — build the Motion, hand it to the queue
 // ========================================================================
 
-float Chassis::computeLateralError(float targetX, float targetY) const {
-    Pose current = mOdom.getPose();
-    return distanceToPoint(current, targetX, targetY);
+MotionResult Chassis::moveDistance(float target, float timeout, const MoveDistanceParams& params, bool async) {
+    return enqueueMotion(std::make_unique<MoveDistanceMotion>(target, params), timeout, async);
 }
 
-float Chassis::computeAngularError(float targetHeadingRad) const {
-    Pose current = mOdom.getPose();
-    return angleDiffRad(current.theta, targetHeadingRad);
+MotionResult Chassis::moveToPoint(float x, float y, float timeout, const MoveToPointParams& params, bool async) {
+    return enqueueMotion(std::make_unique<MoveToPointMotion>(x, y, params), timeout, async);
 }
 
-float Chassis::computeAngularErrorToPoint(float targetX, float targetY) const {
-    Pose current = mOdom.getPose();
-    float bearingRad = bearingToPoint(current, targetX, targetY);
-    return angleDiffRad(current.theta, bearingRad);
+MotionResult Chassis::turnToHeading(float thetaDeg, float timeout, const TurntoHeadingParams& params, bool async) {
+    return enqueueMotion(std::make_unique<TurnToHeadingMotion>(vexToStdRad(thetaDeg), params), timeout, async);
+}
+
+MotionResult Chassis::turnToPoint(float x, float y, float timeout, const TurnToPointParams& params, bool async) {
+    return enqueueMotion(std::make_unique<TurnToPointMotion>(x, y, params), timeout, async);
+}
+
+MotionResult Chassis::moveArc(float x, float y, float radius, float timeout, const ArcParams& params, bool async) {
+    return enqueueMotion(std::make_unique<ArcMotion>(x, y, radius, params), timeout, async);
+}
+
+MotionResult Chassis::moveBoomerang(float x, float y, float thetaDeg, float timeout, const BoomerangParams& params, bool async) {
+    return enqueueMotion(std::make_unique<BoomerangMotion>(x, y, vexToStdRad(thetaDeg), params), timeout, async);
+}
+
+MotionResult Chassis::moveRAMSETE(const std::vector<Pose>& path, float timeout, const RAMSETEParams& params, bool async) {
+    return enqueueMotion(std::make_unique<RamseteMotion>(path, params), timeout, async);
+}
+
+MotionResult Chassis::swingToHeading(float thetaDeg, SwingSide side, float timeout, const SwingParams& params, bool async) {
+    return enqueueMotion(std::make_unique<SwingMotion>(vexToStdRad(thetaDeg), side, params), timeout, async);
+}
+
+MotionResult Chassis::runMotion(std::unique_ptr<Motion> motion, float timeout, bool async) {
+    return enqueueMotion(std::move(motion), timeout, async);
 }
 
 // ========================================================================
-// Motion execution
+// Motion queue and execution
 // ========================================================================
 
-void Chassis::startMotion() {
-    mMotionRunning = true;
-}
+MotionResult Chassis::enqueueMotion(std::unique_ptr<Motion> motion, float timeout, bool async,
+                                    bool evenIfRefusing) {
+    MotionResult result;  // Pending
+    if (!motion) {
+        result.exit = MotionExit::Cancelled;  // nothing to run
+        return result;
+    }
+    ensureMotionTask();
 
-void Chassis::endMotion() {
-    mDrivetrain.setVoltage(0, 0);
-    mMotionRunning = false;
-    mLateralPID.reset();
-    mAngularPID.reset();
+    const bool simulate = previewing();
+    const uint32_t generation = mCancelGeneration.load();
+    // finishOffWallAt() fired: the route is out of time. (Checked after
+    // reading the generation: the finish sets the refusal before it cancels,
+    // so a call that read the new generation also sees the refusal, and one
+    // that read the old one is skipped as cancelled.)
+    const uint32_t refuseUntil = mRefuseUntilMs.load();
+    if (!simulate && !evenIfRefusing && refuseUntil != 0 &&
+        static_cast<int32_t>(refuseUntil - pros::millis()) > 0) {
+        result.exit = MotionExit::Cancelled;
+        return result;
+    }
+    uint32_t seq;
+
+    // Serialize enqueues: wait until no motion is queued so we keep the
+    // "at most one pending" invariant and callers get sequential ordering.
+    mQueueMutex.lock();
+    while (!mMotionQueue.empty()) {
+        mQueueMutex.unlock();
+        if (mCancelGeneration.load() != generation) {  // cancelled while waiting
+            result.exit = MotionExit::Cancelled;
+            return result;
+        }
+        pros::delay(5);
+        mQueueMutex.lock();
+    }
+    MotionRequest req;
+    req.seq = seq = ++mMotionSeqCounter;
+    req.generation = generation;
+    req.dryRun = simulate;
+    req.timeout = timeout;
+    req.motion = std::move(motion);
+    if (simulate) mLastDryRunSeq = seq;
+    else mPendingRealMotions++;
+    mMotionQueue.push(std::move(req));
+    mQueueMutex.unlock();
+    mMotionTask->notify();
+
+    result.id = seq;
+    if (async) return result;
+
+    // Block until the motion task finishes THIS motion (by sequence id).
+    // Every request is either executed or skipped (cancelled), so the
+    // completion counter always reaches it, and its result is recorded first.
+    while (static_cast<int32_t>(mCompletedSeq.load() - seq) < 0) {
+        pros::delay(simulate ? 1 : 5);
+    }
+    std::lock_guard<pros::Mutex> lock(mResultsMutex);
+    const MotionResult* found = (simulate ? mDryRunResults : mResults).find(seq);
+    if (found != nullptr) return *found;
+    result.exit = MotionExit::Finished;  // 16 newer motions finished first: details gone
+    return result;
 }
 
 void Chassis::runMotionTask() {
@@ -369,614 +526,225 @@ void Chassis::runMotionTask() {
         if (mTaskShouldStop) break;
 
         // Drain all queued motions. This task is the SOLE executor of motions,
-        // so nothing else touches mCurrentMotion / the PIDs / the motors.
-        while (true) {
+        // so nothing else touches the PIDs, the motors during a motion, or the
+        // simulation.
+        while (!mTaskShouldStop) {
             MotionRequest req;
-            bool hasWork = false;
-            mQueueMutex.lock();
-            if (!mMotionQueue.empty()) {
-                req = mMotionQueue.front();
+            {
+                std::lock_guard<pros::Mutex> lock(mQueueMutex);
+                if (mMotionQueue.empty()) break;
+                req = std::move(mMotionQueue.front());
                 mMotionQueue.pop();
-                hasWork = true;
             }
-            mQueueMutex.unlock();
 
-            if (!hasWork) break;
-
-            // If cancel() was called, skip execution but still publish the
-            // sequence id so any blocking caller waiting on it is released.
-            if (!mMotionCancelled) {
-                mCurrentMotion = req;
-                executeCurrentMotion();
+            // A request from before the last cancelMotion() is skipped, but its
+            // sequence id is still published so a blocking caller is released.
+            MotionResult result;
+            result.id = req.seq;
+            result.exit = MotionExit::Cancelled;
+            if (req.generation == mCancelGeneration.load()) {
+                result = executeMotion(req);
             }
+            recordResult(result, req.dryRun);
+            if (!req.dryRun) mPendingRealMotions--;
             mCompletedSeq.store(req.seq);
         }
     }
 }
 
-void Chassis::executeCurrentMotion() {
-    auto& req = mCurrentMotion;
+MotionResult Chassis::executeMotion(MotionRequest& req) {
+    const bool simulate = req.dryRun;
 
-    // Timestamp when execution actually begins (not when enqueued)
-    req.startTime = pros::millis();
-
-    // Dry-run: CONTINUE the simulation from the current simulated pose.
-    // Do not re-seed from real odometry (the sim pose is authoritative while
-    // dry-running — the real robot isn't moving) and do not clear the path:
-    // a preview spans ALL motions in the auton, not just the last one.
-    if (mDryRun && mDryRunPath.empty()) {
-        mDryRunPath.push_back(mDryRunPose);
+    // Start every motion with clean controllers and the latest settings.
+    ExitConditions exits;
+    {
+        std::lock_guard<pros::Mutex> lock(mGainsMutex);
+        mLateralPID.setGains(mLateralGains);
+        mAngularPID.setGains(mAngularGains);
+        exits = mExits;
     }
+    mLateralPID.reset();
+    mAngularPID.reset();
+    const float windowMs = clamp(exits.speedWindowMs, 10.0f, PoseWindow::MAX_WINDOW_MS);
 
-    // Precompute max linear speed for dry-run integration
-    // v_max = rpm / 60 * wheel_diameter * PI  (inches/second)
-    float maxSpeedInPerSec = mDrivetrain.rpm / 60.0f *
-        mDrivetrain.wheelDiameter * PI;
+    MotionContext ctx{mLateralPID, mAngularPID, mDrivetrain.trackWidth, mDrivetrain.maxSpeedInPerSec(),
+                      exits.nearFactor};
+    req.motion->start(simulate ? simulatedPose() : mOdom.getPose(), ctx);
 
-    // Convert a Distance motion's relative distance into a FIXED field target
-    // ONCE, here at motion start.  This target must NOT be recomputed each loop
-    // iteration: re-anchoring it to the live pose every tick keeps the error
-    // pinned at the requested distance, so the motion never settles (and with
-    // no timeout, the blocking call loops forever and freezes the caller).
-    if (req.type == MotionType::Distance) {
-        Pose start = mDryRun ? mDryRunPose : mOdom.getPose();
-        float dir = req.moveDistParams.forwards ? 1.0f : -1.0f;
-        req.targetX = start.x + req.targetDistance * dir * std::cos(start.theta);
-        req.targetY = start.y + req.targetDistance * dir * std::sin(start.theta);
-    }
+    MotionResult result;
+    result.id = req.seq;
+    result.exit = MotionExit::Cancelled;  // unless something below ends it first
 
-    // — RAMSETE: precompute path arc-length + a velocity profile ONCE —
-    // ramseteCumLen[i] is the arc length from path[0] to path[i] (inches).
-    // ramseteProfile gives the desired forward speed (in/s) as a function of
-    // distance travelled along the path, so the robot accelerates off the line
-    // and decelerates into the endpoint instead of slamming full speed.
-    std::vector<float> ramseteCumLen;
-    std::vector<ProfilePoint> ramseteProfile;
-    if (req.type == MotionType::RAMSETE) {
-        const auto& path = req.ramsetePath;
-        ramseteCumLen.resize(path.size(), 0.0f);
-        for (size_t i = 1; i < path.size(); ++i) {
-            ramseteCumLen[i] = ramseteCumLen[i - 1] +
-                distance(path[i - 1].x, path[i - 1].y, path[i].x, path[i].y);
+    const uint32_t startMs = pros::millis();
+    uint32_t lastTickMs = startMs;
+    float elapsedMs = 0.0f;           // real time, or simulated time when previewing
+    float bestRemaining = std::numeric_limits<float>::infinity();
+    float lastProgressMs = 0.0f;
+    float settledSinceMs = -1.0f;     // in tolerance and stopped since (< 0: not)
+    float nearSinceMs = -1.0f;        // near, stopped and not closing in since
+    float nearBest = std::numeric_limits<float>::infinity();
+    PoseWindow window;
+
+    // Previews run FAST-FORWARDED: simulated time advances one period per
+    // iteration without sleeping, so a 15 s auton previews in milliseconds
+    // instead of freezing the caller (e.g. an LVGL callback). The iteration
+    // cap guarantees termination even if a simulated motion never settles.
+    for (int iteration = 0; req.generation == mCancelGeneration.load() && !mTaskShouldStop; iteration++) {
+        float dt = MOTION_PERIOD_S;
+        if (!simulate && iteration > 0) {
+            uint32_t now = pros::millis();
+            dt = (now - lastTickMs) / 1000.0f;
+            lastTickMs = now;
+            elapsedMs = static_cast<float>(now - startMs);
         }
-        float totalLen = ramseteCumLen.empty() ? 0.0f : ramseteCumLen.back();
-        // Peak profile speed (in/s), scaled by the caller's maxSpeed fraction.
-        float cruiseInPerSec = maxSpeedInPerSec * (req.ramseteParams.maxSpeed / 127.0f);
-        if (req.ramseteParams.useVelocityProfile && totalLen > 1e-3f &&
-            cruiseInPerSec > 1e-3f && req.ramseteParams.maxAccel > 1e-3f) {
-            ramseteProfile = generateTrapezoidal(totalLen, cruiseInPerSec,
-                                                 req.ramseteParams.maxAccel);
+
+        // Odometry freshness comes from the background odometry task.
+        Pose pose = simulate ? simulatedPose() : mOdom.getPose();
+        MotionOutput out = req.motion->update(pose, dt, ctx);
+        if (out.restartProgress) {
+            // A new phase: progress counts from here, not against the old phase's best
+            bestRemaining = std::numeric_limits<float>::infinity();
+            lastProgressMs = elapsedMs;
+            nearSinceMs = -1.0f;
+            nearBest = std::numeric_limits<float>::infinity();
         }
-    }
 
-    mMotionCancelled = false;
-    startMotion();
-
-    // Dry-run runs FAST-FORWARDED: simulated time advances 10ms per iteration
-    // without sleeping, so a 15s auton previews in tens of milliseconds instead
-    // of freezing the caller (e.g. the LVGL button callback) for 15 real
-    // seconds. The iteration cap guarantees termination even if a simulated
-    // motion never settles.
-    float simTimeMs = 0.0f;
-    int dryRunIters = 0;
-    constexpr int DRYRUN_MAX_ITERS = 60000;  // 10 simulated minutes
-
-    while (mMotionRunning && !mMotionCancelled) {
-        // Odometry freshness is provided by the background odometry task —
-        // do NOT call mOdom.update() here (it would race and consume deltas).
-        Pose pose = mDryRun ? mDryRunPose : mOdom.getPose();
-
-        float lateralOut = 0.0f, angularOut = 0.0f;
-        float customLeft = 0.0f, customRight = 0.0f;
-        bool settled = false;
-        bool useCustomOutput = false;  // Swing / RAMSETE set their own motor outputs
-        float latLimit = 127.0f;       // max lateral output (±)
-        float angLimit = 127.0f;       // max angular output (±)
-
-        switch (req.type) {
-        case MotionType::Distance: {
-            latLimit = req.moveDistParams.maxSpeed;
-            // Target (req.targetX/Y) is the FIXED field point captured once at
-            // motion start (see above the loop).  Drive toward it so the error
-            // actually shrinks and the motion can settle.
-            float distErr = distanceToPoint(pose, req.targetX, req.targetY);
-            lateralOut = mLateralPID.update(distErr);
-
-            float targetBearingRad = bearingToPoint(pose, req.targetX, req.targetY);
-            if (!req.moveDistParams.forwards) {
-                // Backward: the "front" is the robot's back.  Face AWAY from
-                // the target so the negated lateral output drives the back
-                // toward it.  The heading error stays small because the
-                // reverse bearing is near the robot's natural heading.
-                targetBearingRad = wrapRad(targetBearingRad + PI);
-                lateralOut = -lateralOut;
-            }
-            float headingErrRad = angleDiffRad(pose.theta, targetBearingRad);
-            angularOut = mAngularPID.update(headingErrRad);
-            settled = std::fabs(distErr) < req.moveDistParams.targetTolerance;
-            break;
-        }
-        case MotionType::Point: {
-            latLimit = req.movePointParams.maxSpeed;
-            float distErr = distanceToPoint(pose, req.targetX, req.targetY);
-            lateralOut = mLateralPID.update(distErr);
-
-            float targetBearingRad = bearingToPoint(pose, req.targetX, req.targetY);
-            if (!req.movePointParams.forwards) {
-                // Backward: face AWAY from target + negate lateral, so the
-                // robot's back moves toward the target while the robot
-                // looks the other way.
-                targetBearingRad = wrapRad(targetBearingRad + PI);
-                lateralOut = -lateralOut;
-            }
-            float headingErrRad = angleDiffRad(pose.theta, targetBearingRad);
-            angularOut = mAngularPID.update(headingErrRad);
-            settled = distErr < req.movePointParams.targetTolerance;
-            break;
-        }
-        case MotionType::Heading: {
-            angLimit = req.turnHeadingParams.maxSpeed;
-            float headingErrRad = angleDiffRad(pose.theta, req.targetHeadingRad);
-            // Resolve to the requested turn direction (CW, CCW, or SHORTEST).
-            // Without this, CW/CCW are ignored and the robot always takes the
-            // shortest path — a 350° requested CW turn would be 10° CCW.
-            headingErrRad = resolveTurnError(headingErrRad, req.turnHeadingParams.direction);
-            angularOut = mAngularPID.update(headingErrRad);
-            lateralOut = 0;
-            settled = std::fabs(headingErrRad) < degToRad(req.turnHeadingParams.targetTolerance);
-            break;
-        }
-        case MotionType::TurnPoint: {
-            angLimit = req.turnPointParams.maxSpeed;
-            float targetHeadingRad = bearingToPoint(pose, req.targetX, req.targetY);
-            float headingErrRad = angleDiffRad(pose.theta, targetHeadingRad);
-            headingErrRad = resolveTurnError(headingErrRad, req.turnPointParams.direction);
-            angularOut = mAngularPID.update(headingErrRad);
-            lateralOut = 0;
-            settled = std::fabs(headingErrRad) < degToRad(req.turnPointParams.targetTolerance);
-            break;
-        }
-        case MotionType::Arc: {
-            latLimit = req.arcParams.maxSpeed;
-            // Arc movement: follow a circular arc to target point
-            // Compute chord vector from current pose to target
-            float dx = req.targetX - pose.x;
-            float dy = req.targetY - pose.y;
-            float chordDist = std::sqrt(dx * dx + dy * dy);
-
-            // Chord bearing
-            float chordBearingRad = std::atan2(dy, dx);
-
-            // Arc radius determines curvature (positive = turning left, negative = right)
-            float radius = std::fabs(req.targetRadius);
-            if (radius < 1e-6f) {
-                // Degenerate: straight line to target
-                lateralOut = mLateralPID.update(chordDist);
-                float headingErrRad = angleDiffRad(pose.theta, chordBearingRad);
-                angularOut = mAngularPID.update(headingErrRad);
+        if (simulate) {
+            stepSimulation(out.brakeLeft ? 0.0f : out.left, out.brakeRight ? 0.0f : out.right, MOTION_PERIOD_S);
+        } else {
+            if (out.brakeLeft) {
+                mDrivetrain.brakeLeft();
             } else {
-                // Exact arc angle: angle = 2 * asin(chord / (2*|radius|))
-                // Using chordDist/radius (small-angle approximation) diverges for
-                // large arcs — the exact formula matches the Arc utility.
-                float halfAngle = std::asin(std::min(chordDist / (2.0f * radius), 1.0f));
-                float arcSign = (req.targetRadius > 0) ? 1.0f : -1.0f;
-
-                // Target heading tangential to arc at endpoint
-                float targetHeadingRad = chordBearingRad + arcSign * (HALF_PI - halfAngle);
-                float headingErrRad = angleDiffRad(pose.theta, targetHeadingRad);
-
-                // Lateral error: how far off the arc
-                float distErr = chordDist;
-                lateralOut = mLateralPID.update(distErr);
-                angularOut = mAngularPID.update(headingErrRad);
+                mDrivetrain.setLeftVoltage(out.left);
             }
-            settled = chordDist < req.arcParams.targetTolerance;
+            if (out.brakeRight) {
+                mDrivetrain.brakeRight();
+            } else {
+                mDrivetrain.setRightVoltage(out.right);
+            }
+        }
+
+        window.add(elapsedMs, pose);
+        float speed = 0.0f;
+        float turnSpeed = 0.0f;
+        const bool measured = window.speeds(windowMs, speed, turnSpeed);
+        result.distanceError = out.distanceError;
+        result.headingError = out.headingError;
+        result.durationMs = elapsedMs;
+        result.exitSpeed = speed;
+        result.exitTurnSpeed = turnSpeed;
+
+        if (out.done) {
+            result.exit = out.exit;
             break;
         }
-        case MotionType::Boomerang: {
-            latLimit = req.boomerangParams.maxSpeed;
-            // ================================================================
-            // Boomerang controller: carrot-point guidance with lead decay
-            // ================================================================
-            // Phase 1: drive toward a "carrot point" ahead of the robot on
-            //          the line to the target, producing a curved approach.
-            // Phase 2: once close enough, align to the final heading.
-            //
-            // Reference: LemLib boomerang controller
-            // ================================================================
 
-            float dx = req.targetX - pose.x;
-            float dy = req.targetY - pose.y;
-            float distToTarget = std::sqrt(dx * dx + dy * dy);
-
-            // Carrot point: interpolate between target and a lead point
-            // Lead pulls the robot into a curved approach; lead decays with distance
-            float lead = req.boomerangParams.lead;
-            float leadDecay = req.boomerangParams.leadDecay;
-
-            // Clamped lead: scales down as we get close to target
-            float clampedLead = lead * distToTarget;
-            if (clampedLead > 24.0f) clampedLead = 24.0f;
-
-            // Carrot point: offset BEHIND the target along the target's FINAL
-            // heading (not the robot→target bearing). This offset direction is
-            // what makes the approach curve in to hit the target facing the
-            // right way; using the bearing-to-target collapses the carrot onto
-            // the straight line to the target and produces no curve at all.
-            float carrotX = req.targetX - clampedLead * std::cos(req.targetHeadingRad);
-            float carrotY = req.targetY - clampedLead * std::sin(req.targetHeadingRad);
-
-            // Interpolate carrot toward target as distance decreases.
-            // Guard lead == 0: distToTarget/(0*12) is NaN when the robot sits
-            // exactly on the target (0/0) — NaN would flow into the PID and
-            // then into the motor voltages.
-            float t = (lead > 1e-6f)
-                      ? std::min(distToTarget / (lead * 12.0f), 1.0f)
-                      : 1.0f;
-            carrotX = req.targetX + (carrotX - req.targetX) * (1.0f - t * leadDecay);
-            carrotY = req.targetY + (carrotY - req.targetY) * (1.0f - t * leadDecay);
-
-            // Drive toward carrot point
-            float dCarrotX = carrotX - pose.x;
-            float dCarrotY = carrotY - pose.y;
-            float distToCarrot = std::sqrt(dCarrotX * dCarrotX + dCarrotY * dCarrotY);
-            float carrotBearingRad = std::atan2(dCarrotY, dCarrotX);
-
-            // Lateral error to carrot
-            float lateralErr = distToCarrot;
-            lateralOut = mLateralPID.update(lateralErr);
-
-            // Heading error: blend between facing carrot and facing final heading
-            float headingToCarrotRad = angleDiffRad(pose.theta, carrotBearingRad);
-            float headingToFinalRad  = angleDiffRad(pose.theta, req.targetHeadingRad);
-
-            // Weight shifts from carrot heading (far) to final heading (near)
-            float headingWeight = std::min(distToTarget / 12.0f, 1.0f);
-            float blendedHeadingErrRad = headingToCarrotRad * headingWeight +
-                headingToFinalRad * (1.0f - headingWeight);
-
-            angularOut = mAngularPID.update(blendedHeadingErrRad);
-
-            // Speed scaling: slow down as we approach
-            float speedScale = std::min(distToTarget / 6.0f, 1.0f);
-            if (speedScale < req.boomerangParams.minSpeed / req.boomerangParams.maxSpeed) {
-                speedScale = req.boomerangParams.minSpeed / req.boomerangParams.maxSpeed;
-            }
-            lateralOut *= speedScale;
-
-            // Settled when close to target AND heading aligned
-            bool distSettled = distToTarget < req.boomerangParams.targetTolerance;
-            bool headingSettled = std::fabs(headingToFinalRad) < degToRad(req.boomerangParams.headingTolerance);
-            settled = distSettled && headingSettled;
-
-            break;
-        }
-        case MotionType::RAMSETE: {
-            // ================================================================
-            // RAMSETE controller: nonlinear SE(2) trajectory tracking
-            // ================================================================
-            // Standard unicycle tracking law (WPILib / De Luca convention):
-            //   k  = 2ζ·√(ω_d² + b·v_d²)
-            //   v  = v_d·cos(e_θ) + k·e_x                          [in/s]
-            //   ω  = ω_d + b·v_d·sinc(e_θ)·e_y + k·e_θ             [rad/s]
-            //
-            // Everything is in real units: v/v_d in inches/second, ω/ω_d in
-            // radians/second.  v_d comes from a velocity profile over the path
-            // (accel/decel), NOT a constant.  Outputs are converted to per-side
-            // wheel speeds and emitted directly (no lateral/angular mixing), so
-            // the sign convention is unambiguous.
-            //
-            // `b` is taken in the conventional meter-based parameterization
-            // (b≈2.0, ζ≈0.7 are good defaults) and scaled to inches here.
-            // ================================================================
-
-            const auto& path = req.ramsetePath;
-            if (path.size() < 2) {
-                settled = true;
+        // Settle exits (see ExitConditions). Chained motions end themselves
+        // through out.done before they get here.
+        const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
+        if (stopped && out.proximity == Proximity::InTolerance) {
+            if (settledSinceMs < 0.0f) settledSinceMs = elapsedMs;
+            if (elapsedMs - settledSinceMs >= exits.settleMs) {
+                result.exit = MotionExit::Settled;
                 break;
             }
-
-            float distToEnd = distanceToPoint(pose, path.back().x, path.back().y);
-
-            // — Reference pose: closest point on the path, nudged forward by a
-            //   small lookahead so the robot always aims slightly ahead. —
-            int closestIdx = closestPathIndex(path, pose);
-            int targetIdx = lookaheadIndex(path, pose, req.ramseteParams.lookaheadDist);
-            if (distToEnd < req.ramseteParams.lookaheadDist) {
-                targetIdx = static_cast<int>(path.size()) - 1;
-            }
-            const Pose& target = path[targetIdx];
-
-            // — Desired forward speed v_d (in/s) from the velocity profile,
-            //   sampled at the robot's arc-length progress along the path. —
-            float progress = (closestIdx >= 0 &&
-                              closestIdx < static_cast<int>(ramseteCumLen.size()))
-                             ? ramseteCumLen[closestIdx] : 0.0f;
-            float v_d = maxSpeedInPerSec * (req.ramseteParams.maxSpeed / 127.0f);
-            if (!ramseteProfile.empty()) {
-                // profile positions are monotonic — take the first sample at or
-                // past our progress (its velocity is the target speed there).
-                v_d = ramseteProfile.back().velocity;
-                for (const auto& pt : ramseteProfile) {
-                    if (pt.position >= progress) { v_d = pt.velocity; break; }
-                }
-            }
-
-            // — Reference angular velocity ω_d = v_d · curvature (rad/s) —
-            float w_d = 0.0f;
-            if (targetIdx > 0 && targetIdx < static_cast<int>(path.size()) - 1) {
-                const Pose& prev = path[targetIdx - 1];
-                const Pose& next = path[targetIdx + 1];
-                float segDist = distanceToPoint(prev, next.x, next.y);
-                if (segDist > 1e-3f) {
-                    w_d = v_d * angleDiffRad(prev.theta, next.theta) / segDist;
-                }
-            }
-
-            // — Pose error in the robot frame —
-            float dx = target.x - pose.x;
-            float dy = target.y - pose.y;
-            float e_x =  dx * std::cos(pose.theta) + dy * std::sin(pose.theta);
-            float e_y = -dx * std::sin(pose.theta) + dy * std::cos(pose.theta);
-            float e_theta = angleDiffRad(pose.theta, target.theta);
-
-            // — RAMSETE gains + law (b scaled meters→inches) —
-            float b = req.ramseteParams.b * (INCH_TO_METER * INCH_TO_METER);
-            float zeta = req.ramseteParams.zeta;
-            float k = 2.0f * zeta * std::sqrt(w_d * w_d + b * v_d * v_d);
-
-            // sinc(e_θ) = sin(e_θ)/e_θ, → 1 as e_θ → 0 (avoids 0/0)
-            float sinc = (std::fabs(e_theta) < 1e-4f)
-                         ? 1.0f : std::sin(e_theta) / e_theta;
-
-            float v = v_d * std::cos(e_theta) + k * e_x;             // in/s
-            float w = w_d + b * v_d * sinc * e_y + k * e_theta;      // rad/s
-
-            // — Convert (v, ω) to per-side wheel speeds and then motor units —
-            //   left/right wheel linear speed = v ∓ ω·(trackWidth/2)  [in/s]
-            //   CCW (ω>0, increasing heading) → right side faster, matching the
-            //   library's standard-math heading convention.
-            float halfTrack = mDrivetrain.trackWidth * 0.5f;
-            float vLeft  = v - w * halfTrack;
-            float vRight = v + w * halfTrack;
-            float toMotor = (maxSpeedInPerSec > 1e-3f) ? (127.0f / maxSpeedInPerSec) : 0.0f;
-            float maxOut = req.ramseteParams.maxSpeed;
-            customLeft  = clamp(vLeft  * toMotor, -maxOut, maxOut);
-            customRight = clamp(vRight * toMotor, -maxOut, maxOut);
-            useCustomOutput = true;
-
-            settled = distToEnd < req.ramseteParams.targetTolerance &&
-                std::fabs(e_theta) < degToRad(req.ramseteParams.headingTolerance);
-
-            break;
+        } else {
+            settledSinceMs = -1.0f;
         }
-        case MotionType::Swing: {
-            angLimit = req.swingParams.maxSpeed;
-            // Swing turn: pivot around one stationary wheel set
-            float headingErrRad = angleDiffRad(pose.theta, req.targetHeadingRad);
-
-            // Determine direction
-            TurnDirection dir = req.swingParams.direction;
-            if (dir == TurnDirection::CW) {
-                headingErrRad = -std::fabs(headingErrRad);
-            } else if (dir == TurnDirection::CCW) {
-                headingErrRad = std::fabs(headingErrRad);
+        if (stopped && out.proximity != Proximity::Far) {
+            const bool closing = out.remaining >= 0.0f && out.remaining < nearBest - STALL_PROGRESS_EPS;
+            if (nearSinceMs < 0.0f || closing) {
+                nearSinceMs = elapsedMs;
+                nearBest = out.remaining >= 0.0f ? out.remaining : std::numeric_limits<float>::infinity();
             }
-            // SHORTEST: keep natural sign
-
-            angularOut = mAngularPID.update(headingErrRad);
-            lateralOut = 0;
-
-            // Only one side moves — store in custom output vars
-            if (req.swingSide == SwingSide::Left) {
-                // Left stationary, right turns.  For CCW (+angularOut),
-                // the right motor must go backward → negate angularOut.
-                customLeft = 0;
-                customRight = clamp(-angularOut, -127.0f, 127.0f);
-            } else {
-                // Right stationary, left turns.  For CCW (+angularOut),
-                // the left motor goes forward.
-                customLeft = clamp(angularOut, -127.0f, 127.0f);
-                customRight = 0;
+            // At least settleMs: in tolerance, the settle timer decides; this
+            // one only covers a robot hovering at the edge of its tolerance.
+            if (elapsedMs - nearSinceMs >= std::max(exits.nearMs, exits.settleMs)) {
+                result.exit = out.proximity == Proximity::InTolerance ? MotionExit::Settled : MotionExit::Stopped;
+                break;
             }
-            useCustomOutput = true;
-
-            settled = std::fabs(headingErrRad) < degToRad(req.swingParams.targetTolerance);
-            break;
+        } else {
+            nearSinceMs = -1.0f;
+            nearBest = std::numeric_limits<float>::infinity();
         }
-        default:
+
+        if (req.timeout > 0 && elapsedMs >= req.timeout) {
+            result.exit = MotionExit::Timeout;
             break;
         }
 
-        // Clamp outputs using the motion-type-specific limits
-        lateralOut = clamp(lateralOut, -latLimit, latLimit);
-        angularOut = clamp(angularOut, -angLimit, angLimit);
-
-        // Compute motor outputs: tank-style mix, or direct (Swing / RAMSETE)
-        {
-        float left, right;
-        if (useCustomOutput) {
-            left  = customLeft;
-            right = customRight;
-        } else {
-            left  = clamp(lateralOut + angularOut, -127.0f, 127.0f);
-            right = clamp(lateralOut - angularOut, -127.0f, 127.0f);
-        }
-
-        if (!mDryRun) {
-            mDrivetrain.setVoltage(left, right);
-        } else {
-            // — Dry-run: integrate motor outputs into synthetic pose —
-            // Convert voltage outputs → linear/angular velocity → pose update
-            float leftFrac  = left / 127.0f;
-            float rightFrac = right / 127.0f;
-
-            float linearVel  = (leftFrac + rightFrac) * 0.5f * maxSpeedInPerSec;
-            float angularVel = (leftFrac - rightFrac) * maxSpeedInPerSec /
-                mDrivetrain.trackWidth;
-
-            float dt = 0.01f;  // 10ms loop period
-            float dThetaRad = angularVel * dt;
-            float halfDThetaRad = dThetaRad * 0.5f;
-
-            float dX, dY;
-            if (std::fabs(dThetaRad) < 1e-6f) {
-                dX = linearVel * std::cos(mDryRunPose.theta) * dt;
-                dY = linearVel * std::sin(mDryRunPose.theta) * dt;
-            } else {
-                // Arc approximation
-                float midHeadingRad = mDryRunPose.theta + halfDThetaRad;
-                float arcDist = linearVel * dt;
-                dX = arcDist * std::cos(midHeadingRad);
-                dY = arcDist * std::sin(midHeadingRad);
+        // Stall exit: remaining travel hasn't improved for stallTimeoutMs.
+        // Motions that don't report progress (remaining < 0) are exempt.
+        if (out.remaining >= 0.0f) {
+            if (out.remaining < bestRemaining - STALL_PROGRESS_EPS) {
+                bestRemaining = out.remaining;
+                lastProgressMs = elapsedMs;
             }
-
-            mDryRunPose.x += dX;
-            mDryRunPose.y += dY;
-            mDryRunPose.theta += dThetaRad;
-            mDryRunPose.theta = wrapRad(mDryRunPose.theta);
-
-            mDryRunPath.push_back(mDryRunPose);
-        }
+            if (mConfig.stallTimeoutMs > 0.0f && elapsedMs - lastProgressMs > mConfig.stallTimeoutMs) {
+                result.exit = MotionExit::Stalled;
+                break;
+            }
         }
 
-        // Timeout: abort if motion exceeds the requested duration.
-        // Dry-run compares against SIMULATED time so previews keep the same
-        // timeout semantics as the real run despite being fast-forwarded.
-        float elapsedMs = mDryRun ? simTimeMs
-                                  : static_cast<float>(pros::millis() - req.startTime);
-        if (req.timeout > 0 && elapsedMs > req.timeout) {
-            settled = true;
-        }
-
-        if (settled) break;
-
-        if (!mDryRun) {
-            pros::delay(10);
+        if (simulate) {
+            elapsedMs += MOTION_PERIOD_MS;
+            if (iteration + 1 >= DRYRUN_MAX_ITERS) {
+                result.exit = MotionExit::Timeout;
+                break;
+            }
+            if ((iteration & 31) == 31) pros::delay(1);  // yield CPU periodically
         } else {
-            simTimeMs += 10.0f;                       // one simulated tick
-            if (++dryRunIters >= DRYRUN_MAX_ITERS) break;
-            if ((dryRunIters & 31) == 0) pros::delay(1);  // yield CPU periodically
+            pros::delay(MOTION_PERIOD_MS);
         }
     }
 
-    endMotion();
-}
-
-// ========================================================================
-// Movement Commands (public API)
-// ========================================================================
-
-// Every movement command builds a MotionRequest and hands it to enqueueMotion,
-// which runs it on the single motion task (blocking waits there for completion).
-// This keeps the motors, PIDs, and mCurrentMotion single-threaded.
-
-void Chassis::moveDistance(float target, float timeout, const MoveDistanceParams& params, bool async) {
-    MotionRequest req;
-    req.type = MotionType::Distance;
-    req.targetDistance = target;     // store raw distance — target X/Y computed at exec time
-    req.moveDistParams = params;
-    req.timeout = timeout;
-    enqueueMotion(req, async);
-}
-
-void Chassis::moveToPoint(float x, float y, float timeout, const MoveToPointParams& params, bool async) {
-    MotionRequest req;
-    req.type = MotionType::Point;
-    req.targetX = x;
-    req.targetY = y;
-    req.movePointParams = params;
-    req.timeout = timeout;
-    enqueueMotion(req, async);
-}
-
-void Chassis::turnToHeading(float thetaDeg, float timeout, const TurntoHeadingParams& params, bool async) {
-    MotionRequest req;
-    req.type = MotionType::Heading;
-    req.targetHeadingRad = vexToStdRad(thetaDeg);
-    req.turnHeadingParams = params;
-    req.timeout = timeout;
-    enqueueMotion(req, async);
-}
-
-void Chassis::turnToPoint(float x, float y, float timeout, const TurnToPointParams& params, bool async) {
-    MotionRequest req;
-    req.type = MotionType::TurnPoint;
-    req.targetX = x;
-    req.targetY = y;
-    req.turnPointParams = params;
-    req.timeout = timeout;
-    enqueueMotion(req, async);
-}
-
-void Chassis::moveArc(float x, float y, float radius, float timeout, const ArcParams& params, bool async) {
-    MotionRequest req;
-    req.type = MotionType::Arc;
-    req.targetX = x;
-    req.targetY = y;
-    req.targetRadius = radius;
-    req.arcParams = params;
-    req.timeout = timeout;
-    enqueueMotion(req, async);
-}
-
-void Chassis::moveBoomerang(float x, float y, float thetaDeg, float timeout, const BoomerangParams& params, bool async) {
-    MotionRequest req;
-    req.type = MotionType::Boomerang;
-    req.targetX = x;
-    req.targetY = y;
-    req.targetHeadingRad = vexToStdRad(thetaDeg);
-    req.boomerangParams = params;
-    req.timeout = timeout;
-    enqueueMotion(req, async);
-}
-
-void Chassis::moveRAMSETE(const std::vector<Pose>& path, float timeout, const RAMSETEParams& params, bool async) {
-    MotionRequest req;
-    req.type = MotionType::RAMSETE;
-    req.ramsetePath = path;
-    req.ramseteParams = params;
-    req.timeout = timeout;
-    enqueueMotion(req, async);
-}
-
-void Chassis::swingToHeading(float thetaDeg, SwingSide side, float timeout, const SwingParams& params, bool async) {
-    MotionRequest req;
-    req.type = MotionType::Swing;
-    req.targetHeadingRad = vexToStdRad(thetaDeg);
-    req.swingSide = side;
-    req.swingParams = params;
-    req.timeout = timeout;
-    enqueueMotion(req, async);
-}
-
-void Chassis::enqueueMotion(MotionRequest& req, bool async) {
-    ensureMotionTask();
-
-    // Serialize enqueues: wait until no motion is queued so we keep the
-    // "at most one pending" invariant and callers get sequential ordering.
-    mQueueMutex.lock();
-    while (!mMotionQueue.empty()) {
-        mQueueMutex.unlock();
-        if (mMotionCancelled) return;   // don't stack behind a cancel-in-progress
-        pros::delay(5);
-        mQueueMutex.lock();
-    }
-    req.seq = ++mMotionSeqCounter;
-    mMotionQueue.push(req);
-    mQueueMutex.unlock();
-    mMotionTask->notify();
-
-    if (!async) {
-        // Block until the motion task finishes THIS motion (by sequence id).
-        // A plain "queue empty && !running" check can return in the gap between
-        // the task popping the request and marking it running, so we wait on a
-        // completion counter that only advances after the motion actually ends.
-        uint32_t mySeq = req.seq;
-        while (static_cast<int32_t>(mCompletedSeq.load() - mySeq) < 0) {
-            if (mMotionCancelled) break;
-            pros::delay(5);
+    if (!simulate) {
+        if (result.exit != MotionExit::Passed) {
+            // Hold where it ended, using the brake mode (0 V would ignore it)
+            mDrivetrain.brake();
+        } else if (!nextMotionQueued()) {
+            // Chained, but nothing follows (yet): coast rather than lock the
+            // wheels at speed
+            mDrivetrain.setVoltage(0, 0);
         }
+        // Chained into a queued motion: keep the last command until its first
+        // tick, so the drive never sees a 0 V gap
+    }
+    mLateralPID.reset();
+    mAngularPID.reset();
+    return result;
+}
+
+bool Chassis::nextMotionQueued() {
+    std::lock_guard<pros::Mutex> lock(mQueueMutex);
+    if (mMotionQueue.empty()) return false;
+    const MotionRequest& next = mMotionQueue.front();
+    return !next.dryRun && next.generation == mCancelGeneration.load();
+}
+
+void Chassis::ResultLog::add(const MotionResult& result) {
+    entries[count % RESULT_LOG_SIZE] = result;
+    count++;
+}
+
+const MotionResult* Chassis::ResultLog::find(std::uint32_t id) const {
+    const std::uint32_t n = std::min(count, RESULT_LOG_SIZE);
+    for (std::uint32_t back = 1; back <= n; back++) {
+        const MotionResult& entry = entries[(count - back) % RESULT_LOG_SIZE];
+        if (entry.id == id) return &entry;
+    }
+    return nullptr;
+}
+
+void Chassis::recordResult(const MotionResult& result, bool dryRun) {
+    std::lock_guard<pros::Mutex> lock(mResultsMutex);
+    (dryRun ? mDryRunResults : mResults).add(result);
+}
+
+void Chassis::ensureMotionTask() {
+    if (mMotionTask == nullptr) {
+        mTaskShouldStop = false;
+        mMotionTask = new pros::Task([this]() { runMotionTask(); });
     }
 }
 
@@ -985,66 +753,155 @@ void Chassis::enqueueMotion(MotionRequest& req, bool async) {
 // ========================================================================
 
 bool Chassis::isSettled() const {
-    // Settled once the task has completed every enqueued motion. Using the
-    // sequence ids also covers a motion that is queued but not yet running.
-    return static_cast<int32_t>(mCompletedSeq.load() - mMotionSeqCounter.load()) >= 0;
+    // A previewing task waits for the simulated motions it issued (motions run
+    // in order, so the newest one finishing means all of them have). Using the
+    // sequence id also covers a motion that is queued but not yet running.
+    if (previewing()) {
+        return static_cast<int32_t>(mCompletedSeq.load() - mLastDryRunSeq.load()) >= 0;
+    }
+    // Everyone else sees only the real robot: a preview running in another
+    // task must not look like the drive is busy.
+    return mPendingRealMotions.load() == 0;
 }
 
 void Chassis::cancelMotion() {
-    mMotionCancelled = true;          // signal current motion loop to stop
-
-    // Clear all pending queued motions
-    mQueueMutex.lock();
-    while (!mMotionQueue.empty()) mMotionQueue.pop();
-    mQueueMutex.unlock();
-
-    // Wake the persistent task so it sees the cancel
+    // Everything issued before this point belongs to the old generation: the
+    // running motion stops at its next tick and queued ones are skipped.
+    // (A generation counter instead of a cancel flag: a flag that has to be
+    // reset again races with the task picking up the next motion.)
+    const uint32_t issued = mMotionSeqCounter.load();
+    mCancelGeneration++;
     if (mMotionTask != nullptr) {
         mMotionTask->notify();
     }
-
-    // Wait for the current motion to actually stop
-    while (mMotionRunning) {
+    while (static_cast<int32_t>(mCompletedSeq.load() - issued) < 0) {
         pros::delay(5);
     }
 
-    // Release any blocking caller: every motion enqueued so far is now
-    // resolved (either it ran, or it was dropped from the queue above).
-    mCompletedSeq.store(mMotionSeqCounter.load());
-
-    // Reset cancel flag — without this, subsequent async motions are
-    // silently discarded because runMotionTask() checks mMotionCancelled
-    // after dequeue and skips execution if it's still true.
-    mMotionCancelled = false;
-
-    // Safety: ensure motors are off (defense in depth)
-    mDrivetrain.setVoltage(0, 0);
+    // Safety: ensure the drive is stopped (defense in depth)
+    if (!previewing()) mDrivetrain.brake();
 }
 
 void Chassis::waitUntilSettled() {
-    // Wait until the motion task has completed every enqueued motion. Comparing
-    // sequence ids (rather than "queue empty && !running") closes the gap where
-    // a just-enqueued motion is popped but not yet marked running.
-    while (static_cast<int32_t>(mCompletedSeq.load() - mMotionSeqCounter.load()) < 0) {
-        pros::delay(10);
+    while (!isSettled()) {
+        pros::delay(previewing() ? 1 : 10);
+    }
+}
+
+MotionResult Chassis::lastResult() const {
+    const bool simulate = previewing();
+    std::lock_guard<pros::Mutex> lock(mResultsMutex);
+    const ResultLog& log = simulate ? mDryRunResults : mResults;
+    if (log.count == 0) return MotionResult{};
+    return log.entries[(log.count - 1) % RESULT_LOG_SIZE];
+}
+
+std::vector<MotionResult> Chassis::recentResults() const {
+    const bool simulate = previewing();
+    std::lock_guard<pros::Mutex> lock(mResultsMutex);
+    const ResultLog& log = simulate ? mDryRunResults : mResults;
+    std::vector<MotionResult> out;
+    const std::uint32_t n = std::min(log.count, RESULT_LOG_SIZE);
+    for (std::uint32_t i = log.count - n; i < log.count; i++) {
+        out.push_back(log.entries[i % RESULT_LOG_SIZE]);
+    }
+    return out;
+}
+
+// ========================================================================
+// Finishing autonomous off the field perimeter
+// ========================================================================
+
+void Chassis::startAutonClock() {
+    mFinishArmed = false;
+    mRefuseUntilMs = 0;
+    mAutonStartMs = pros::millis();
+    mAutonClockStarted = true;
+}
+
+uint32_t Chassis::autonElapsedMs() const {
+    return mAutonClockStarted ? pros::millis() - mAutonStartMs.load() : 0;
+}
+
+std::unique_ptr<Motion> Chassis::backOffMotion(float distance) {
+    const Pose p = previewing() ? simulatedPose() : mOdom.getPose();
+    const float c = std::cos(p.theta);
+    const float s = std::sin(p.theta);
+    // Each wall's clearance from the robot's centre and its inward normal
+    struct Wall {
+        float clearance, nx, ny;
+    };
+    const float half = Field::FIELD_HALF_WALL;
+    const Wall walls[4] = {{half - p.x, -1.0f, 0.0f}, {p.x + half, 1.0f, 0.0f},
+                           {half - p.y, 0.0f, -1.0f}, {p.y + half, 0.0f, 1.0f}};
+    const Wall* nearest = &walls[0];
+    for (const Wall& w : walls) {
+        if (w.clearance < nearest->clearance) nearest = &w;
+    }
+    // Forward or backward: whichever moves away from the walls near it (one,
+    // or two in a corner)
+    float away = 0.0f;
+    for (const Wall& w : walls) {
+        if (w.clearance < nearest->clearance + 6.0f) away += c * w.nx + s * w.ny;
+    }
+    // At an angle to the wall, the centre gains only cos(angle) of the travel
+    const float square = std::fabs(c * nearest->nx + s * nearest->ny);
+    MoveDistanceParams params;
+    params.forwards = away >= 0.0f;
+    params.targetTolerance = 0.5f;
+    return std::make_unique<MoveDistanceMotion>(std::fabs(distance) / std::max(square, 0.5f), params);
+}
+
+MotionResult Chassis::backOffFromWall(float distance, float timeout) {
+    return enqueueMotion(backOffMotion(distance), timeout, false);
+}
+
+float Chassis::wallClearance() const {
+    const Pose p = mOdom.getPose();
+    const float half = Field::FIELD_HALF_WALL;
+    return std::min({half - p.x, p.x + half, half - p.y, p.y + half});
+}
+
+void Chassis::finishOffWallAt(uint32_t atMs, float distance, float onlyWithin, uint32_t refuseMs) {
+    if (previewing()) return;  // a preview only simulates the route
+    mFinishAtMs = atMs;
+    mFinishDistance = distance;
+    mFinishOnlyWithin = onlyWithin;
+    mFinishRefuseMs = std::max<uint32_t>(refuseMs, 1);
+    mFinishArmed = true;
+    if (mFinishTask == nullptr) {
+        mFinishTaskShouldStop = false;
+        mFinishTask = new pros::Task([this]() { runFinishTask(); });
+    }
+}
+
+void Chassis::disarmFinish() {
+    mFinishArmed = false;
+}
+
+void Chassis::runFinishTask() {
+    while (!mFinishTaskShouldStop) {
+        if (mFinishArmed && mAutonClockStarted && autonElapsedMs() >= mFinishAtMs.load()) {
+            mFinishArmed = false;
+            if (wallClearance() < mFinishOnlyWithin.load()) {  // it may be touching a wall
+                // Refuse the route's motions first, then stop the running one
+                // (see enqueueMotion), then back off past both
+                mRefuseUntilMs = std::max<uint32_t>(pros::millis() + mFinishRefuseMs.load(), 1);
+                cancelMotion();
+                enqueueMotion(backOffMotion(mFinishDistance.load()), 1000.0f, false, true);
+            }
+        }
+        pros::delay(5);
     }
 }
 
 void Chassis::waitUntilDist(float dist) {
-    // In dry-run the real pose never moves — waiting would hang the preview.
-    if (mDryRun) return;
-    Pose start = mOdom.getPose();
-    // The background odometry task keeps the pose fresh — no update() here
-    // (calling it from this task too would race and consume MCL's deltas).
-    while (distanceToPoint(mOdom.getPose(), start.x, start.y) < dist) {
-        pros::delay(10);
-    }
-}
-
-void Chassis::ensureMotionTask() {
-    if (mMotionTask == nullptr) {
-        mTaskShouldStop = false;
-        mMotionTask = new pros::Task([this]() { runMotionTask(); });
+    // getPose() follows the simulated pose while previewing. Stop waiting when
+    // the motion ends — it may finish (or time out) short of `dist`.
+    Pose start = getPose();
+    const bool simulate = previewing();
+    while (!isSettled() && distanceToPoint(getPose(), start.x, start.y) < dist) {
+        pros::delay(simulate ? 1 : 10);
     }
 }
 
@@ -1066,16 +923,41 @@ void Chassis::stopTracking() {
     mMcl.stopTracking();
 }
 
+std::pair<CoordType, float> Chassis::resetFromSensor(int slot, uint32_t averageMs) {
+    if (previewing()) return {CoordType::INVALID, 0.0f};  // real sensors, simulated pose
+    const auto [axis, value] = mRcl.getBotCoordFromSensor(slot, mOdom.getPose(), averageMs);
+    if (axis == CoordType::INVALID) return {axis, value};
+    const Pose pose = mOdom.getPose();
+    if (axis == CoordType::X) {
+        setPosition(value, pose.y);
+    } else {
+        setPosition(pose.x, value);
+    }
+    return {axis, value};
+}
+
 // ========================================================================
 // Tuning
 // ========================================================================
 
 void Chassis::setLateralGains(const PIDGains& gains) {
-    mLateralPID.setGains(gains);
+    std::lock_guard<pros::Mutex> lock(mGainsMutex);
+    mLateralGains = gains;
 }
 
 void Chassis::setAngularGains(const PIDGains& gains) {
-    mAngularPID.setGains(gains);
+    std::lock_guard<pros::Mutex> lock(mGainsMutex);
+    mAngularGains = gains;
+}
+
+void Chassis::setExitConditions(const ExitConditions& exits) {
+    std::lock_guard<pros::Mutex> lock(mGainsMutex);
+    mExits = exits;
+}
+
+ExitConditions Chassis::exitConditions() const {
+    std::lock_guard<pros::Mutex> lock(mGainsMutex);
+    return mExits;
 }
 
 void Chassis::setThrottleCurve(const DriveCurve& curve) {
@@ -1100,20 +982,51 @@ void Chassis::setDistanceSensors(const std::array<pros::Distance*, MAX_DISTANCE_
 // Dry-run mode
 // ========================================================================
 
+bool Chassis::previewing() const {
+    pros::task_t task = mDryRunTask.load();
+    return task != nullptr && task == pros::c::task_get_current();
+}
+
+Pose Chassis::simulatedPose() const {
+    std::lock_guard<pros::Mutex> lock(mDryRunMutex);
+    return mDryRunPose;
+}
+
+void Chassis::stepSimulation(float left, float right, float dt) {
+    // Ideal tank drive: v = (vL + vR) / 2, omega = (vR - vL) / trackWidth.
+    float vmax = mDrivetrain.maxSpeedInPerSec();
+    float vLeft = clamp(left, -127.0f, 127.0f) / 127.0f * vmax;
+    float vRight = clamp(right, -127.0f, 127.0f) / 127.0f * vmax;
+    float v = 0.5f * (vLeft + vRight);
+    float omega = (mDrivetrain.trackWidth > 0.0f) ? (vRight - vLeft) / mDrivetrain.trackWidth : 0.0f;
+
+    std::lock_guard<pros::Mutex> lock(mDryRunMutex);
+    float midHeading = mDryRunPose.theta + 0.5f * omega * dt;
+    mDryRunPose.x += v * std::cos(midHeading) * dt;
+    mDryRunPose.y += v * std::sin(midHeading) * dt;
+    mDryRunPose.theta = wrapRad(mDryRunPose.theta + omega * dt);
+    mDryRunPath.push_back(mDryRunPose);
+}
+
 void Chassis::setDryRun(bool enabled) {
-    mDryRun = enabled;
     if (enabled) {
-        mDryRunPath.clear();
-        mDryRunStartPose = mOdom.getPose();
-        // Initialize the simulated pose too — without this, the simulation
-        // continued from wherever the PREVIOUS dry-run left off.
-        mDryRunPose = mDryRunStartPose;
-        mDryRunPath.push_back(mDryRunStartPose);
+        Pose start = mOdom.getPose();
+        {
+            std::lock_guard<pros::Mutex> lock(mDryRunMutex);
+            // Start from the real pose; the previewed auton's own setPose()
+            // (if any) re-baselines it.
+            mDryRunPose = start;
+            mDryRunPath.clear();
+            mDryRunPath.push_back(start);
+        }
+        mDryRunTask = pros::c::task_get_current();
+    } else {
+        mDryRunTask = nullptr;
     }
 }
 
 bool Chassis::isDryRun() const {
-    return mDryRun;
+    return previewing();
 }
 
 const std::vector<Pose>& Chassis::dryRunPath() const {
@@ -1121,6 +1034,7 @@ const std::vector<Pose>& Chassis::dryRunPath() const {
 }
 
 void Chassis::resetDryRunPath() {
+    std::lock_guard<pros::Mutex> lock(mDryRunMutex);
     mDryRunPath.clear();
 }
 

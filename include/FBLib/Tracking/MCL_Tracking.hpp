@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <random>
 #include <utility>
 #include <vector>
@@ -19,83 +20,193 @@ namespace FBLIB {
 // MclTracking — Monte Carlo Localization via particle filter
 // ============================================================================
 //
-// Uses 1024 particles with a Gaussian sensor model to estimate the robot's
-// absolute position on the field. Particles are propagated using odometry
-// (IMU + tracking wheels) and weighted by comparing ray-cast distances
-// against actual V5 distance sensor readings.
+// Up to 2048 particles, each a possible (x, y) for the robot. The heading is
+// odometry's (the IMU's): distance sensors can't improve on it. Each update:
+//   1. predict: move every particle by the odometry since the last update,
+//      plus noise;
+//   2. weigh: compare each distance sensor's reading with what it would read
+//      from each particle (a ray cast against the field map) and multiply
+//      the particle's weight by how well they agree;
+//   3. resample once the weight has gathered on a few particles;
+//   4. pull odometry toward the particles' weighted mean (autoSync).
+//
+// Ported from team 1239E's 2026-27 MclTracking (six-bar branch, 12/4/26),
+// tuned against 38 SD-card logs of their robot: readings are compared from
+// where the robot was when they were taken (sensorLagMs); a reading the map
+// can't explain costs a particle a bounded factor (faultTolerance), except
+// one longer than the wall it should have hit; particles off the field or
+// far from odometry are discarded; beams meeting a wall at a steep angle are
+// ignored; and each beam is only tested against the map pieces it can reach.
 //
 // Typical usage:
-//   MclTracking mcl(odomSensors, distanceSensors, startPose);
-//   mcl.startTracking();  // begins background task @ ~40 Hz
-//   // ...during autonomous...
+//   MclTracking mcl(odom, distanceSensors, startPose, config);
+//   mcl.startTracking();  // background task, every 25-35 ms
 //   Pose est = mcl.getEstimate().first;
 // ============================================================================
 
 class MclTracking {
 public:
+    static constexpr int SENSOR_COUNT = MAX_DISTANCE_SENSORS;
+    static constexpr int PARTICLE_MAX = 2048;
+    static constexpr int NOISE_POOL_SIZE = 2048;  // a power of two, at least PARTICLE_MAX
+    static constexpr int NOISE_MASK = NOISE_POOL_SIZE - 1;
+    static constexpr int GAUSSIAN_LUT_SIZE = 2048; // over 0-4 sigma
+    static constexpr int TIMING_WINDOW = 128;      // updates the timing stats cover
+
     // ========================================================================
     // Configuration
     // ========================================================================
 
+    /// A reading this close from something this small is the robot itself
+    /// (a claw or lift in front of the sensor), not the field
+    struct NearCut {
+        int belowMm{0};          // readings under this (mm)...
+        int maxObjectSize{400};  // ...from an object no bigger than this (the
+                                 //   sensor's 0-400 size estimate) are ignored
+    };
+
     struct Config {
-        int particleCount = 1024;
-        int resampleThreshold = 512;      // N_eff below this triggers resample
-        float maxSensorRange = 100.0f;     // inches
-        float distResampleVariance = 1.5f; // inches, jitter added during resample
-        float thetaResampleVariance = 0.01f;  // radians
-        float maxThetaDeviation = 0.08f;   // radians, clamp particle theta vs IMU
+        // — Particles —
+        int particleCount = 1024;            // at most PARTICLE_MAX
+        int resampleThreshold = 512;         // N_eff below this resamples, once the robot has
+                                             //   moved minResampleMove and is slower than
+                                             //   maxResampleSpeed (not while turning on the spot)
+        int criticalResampleThreshold = 256; // N_eff below this resamples regardless
+        float minResampleMove = 5.0f;        // inches since the last resample
+        float maxResampleSpeed = 40.0f;      // inches/second
+        float resampleJitter = 0.75f;        // inches (standard deviation) added to each
+                                             //   resampled particle; also setPose()'s spread
+        float collapseSpread = 4.0f;         // inches: when no particle explains anything
+                                             //   (every weight ~0), re-seed around odometry
+        float particleBound = 65.2f;         // the robot's centre can't be nearer a wall than
+                                             //   the field half-width minus this: particles past
+                                             //   it (on either axis) are discarded
+        float maxDistFromOdom = 14.0f;       // particles farther than this from odometry are
+                                             //   discarded, so MCL can't drag odometry further
+                                             //   (0: no limit)
 
-        // Per-sensor-type noise multipliers.
-        // These scale the standard normal noise applied to each axis's motion delta.
-        // Different sensor types have different noise characteristics:
-        //   - Tracking wheels: direct ground contact, low slip
-        //   - IME (motor encoders): wheel slip, gear backlash → higher variance
-        //   - No sensor: pure random walk, no measurement at all
-        float trackingWheelVariance = 0.08f;   // dedicated tracking (dead) wheels
-        float imeVariance = 0.12f;             // integrated motor encoders (more slip)
-        float imuVariance = 0.005f;
+        // — Motion noise —
+        // Each update, a particle moves by odometry's travel times (1 + noise
+        // x variance), plus random sideways steps without a sideways sensor.
+        float trackingWheelVariance = 0.03f; // tracking wheels
+        float imeVariance = 0.05f;           // drive motor encoders (more slip)
+        float horizDependentVarianceProp = 0.05f;  // no sideways wheel: x forward travel
+        float horizConstantNoise = 0.10f;    // no sideways wheel: inches per update
 
-        // Horizontal noise when no lateral sensor exists.
-        // Without a horizontal tracking wheel, lateral position is unmeasured.
-        // Two noise terms combine:
-        //   1. Movement-proportional: lateral slip scales with forward travel
-        //   2. Constant: baseline random walk each update
-        float horizDependentVarianceProp = 0.03f;  // multiplied by |dVert|
-        float horizConstantNoise = 0.03f;          // inches/update baseline
+        // — Sensor model —
+        float maxSensorRange = 100.0f;       // inches cast along each beam
+        int maxReadingMm = 2000;             // longer readings are ignored: the sensor returns some
+                                             //   out to ~2600 mm, unreliably (9999: nothing in range)
+        float minSensorRange = 10.0f;        // mm: shorter readings are invalid
+        int confidenceThreshold = 20;        // readings over 200 mm need this confidence (0-63);
+                                             //   1239E's below 20 were a median 23" short
+        float nearSigma = 0.787f;            // inches: a reading's sigma at or under 200 mm
+        float farSigmaFraction = 0.05f;      // over 200 mm: this fraction of the reading, x 32 /
+                                             //   confidence
+        float sensorCountScaling = 0.5f;     // sigmas x sqrt(readings used x this), so more
+                                             //   readings don't make the filter overconfident
+        float faultTolerance = 0.20f;        // added to each reading's likelihood (0-1): a reading
+                                             //   nothing on the map explains (a robot in the beam)
+                                             //   costs a particle a bounded factor, not everything
+        float longReadingTolerance = 0.05f;  // the same for a reading more than longReadingThreshold
+                                             //   longer than the wall a particle expects: a beam
+                                             //   can't pass through the wall, so that is stronger
+                                             //   evidence against the particle
+        float longReadingThreshold = 1.0f;   // inches
+        float maxWallAngle = 50.0f;          // degrees off square: readings off a wall at a steeper
+                                             //   angle are ignored (1239E's read 3" short at 50-60°)
+        float sensorLagMs = 20.0f;           // readings are compared from where the robot was this
+                                             //   long before. 1239E measured them 20-25 ms behind a
+                                             //   wheel read; odometry trails such a read by a few
+                                             //   ms, but 20-25 still worked best in the simulator
+        std::array<NearCut, SENSOR_COUNT> nearCuts{};  // per sensor slot
+        uint8_t highSensors = 0;             // bit i: slot i is mounted high (see FieldMap)
 
-        float distSyncProp = 0.10f;        // lerp factor for syncing to chassis
-        float thetaSyncProp = 0.001f;
-        float updatePeriodMs = 25.0f;      // background task interval
-        int confidenceThreshold = 10;      // min sensor confidence
-        float minSensorRange = 1.0f;       // mm — readings below this are invalid
-                                           //   (increase if sensors are recessed)
-        bool autoSync = true;              // automatically sync pose to odometry
+        // — Syncing odometry to the estimate —
+        bool autoSync = true;
+        float syncPropDriving = 0.35f;       // fraction of the gap closed per update while driving
+        float syncPropIdle = 0.173f;         // and while stopped
+        float drivingSpeed = 1.0f;           // inches/second: faster counts as driving
+
+        // — The background task —
+        float periodDrivingMs = 25.0f;       // update period while driving
+        float periodIdleMs = 35.0f;          // and while stopped
+        float minPauseMs = 15.0f;            // the task always sleeps at least this long between
+                                             //   updates, even after one that overran, so it never
+                                             //   takes the CPU from odometry and the motions
     };
 
     // ========================================================================
-    // Compile-time constants (must be before first use as template arguments)
+    // Field geometry (used for ray casting)
     // ========================================================================
 
-    static constexpr int SENSOR_COUNT = MAX_DISTANCE_SENSORS;
-    static constexpr int PARTICLE_MAX = 1024;
-    static constexpr int NOISE_POOL_SIZE = 1024;
-    static constexpr int NOISE_MASK = NOISE_POOL_SIZE - 1;
-    static constexpr int GAUSSIAN_LUT_SIZE = 1024;
-
-    // ========================================================================
-    // Field geometry types (used for ray-casting)
-    // ========================================================================
-
+    /// A segment or circle of the field. `group` >= 0 ties it to
+    /// setFieldGroup(): it counts only while its group is present.
     struct LineObstacle {
         Pose p1, p2;
+        int group{-1};
     };
 
     struct CircleObstacle {
         float x, y, radius;
+        int group{-1};
+    };
+
+    static constexpr int MAX_FIELD_GROUPS = 64;
+
+    /// The season's field elements. Each reading is expected to end at the
+    /// first hit, searching outward in tiers:
+    ///   1. elements at the sensor's height: sensors in Config::highSensors
+    ///      see highLines/highCircles, the others lowLines/lowCircles
+    ///      (e.g. low goal bases pass under high-mounted sensors);
+    ///   2. only if nothing there: universalLines/universalCircles, which
+    ///      every sensor sees (e.g. match loaders);
+    ///   3. only if nothing there either: the walls (built in).
+    /// Within a tier the nearest hit counts, but an earlier tier's hit beats
+    /// a later tier's even if farther, so give the earlier tiers elements
+    /// that are always nearer to the robot, such as goal bases in the middle
+    /// of the field before loaders against the walls.
+    struct FieldMap {
+        std::vector<LineObstacle> highLines;
+        std::vector<CircleObstacle> highCircles;
+        std::vector<LineObstacle> lowLines;
+        std::vector<CircleObstacle> lowCircles;
+        std::vector<LineObstacle> universalLines;
+        std::vector<CircleObstacle> universalCircles;
+    };
+
+    /// Why a sensor's reading was or wasn't used in the last update
+    enum class SensorStatus : uint8_t {
+        None,           // no sensor in this slot
+        Used,
+        Disabled,       // disableSensor() / disableSensorFor()
+        OutOfRange,     // nothing in range (or beyond maxReadingMm), or under minSensorRange
+        NearCut,        // Config::nearCuts: the robot itself
+        LowConfidence,  // over 200 mm with confidence under confidenceThreshold
+        Obstacle,       // the beam crosses a disabling obstacle (setObstacles)
+        WallAngle       // the beam meets the wall more than maxWallAngle off square
+    };
+
+    /// How the filter is doing, and what it costs. Time it on the Brain:
+    /// 1239E's 2048-particle filter took 3.3-6.5 ms an update there at the
+    /// median and up to 20 ms, roughly 20-30x a desktop PC.
+    struct Stats {
+        std::uint32_t updates{0};
+        float computeMedianMs{0.0f};  // update() time over the last TIMING_WINDOW updates
+        float computeP95Ms{0.0f};
+        float computeMaxMs{0.0f};
+        float periodMedianMs{0.0f};   // between the starts of consecutive updates
+        float periodMaxMs{0.0f};
+        float nEff{0.0f};             // effective particles after the last update
+        int validParticles{0};        // particles that passed the bound and odometry gates
+        int sensorsUsed{0};
+        std::uint32_t resamples{0};
+        std::uint32_t collapses{0};   // re-seeds around odometry (no particle explained anything)
+        float syncProp{0.0f};         // what the last sync used (0: not syncing)
     };
 
     // ========================================================================
-    // Constructor / Destructor
+    // Construction
     // ========================================================================
 
     MclTracking(OdomTracking& odom,
@@ -119,179 +230,200 @@ public:
     bool isTracking() const;
 
     // ========================================================================
-    // Core MCL operations
+    // Core MCL operations (update() runs them all; separately for testing)
     // ========================================================================
 
-    /// Motion update — propagate particles using decomposed odometry delta.
-    /// Reads the per-axis (vertical, horizontal, angular) delta directly from
-    /// OdomTracking::getLastDelta().  dVert and dHoriz are independent sensor
-    /// measurements, allowing statistically correct per-axis noise.
+    /// Move the particles by the odometry accumulated since the last call
     void predict();
 
-    /// Sensor update — weight particles by how well they match sensor readings
+    /// Weigh the particles by the distance sensors' readings
     void updateWeights();
 
     /// Systematic low-variance resampling
     void resample();
 
-    /// Get weighted-average pose estimate and effective sample size
-    /// Returns {estimatedPose, N_eff}. N_eff below threshold triggers resample.
+    /// Weighted mean of the particles (heading: odometry's) and the effective
+    /// number of particles, N_eff
     std::pair<Pose, float> getEstimate() const;
+
+    /// Run one full iteration: predict, weigh, resample if needed, sync.
+    /// Returns the new estimate.
+    Pose update();
 
     // ========================================================================
     // Pose management
     // ========================================================================
 
-    /// Set the robot pose (reinitializes particles around this pose)
-    void setPose(const Pose& pose);
+    /// Re-seed the particles around a pose: a normal spread of `spread`
+    /// inches (negative: Config::resampleJitter)
+    void setPose(const Pose& pose, float spread = -1.0f);
 
-    /// Reset all particles uniformly across the field
+    /// Scatter the particles over the whole field (deliberate relocalization;
+    /// the field's symmetry makes this ambiguous)
     void uniformReset();
 
-    /// Run one full MCL iteration (predict + updateWeights + resample if needed + sync)
-    /// Returns the new estimated pose
-    Pose update();
-
-    /// Smoothly interpolate MCL estimate into odometry pose
+    /// Pull odometry's position toward the estimate (as autoSync does).
+    /// Heading is left alone: the IMU is authoritative.
     void syncToOdometry();
 
+    /// Turn syncing to odometry off (e.g. while pushing against another
+    /// robot) and back on. The filter keeps running either way.
+    void setSyncing(bool syncing);
+    bool isSyncing() const;
+
     // ========================================================================
-    // Sensor management (8 sensors, indexed 0-7)
+    // Sensors (slots 0-7)
     // ========================================================================
 
-    /// Replace all distance sensors (e.g. after construction)
     void setDistanceSensors(const std::array<pros::Distance*, SENSOR_COUNT>& sensors);
 
-    /// Set sensor mount offsets (robot-frame: x=forward, y=left, theta=pointing angle).
-    /// Call once after construction with your robot's measured sensor positions.
+    /// Sensor mount offsets (robot frame: x forward, y left, theta = where it
+    /// points, CCW from forward)
     void setSensorMounts(const std::array<Pose, SENSOR_COUNT>& mounts);
 
-    /// Enable a specific sensor
+    /// Per-sensor distance corrections (see SensorCalibration)
+    void setSensorCalibration(const std::array<SensorCalibration, SENSOR_COUNT>& calibration);
+
     void enableSensor(int index);
-
-    /// Disable a specific sensor
     void disableSensor(int index);
-
-    /// Temporarily disable a sensor for a duration (milliseconds)
+    /// Ignore a sensor for a while (milliseconds)
     void disableSensorFor(int index, float durationMs);
 
     // ========================================================================
-    // Obstacles (for masking out known field elements)
+    // The field
     // ========================================================================
 
-    /// Set dynamic obstacles that sensors should ignore
+    /// Set the season's field elements (see FieldMap)
+    void setFieldMap(const FieldMap& map);
+
+    /// Elements tagged with this group (0-63) count only while it is present:
+    /// e.g. a goal base that only blocks the beams once something is scored
+    /// on it, or a pin that is removed from the field. All are present at
+    /// first.
+    void setFieldGroup(int group, bool present);
+    bool fieldGroupPresent(int group) const;
+
+    /// Disabling obstacles: a sensor whose beam (up to maxSensorRange)
+    /// crosses one is ignored for that update, e.g. to keep the sensors off
+    /// the far side of the field. The vectors must outlive the tracking.
     void setObstacles(const std::vector<LineObstacle>* lineObstacles = nullptr,
                       const std::vector<CircleObstacle>* circleObstacles = nullptr);
 
-    /// Set tracking wheel drift compensation
+    /// What sensor `slot` should read with the robot at `pose`: the distance
+    /// to the first field element or wall in its beam (maxSensorRange if
+    /// nothing is in range), and whether that is a wall. Useful for checking
+    /// a field map against real readings.
+    std::pair<float, bool> expectedReading(const Pose& pose, int slot) const;
+
+    /// Tracking wheel drift compensation (inches per second)
     void setDrift(float verticalDrift, float horizontalDrift);
 
     // ========================================================================
     // Accessors
     // ========================================================================
 
-    /// Get the raw MCL estimate (before sync)
+    /// The raw estimate (before syncing)
     Pose getRawEstimate() const;
 
-    /// Get the distance sensor readings (inches), index 0-7
+    /// Standard deviation of the particles' X and Y positions (inches): how
+    /// spread out the filter's belief is.
+    std::pair<float, float> spread() const;
+
+    /// The last update's readings (inches, calibrated), index 0-7
     const std::array<float, SENSOR_COUNT>& sensorReadings() const { return mSensorReadingsInch; }
 
-    /// Get sensor validity flags
+    /// Whether each sensor's reading was used in the last update
     const std::array<bool, SENSOR_COUNT>& validSensors() const { return mValidSensors; }
 
-    /// Set the distance sync proportion
-    void setDistSyncProp(float prop) { mConfig.distSyncProp = prop; }
+    /// Why each sensor's reading was or wasn't used in the last update
+    std::array<SensorStatus, SENSOR_COUNT> sensorStatus() const;
+
+    Stats stats() const;
 
 private:
+    friend struct MclTestAccess;  // tests/test_mcl.cpp checks the culled ray casts against the full map
+
     // ========================================================================
     // Internal types
     // ========================================================================
 
     struct Particle {
-        Pose pose;
-        float weight = 1.0f;
+        float x{0.0f};
+        float y{0.0f};
+        float weight{1.0f};
     };
 
     struct Trig {
         float cosVal, sinVal;
     };
 
-    // ========================================================================
-    // Field geometry (VRC field — 144" × 144", inner 140.4" × 140.4")
-    //
-    // MODIFY PER SEASON: Update the arrays below to match the current game's
-    // field elements.  Non-disabling obstacles are targets that sensors CAN
-    // detect (cast against during particle weighting).  Disabling obstacles
-    // block sensor view of walls — if a sensor ray hits one, the reading is
-    // marked invalid.
-    // ========================================================================
-
-    /// Field perimeter walls (never changes — 140.4" × 140.4" interior)
-    static constexpr LineObstacle kFieldWalls[4] = {
-        {{-70.2f, -70.2f}, { 70.2f, -70.2f}},  // bottom
-        {{ 70.2f, -70.2f}, { 70.2f,  70.2f}},  // right
-        {{ 70.2f,  70.2f}, {-70.2f,  70.2f}},  // top
-        {{-70.2f,  70.2f}, {-70.2f, -70.2f}}   // left
+    struct RayHit {
+        float distance;  // maxSensorRange if nothing is in range
+        bool wall;
     };
 
-    /// Non-disabling line targets — field elements that sensors CAN detect.
-    /// Ray-cast against these (in priority order before walls) when weighting
-    /// particles.  Add goal legs, barriers, etc. for the current season.
-    static constexpr LineObstacle kFieldTargets[] = {
-        // Example — middle goal diagonal legs (2025-26 "High Stakes"):
-        // {{-5.0f,  5.0f}, { 5.0f, -5.0f}},
-        // {{-5.0f, -5.0f}, { 5.0f,  5.0f}},
-        // TODO: add season-specific line targets here
+    /// One beam direction's share of the map this update: only the pieces a
+    /// beam from anywhere among the particles could reach
+    struct Candidates {
+        std::vector<const LineObstacle*> lines;      // tier 1 (the sensor's height)
+        std::vector<const CircleObstacle*> circles;
+        std::vector<const LineObstacle*> universalLines;  // tier 2
+        std::vector<const CircleObstacle*> universalCircles;
+        std::vector<const LineObstacle*> walls;      // tier 3
     };
 
-    /// Non-disabling circle targets — cylindrical field elements sensors can hit.
-    /// Ray-cast against these (before walls) when weighting particles.
-    static constexpr CircleObstacle kFieldCircles[] = {
-        // Match loader posts (4 corners) — present on every VRC field
-        // {-67.635f,  46.765f, 2.00f}, {-67.635f, -46.765f, 2.00f},
-        // { 67.635f,  46.765f, 2.00f}, { 67.635f, -46.765f, 2.00f},
-        // TODO: add season-specific circular targets here
-    };
-
-    /// Disabling line obstacles — if a sensor ray hits one of these BEFORE
-    /// any wall/target, the reading is invalid (not a field-wall measurement).
-    static constexpr LineObstacle kDisablingLines[] = {
-        // Example — center goal structure that blocks sensors:
-        // {{-14.0f, 14.0f}, {14.0f, -14.0f}},
-        // {{-14.0f, -14.0f}, {14.0f, 14.0f}},
-        // TODO: add season-specific disabling obstacles here
+    /// Where the beams start and point this update (shared by all particles:
+    /// they share the heading)
+    struct Beam {
+        float offsetX, offsetY;  // from a particle's position to the sensor, field frame
+        float cosVal, sinVal;    // direction
     };
 
     // ========================================================================
-    // Ray-casting helpers
+    // Ray casting
     // ========================================================================
 
-    /// Intersect a ray with a line segment; returns distance or maxRange if no hit
     float intersectLine(float rayX, float rayY, const LineObstacle& wall,
                         float maxRange, float rayCos, float raySin) const;
-
-    /// Intersect a ray with a circle; returns distance or maxRange if no hit
     float intersectCircle(float rayX, float rayY, const CircleObstacle& circle,
                           float maxRange, float dx, float dy) const;
+    bool present(int group) const;
+    /// First hit along a beam, by FieldMap's tiers, over the whole map
+    RayHit castRay(float rayX, float rayY, float rayCos, float raySin, bool highSensor) const;
+    /// The same over one sensor's candidates
+    RayHit castRayCulled(float rayX, float rayY, const Beam& beam, const Candidates& c) const;
+    /// Fill `c` with the map pieces a beam in direction `beam` starting in
+    /// the box [x0, x1] x [y0, y1] could hit
+    void buildCandidates(Candidates& c, const Beam& beam, bool highSensor,
+                         float x0, float x1, float y0, float y1) const;
 
-    /// Cast a ray from a particle through a sensor and find nearest obstacle
-    float castRay(const Particle& particle, int sensorIndex) const;
-
-    /// Build the Gaussian probability LUT (sigma is scaled by sensor angle)
     void buildGaussianLUT();
+    float likelihood(float z) const;  // exp(-z²/2) from the LUT, 0 past 4 sigma
 
     // ========================================================================
     // Noise generation
     // ========================================================================
 
     float nextNoise();
+    /// Point nextNoise() at the given particle's draws for this step
+    void seekNoise(int particle);
     void regenerateNoise();
 
     // ========================================================================
-    // Background task
+    // Unlocked implementations (caller holds mMutex)
     // ========================================================================
 
-    static void taskLoop(void* param);
+    void initParticlesAround(const Pose& pose, float spread);
+    void scatterParticles();
+    void predictUnlocked(float dtMs);
+    void updateWeightsUnlocked(float dtMs);
+    void resampleUnlocked();
+    std::pair<Pose, float> estimateUnlocked() const;
+    /// Normalize the weights; false (after re-seeding) if they collapsed
+    bool normalizeUnlocked(float& nEff);
+    void syncUnlocked();
+    void recordTiming(std::uint32_t computeUs, std::uint32_t periodUs);
+
     void run();
 
     // ========================================================================
@@ -301,16 +433,20 @@ private:
     Config mConfig;
     OdomTracking& mOdom;
     std::array<pros::Distance*, SENSOR_COUNT> mDistanceSensors;
+    std::array<SensorCalibration, SENSOR_COUNT> mCalibration{};
 
-    // Sensor state
+    // Sensor state (the last update)
     std::array<bool, SENSOR_COUNT> mValidSensors{};
+    std::array<SensorStatus, SENSOR_COUNT> mSensorStatus{};
     std::array<int, SENSOR_COUNT> mSensorReadingsMm{};
     std::array<float, SENSOR_COUNT> mSensorReadingsInch{};
     std::array<int, SENSOR_COUNT> mSensorConfs{};
     std::array<bool, SENSOR_COUNT> mDisabledSensors{};
-    std::array<float, SENSOR_COUNT> mDisableTimers{};
+    std::array<float, SENSOR_COUNT> mDisableTimers{};  // ms left
 
-    // Obstacle pointers (externally managed)
+    // The field
+    FieldMap mFieldMap;
+    std::uint64_t mAbsentGroups{0};
     const std::vector<LineObstacle>* mLineObstacles{nullptr};
     const std::vector<CircleObstacle>* mCircleObstacles{nullptr};
 
@@ -319,37 +455,55 @@ private:
     std::array<Particle, PARTICLE_MAX> mParticlesB;
     std::array<Particle, PARTICLE_MAX>* mParticles{&mParticlesA};
     std::array<Particle, PARTICLE_MAX>* mNewParticles{&mParticlesB};
+    std::array<Candidates, SENSOR_COUNT> mCandidates;
 
+    alignas(64) float mGaussianLUT[GAUSSIAN_LUT_SIZE + 1]{};
 
-    // Gaussian LUT
-    alignas(64) float mGaussianLUT[GAUSSIAN_LUT_SIZE]{};
-
-    // Sensor mount poses (robot-frame offsets + pointing angles)
+    // Sensor mounts (robot frame)
     std::array<Pose, SENSOR_COUNT> mSensorMounts{};
-    std::array<Trig, SENSOR_COUNT> mMountTrigs{};
 
     // Noise pool
     alignas(64) std::array<float, NOISE_POOL_SIZE> mNoisePool{};
+    int mNoiseBase{0};  // where this predict()/resample() starts reading
     int mNoiseIdx{0};
     int mRegenIdx{0};
-
-    // RNG
     std::mt19937 mGen;
     std::normal_distribution<float> mDist;
 
-    // Drift compensation (per-update values — setDrift divides by update rate)
-    float mVertDrift{0.0f};
-    float mHorizDrift{0.0f};
+    // Drift compensation (inches per second)
+    float mVertDriftPerSec{0.0f};
+    float mHorizDriftPerSec{0.0f};
 
-    // State
+    // The last motion step, for the sensor lag (field frame)
+    float mStepX{0.0f}, mStepY{0.0f}, mStepTheta{0.0f};
+    float mLatestSpeed{0.0f};  // inches/second
+
+    // Estimate and filter state
     Pose mLastResamplePose{};
     Pose mRawEstimate{};
-    float mLastImuHeading{0.0f};
-    float mLatestSpeed{0.0f};
+    float mLastNEff{0.0f};
+    int mValidParticles{0};
+    int mSensorsUsed{0};
+    bool mSyncing{true};
+    float mLastSyncProp{0.0f};
+    std::uint32_t mUpdates{0};
+    std::uint32_t mResamples{0};
+    std::uint32_t mCollapses{0};
 
-    // Background task.
-    // mRunning is atomic: it's written by stopTracking() (caller task) and
-    // read by the loop in run() (worker task) — a cross-task flag.
+    // Timing (pros::micros)
+    std::uint64_t mLastUpdateStartUs{0};
+    std::array<std::uint32_t, TIMING_WINDOW> mComputeUs{};
+    std::array<std::uint32_t, TIMING_WINDOW> mPeriodUs{};
+    int mTimingCount{0};
+    int mPeriodCount{0};
+
+    // Guards everything above: the MCL task and user tasks (setPose, sensor
+    // and obstacle changes) touch it concurrently. Lock order: this mutex,
+    // then OdomTracking's.
+    mutable pros::Mutex mMutex;
+
+    // Background task. mRunning is written by stopTracking() (caller task)
+    // and read by run() (worker task).
     pros::Task* mTask{nullptr};
     std::atomic<bool> mRunning{false};
 };

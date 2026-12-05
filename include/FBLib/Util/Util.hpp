@@ -31,6 +31,36 @@ constexpr float DEG_TO_RAD = M_PI / 180.0f;
 /// after a change — `pros make clean && pros make`.
 constexpr int MAX_DISTANCE_SENSORS = 8;
 
+/// One distance sensor's correction: true distance = reading x scale +
+/// offset (inches). V5 distance sensors can read a few percent off, each its
+/// own way. fit() makes one from readings at distances measured by hand.
+struct SensorCalibration {
+    float scale{1.0f};
+    float offset{0.0f};  // inches
+
+    float apply(float readingIn) const { return readingIn * scale + offset; }
+
+    /// Least-squares line through {reading, true distance} pairs (inches).
+    /// Needs at least two distinct readings, and should have three or more
+    /// spread over the range the sensor is used at; otherwise returns the
+    /// identity.
+    template <typename Pairs>
+    static SensorCalibration fit(const Pairs& readingAndTrue) {
+        double n = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+        for (const auto& [reading, truth] : readingAndTrue) {
+            n += 1.0;
+            sx += reading;
+            sy += truth;
+            sxx += static_cast<double>(reading) * reading;
+            sxy += static_cast<double>(reading) * truth;
+        }
+        const double den = n * sxx - sx * sx;
+        if (n < 2.0 || den <= 1e-9 * n * sxx) return {};
+        const double scale = (n * sxy - sx * sy) / den;
+        return {static_cast<float>(scale), static_cast<float>((sy - scale * sx) / n)};
+    }
+};
+
 // ============================================================================
 // Pose — 2D position + heading
 // ============================================================================
@@ -213,7 +243,7 @@ inline float botHeadingToTrig(float botDeg) {
 }
 
 // ============================================================================
-// Field geometry constants (VRC 2025-26 "High Stakes" field)
+// Field geometry constants (standard VRC field; perimeter is the same every season)
 // ============================================================================
 
 namespace Field {
@@ -230,13 +260,16 @@ namespace Field {
     // Obstacle lifetime (for dynamic obstacles in RCL)
     constexpr float MAX_OBSTACLE_DURATION_MS = 1e12f;
 
-    // Scale field coordinate to screen pixel (for path preview)
-    // Screen is typically 480x240 on V5 Brain
-    inline float fieldToScreenX(float fieldX, float screenWidth = 480.0f) {
-        return (fieldX + FIELD_HALF) * (screenWidth / FIELD_LENGTH);
+    // Field coordinate -> screen pixel, as drawn by PathPreview: the field is
+    // a square as tall as the shorter screen side, centred (on the 480x240
+    // V5 Brain screen: x 120..360, y 0..240), +Y up.
+    inline float fieldToScreenX(float fieldX, float screenWidth = 480.0f, float screenHeight = 240.0f) {
+        float side = screenWidth < screenHeight ? screenWidth : screenHeight;
+        return 0.5f * (screenWidth - side) + (fieldX + FIELD_HALF) * (side / FIELD_LENGTH);
     }
-    inline float fieldToScreenY(float fieldY, float screenHeight = 240.0f) {
-        return (FIELD_HALF - fieldY) * (screenHeight / FIELD_WIDTH);
+    inline float fieldToScreenY(float fieldY, float screenHeight = 240.0f, float screenWidth = 480.0f) {
+        float side = screenWidth < screenHeight ? screenWidth : screenHeight;
+        return 0.5f * (screenHeight - side) + (FIELD_HALF - fieldY) * (side / FIELD_WIDTH);
     }
 }  // namespace Field
 
