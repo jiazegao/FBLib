@@ -2,6 +2,7 @@
 // command ignores it), chained motions handing over without stopping, a
 // swing's pivot side, and a drive that mixes 11 W and 5.5 W motors.
 
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 
