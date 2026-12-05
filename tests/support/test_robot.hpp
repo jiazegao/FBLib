@@ -57,11 +57,12 @@ public:
 /// The options with tracking wheels fitted (ports 11, 12)
 RobotOptions withTrackingWheels(RobotOptions options = {});
 
-/// Distance sensor slots of withDistanceSensors(), as on the template robot
+/// Distance sensor slots of withDistanceSensors()
 enum SensorSlot { FRONT_L, FRONT_R, LEFT, BACK, RIGHT };
 
-/// The options with the template robot's five distance sensors (ports 13-17,
-/// in SensorSlot order; the front two and the back one mounted high)
+/// The options with five distance sensors, as on 1239E's earlier robot
+/// (ports 13-17, in SensorSlot order; the front two and the back one mounted
+/// high). The template's six-bar robot is tests/template's.
 RobotOptions withDistanceSensors(RobotOptions options = {});
 
 }  // namespace fbtest
