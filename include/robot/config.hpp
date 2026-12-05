@@ -5,7 +5,7 @@
 // ============================================================================
 //
 // Template competition program, ported from team 1239E's 2026-27 six-bar
-// robot (LemLib 0.5.6, six-bar branch, 12/4/26). Change the ports, offsets,
+// robot (LemLib 0.5.6, six-bar branch, 12/5/26). Change the ports, offsets,
 // gains and field data here for your robot; the rest of src/robot/ works
 // from these objects.
 //
@@ -57,8 +57,10 @@ inline FBLIB::Drivetrain drivetrain(&leftMotors, &rightMotors,
 // ----------------------------------------------------------------------------
 
 // Six-bar lift. Motor 19 is always plugged in and is the one measured; 20
-// is only fitted for skills (the lift's gains are raised when it is).
+// is only fitted for skills. With both (bothLiftMotorsInstalled()), the
+// presets are halved and the gains softened.
 inline pros::MotorGroup liftMotors({-19, 20}, pros::MotorGearset::blue);
+inline pros::Motor liftMotor19(-19, pros::MotorGearset::blue);
 inline pros::Motor liftMotor20(20, pros::MotorGearset::blue);
 inline pros::Motor frontIntakeMotor(17, pros::MotorGearset::blue);
 inline pros::Motor clawGrippersMotor(18, pros::MotorGearset::green);
@@ -209,10 +211,10 @@ inline FBLIB::MclTracking::FieldMap makeFieldMap() {
     addBase(objects, -23.5f, 47.0f);
     addBase(objects, 47.0f, -23.5f);
     addBase(objects, 23.5f, -47.0f);
-    // Alliance bases: only once scored, for every sensor. That is 1239E's
-    // map rule, not a fact about heights: check it against the sensor
-    // heights in chassisConfig (the low and high lists, highSensors and the
-    // field groups can follow the heights instead)
+    // Alliance bases: only once scored, for every sensor. 1239E finds no
+    // sensor sees one without a pin on it, though the sensor heights in
+    // chassisConfig don't obviously say so: to double-check, see
+    // https://github.com/jiazegao/FBLib/issues/2
     addBase(objects, -47.0f, -23.5f, ALLIANCE_BASE_GROUP + 0);
     addBase(objects, -23.5f, -47.0f, ALLIANCE_BASE_GROUP + 1);
     addBase(objects, 47.0f, 23.5f, ALLIANCE_BASE_GROUP + 2);
@@ -232,7 +234,7 @@ inline FBLIB::MclTracking::FieldMap makeFieldMap() {
     };
     for (int i = 0; i < 12; i++) addPin(objects, pins[i][0], pins[i][1], PIN_GROUP + i);
     // The centre base: only its post, for every sensor. 1239E's map leaves
-    // the low part out, again a rule rather than a fact about heights
+    // the low part out (also to double-check: issue 2 above)
     map.lowCircles = {{0.0f, 0.0f, 1.594f}};
 
     // Every sensor, only if nothing above: the match loaders, a 4" box on the

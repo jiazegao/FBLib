@@ -25,11 +25,11 @@ constexpr float RESET_STALL_RPM = 5.0f;
 
 constexpr uint32_t CLAW_HOME_MS = 500;
 
-// Converted from the LemLib PID (kP 1.2, kD 0.5 per 20 ms tick; 1.5 and 1.5
+// Converted from the LemLib PID (kP 1.2, kD 0.5 per 20 ms tick; 1.0 and 0.5
 // with both lift motors): FBLib's derivative is per second. Errors are in
 // motor degrees.
 constexpr FBLIB::PIDGains LIFT_GAINS{1.2f, 0.0f, 0.01f};
-constexpr FBLIB::PIDGains LIFT_GAINS_TWO_MOTORS{1.5f, 0.0f, 0.03f};
+constexpr FBLIB::PIDGains LIFT_GAINS_TWO_MOTORS{1.0f, 0.0f, 0.01f};
 FBLIB::PID liftPID(LIFT_GAINS.kP, LIFT_GAINS.kI, LIFT_GAINS.kD);
 
 enum class Reset { OFF, RUNNING };
@@ -118,7 +118,7 @@ void stepClaw(uint32_t now) {
         } else if (state.clawHomed) {
             const FBLIB::Pose p = chassis.getPose();
             if (std::hypot(p.x - state.listenX, p.y - state.listenY) < state.listenDistance) {
-                clawGrippersMotor.move_absolute(0.0, state.listenVelocity);
+                clawGrippersMotor.move_absolute(CLAW_CLOSED, state.listenVelocity);
             }
         }
     }
@@ -154,8 +154,8 @@ void initMechanisms() {
     liftMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
     liftMotors.set_zero_position_all(0.0);
     clawGrippersMotor.set_encoder_units(pros::MotorEncoderUnits::degrees);
-    // Both lift motors (skills) can take stiffer gains
-    if (liftMotor20.is_installed()) liftPID.setGains(LIFT_GAINS_TWO_MOTORS);
+    clawGrippersMotor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);  // keeps its grip when stopped
+    if (bothLiftMotorsInstalled()) liftPID.setGains(LIFT_GAINS_TWO_MOTORS);
     mechanismTask = new pros::Task([] { mechanismLoop(); }, TASK_PRIORITY_DEFAULT,
                                    TASK_STACK_DEPTH_DEFAULT, "mechanisms");
 }
@@ -189,7 +189,7 @@ void openClaw(float degrees, int velocity) {
 }
 void closeClaw(int velocity) {
     if (previewing() || !clawHomed()) return;
-    clawGrippersMotor.move_absolute(0.0, velocity);
+    clawGrippersMotor.move_absolute(CLAW_CLOSED, velocity);
 }
 void stopClaw() {
     if (previewing() || !clawHomed()) return;
@@ -217,11 +217,15 @@ void clawListen(float x, float y, float distance, uint32_t timeoutMs, int veloci
 
 // ---- Lift ----
 
+bool bothLiftMotorsInstalled() {
+    return liftMotor19.is_installed() && liftMotor20.is_installed();
+}
 void setLift(LiftHeight height, float maxSpeed) {
     setLift(LIFT_HEIGHTS[height], maxSpeed);
 }
 void setLift(float degrees, float maxSpeed) {
     if (previewing()) return;
+    if (bothLiftMotorsInstalled()) degrees *= 0.5f;
     std::lock_guard<pros::Mutex> lock(stateMutex);
     state.liftTarget = std::min(degrees, LIFT_MAX_DEG);
     state.liftMaxSpeed = std::clamp(maxSpeed, 0.0f, 127.0f);

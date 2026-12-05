@@ -139,23 +139,23 @@ void leftGeneralStart() {
     wait(750);
 
     // Score the first pin: swing back onto the alliance base
-    drive(-16.0f, -127.0f);
+    drive(-21.0f, -127.0f);
     setLift(IDLE_HEIGHT);
     wait(1000);  // drop the pin
     drive(-50.0f, -15.0f);
-    wait(200);
     openClaw(150.0f, 127);
+    wait(150);
     reverseClawIntake(20);
     wait(200);
     setAllianceBaseScored(2, true);
 
     // Back up, then grab the second pin
     moveTo(35.0f, 14.0f, 500);
-    wait(400);
+    wait(250);
     hardResetClaw();
     turnTo(23.5f, 23.5f, 450, {.offset = BACK_TO});
     setLift(IDLE_HEIGHT);
-    wait(400);
+    wait(270);
     openClaw(150.0f, 127);
     startClawIntake(127);
 
@@ -177,13 +177,15 @@ void leftGeneralStart() {
     wait(100);
 
     // Grab the third pin
-    moveTo(38.0f, 38.0f, 900);
+    moveTo(38.0f, 38.0f, 800);
+    wait(300);
+    openClaw(150.0f, 127);
     turnTo(47.5f, 47.5f, 450, {.offset = BACK_TO});
-    moveTo(47.5f, 47.5f, 500, {.forwards = false, .maxSpeed = 50.0f});
+    moveTo(47.5f, 47.5f, 600, {.forwards = false, .maxSpeed = 50.0f});
     wait(100);
     startClawIntake(127);
     clawListen(47.5f, 47.5f, 12.0f, 1000, 100);
-    wait(400);
+    wait(500);
 }
 
 void rightGeneralStart() {
@@ -216,7 +218,7 @@ void rightGeneralStart() {
     wait(100);
     startClawIntake(127);
     openClaw(150.0f, 127);
-    clawListen(23.5f, 23.5f, 12.0f, 1000, 100);
+    clawListen(23.5f, 23.5f, 12.0f, 1000, 200);
     wait(400);
 
     // Score the second pin
@@ -239,7 +241,7 @@ void rightGeneralStart() {
     moveTo(47.5f, 47.5f, 500, {.forwards = false, .maxSpeed = 50.0f});
     wait(100);
     startClawIntake(127);
-    clawListen(47.5f, 47.5f, 12.0f, 1000, 100);
+    clawListen(47.5f, 47.5f, 12.0f, 1000, 200);
     wait(400);
 }
 
@@ -256,34 +258,34 @@ void left5pinAWP() {
     wait(600);
     setLift(IDLE_HEIGHT);
     wait(500);
-    openClaw(130.0f, 127);
+    openClaw(130.0f, 200);
     reverseClawIntake(20);
     wait(100);
 
     // Grab the fourth pin from against the wall
     moveTo(47.5f, 38.0f, 1200, {.maxSpeed = 80.0f});
-    closeClaw(127);
+    closeClaw();
     turnTo(66.0f, 21.0f, 800, {.offset = BACK_TO});
     timeline.finish();  // a blocking call in the original
     drive(-50.0f, -50.0f);
     startClawIntake(127);
-    openClaw(100.0f, 127);
+    openClaw(100.0f, 200);
     wait(600);
     drive(-90.0f, -15.0f);
     wait(190);
-    closeClaw(127);
-    wait(300);
+    closeClaw();
+    wait(200);
 
     // Score the fourth pin on the neutral base at (47.5, -23.5)
     turnToHeading(10.0f, 400);
-    moveTo(47.5f, 0.0f, 1000, {.forwards = false});
+    moveTo(47.5f, 0.0f, 900, {.forwards = false});
     wait(700);
     setLift(GRAB_HEIGHT);
-    turnToHeading(180.0f, 500, {.direction = TurnDirection::CCW});
-    turnTo(47.5f, -23.5f, 700, {.direction = TurnDirection::CCW, .offset = BACK_TO});
-    moveTo(47.5f, -23.5f, 1600, {.forwards = false, .maxSpeed = 60.0f});
+    turnToHeading(180.0f, 400, {.direction = TurnDirection::CCW});
+    turnTo(47.5f, -23.5f, 800, {.direction = TurnDirection::CCW, .offset = BACK_TO});
+    moveTo(47.5f, -23.5f, 1600, {.forwards = false, .maxSpeed = 50.0f});
     setLift(SECOND_STACK);
-    wait(1000);
+    wait(800);
     setLift(800.0f);
 }
 
@@ -298,22 +300,22 @@ void right5pinAWP() {
     wait(600);
     setLift(IDLE_HEIGHT);
     wait(500);
-    openClaw(130.0f, 127);
+    openClaw(130.0f, 200);
     reverseClawIntake(20);
     wait(100);
 
     // Grab the fourth pin from against the wall
     moveTo(38.0f, 47.5f, 1200, {.maxSpeed = 80.0f});
-    closeClaw(127);
+    closeClaw();
     turnTo(21.0f, 66.0f, 800, {.offset = BACK_TO});
     timeline.finish();  // a blocking call in the original
     drive(-50.0f, -50.0f);
     startClawIntake(127);
-    openClaw(100.0f, 127);
+    openClaw(100.0f, 200);
     wait(600);
     drive(-15.0f, -90.0f);
     wait(190);
-    closeClaw(127);
+    closeClaw();
     wait(300);
 
     // Score the fourth pin on the neutral base at (-23.5, 47.5)

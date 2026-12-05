@@ -35,7 +35,7 @@ void startAutonomous();
 void setAllianceBaseScored(int index, bool scored);
 void setPinTaken(int index, bool taken);
 
-// ---- Routes (1239E's six-bar code, 12/4/26) ----
+// ---- Routes (1239E's six-bar code as of 12/5/26) ----
 
 /// Left side, from leftStart: pins on the alliance base at (47, 23.5),
 /// then at (23.5, 47.5), and the last on the neutral base at (47.5, -23.5).

@@ -115,12 +115,12 @@ TEST(Template_PreviewsComplete) {
 // it: the front sensor fixes the first at the start, and MCL has to find the
 // second.
 //
-// The routes keep 1239E's LemLib timeline (12/4/26), in which the last motion
-// only starts at about 14.4 s: when autonomous ends at 15 s the robot is
-// still backing onto the neutral base (10.5" short on the left, 5.9" on the
-// right, here), and the lift move after it never runs in a match. So the
-// robot is checked at 15 s, on its way and where odometry thinks it is, and
-// again once the motion has finished.
+// The routes keep 1239E's LemLib timeline (12/5/26), in which the last motion
+// only starts at about 14.1 s on the left and 14.2 s on the right: when
+// autonomous ends at 15 s the robot is still backing onto the neutral base
+// (about 8" short on the left, 6" on the right, here), and the lift move
+// after it never runs in a match. So the robot is checked at 15 s, on its way
+// and where odometry thinks it is, and again once the motion has finished.
 TEST(Template_RoutesRunWithinAutonomous) {
     setUpOnce();
     for (const Route& route : ROUTES) {

@@ -110,7 +110,7 @@ void driverControlStep() {
     manualEdge.update(r1 || r2);
     if (manualEdge.released) holdLiftHere();
     if (r2) {
-        lowerLift(liftMotor20.is_installed() ? LIFT_DOWN_POWER_TWO_MOTORS : LIFT_DOWN_POWER);
+        lowerLift(bothLiftMotorsInstalled() ? LIFT_DOWN_POWER_TWO_MOTORS : LIFT_DOWN_POWER);
     } else if (r1) {
         raiseLift();
     }
