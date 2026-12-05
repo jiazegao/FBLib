@@ -167,6 +167,10 @@ struct ChassisConfig {
     // Index corresponds to distanceSensors index. Leave zero for unused sensors.
     std::array<Pose, MAX_DISTANCE_SENSORS> sensorMounts{};
 
+    // Per-sensor distance corrections, used by MCL and RCL (see
+    // SensorCalibration; the default is no correction)
+    std::array<SensorCalibration, MAX_DISTANCE_SENSORS> sensorCalibration{};
+
     // Tracking
     bool useMclTracking{false};
     bool useRclTracking{false};

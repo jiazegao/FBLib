@@ -69,7 +69,7 @@ TEST(Rcl_ResetFromSensorSetsOneAxis) {
 TEST(Rcl_IgnoresReadingsWithAnObstacleInTheWay) {
     TestRobot r(at({40.0f, 0.0f, 0.0f}));
     const float beamY = -5.694f;  // the front-right sensor's beam
-    CHECK_NEAR(r.chassis.resetFromSensor(FRONT_R).second, 40.0f, 0.4f);
+    CHECK_NEAR(r.chassis.resetFromSensor(FRONT_R).second, 40.0f, 0.8f);  // one reading: +-0.26" (1 sigma)
 
     r.world.setObjects({{50.0, beamY, 1.5}});      // 3.8" in front of the sensor
     r.chassis.rcl().addCircleObstacle(60.0f, beamY, 3.0f);  // e.g. a goal base

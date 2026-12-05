@@ -64,6 +64,11 @@ void RclTracking::setSensor(int index, pros::Distance* sensor, const Pose& mount
     mSensors[index].enabled = true;
 }
 
+void RclTracking::setSensorCalibration(const std::array<SensorCalibration, MAX_DISTANCE_SENSORS>& calibration) {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    mCalibration = calibration;
+}
+
 void RclTracking::configureSensors(const std::array<pros::Distance*, MAX_DISTANCE_SENSORS>& sensors,
                                      const std::array<Pose, MAX_DISTANCE_SENSORS>& mounts) {
     std::lock_guard<pros::Mutex> lock(mMutex);
@@ -173,7 +178,7 @@ void RclTracking::updateSensorPosesUnlocked(const Pose& robotPose) {
         }
         placeSensorUnlocked(i, robotPose);
         s.readingMm = s.sensor->get();
-        s.readingInch = s.readingMm * MM_TO_INCH;
+        s.readingInch = mCalibration[i].apply(s.readingMm * MM_TO_INCH);
         s.confidence = s.sensor->get_confidence();
     }
 }
@@ -287,7 +292,7 @@ std::pair<CoordType, float> RclTracking::getBotCoordFromSensor(int index, const 
     std::lock_guard<pros::Mutex> lock(mMutex);
     placeSensorUnlocked(index, robotPose);
     if (!viewClearUnlocked(index)) return {CoordType::INVALID, 0.0f};
-    return coordUnlocked(index, static_cast<float>(sumMm / samples) * MM_TO_INCH);
+    return coordUnlocked(index, mCalibration[index].apply(static_cast<float>(sumMm / samples) * MM_TO_INCH));
 }
 
 std::pair<CoordType, float> RclTracking::botCoordUnlocked(int index) const {
@@ -381,7 +386,7 @@ void RclTracking::update() {
         readings[i] = -1.0f;
         if (!s.enabled || s.sensor == nullptr) continue;
         s.readingMm = s.sensor->get();
-        s.readingInch = s.readingMm * MM_TO_INCH;
+        s.readingInch = mCalibration[i].apply(s.readingMm * MM_TO_INCH);
         s.confidence = s.sensor->get_confidence();
         if (readingUsable(s.readingMm, s.confidence)) readings[i] = s.readingInch;
     }
@@ -506,7 +511,8 @@ int RclTracking::stopAccumulating(bool applyToOdometry) {
     std::array<float, MAX_DISTANCE_SENSORS> readings;
     bool any = false;
     for (int i = 0; i < MAX_DISTANCE_SENSORS; i++) {
-        readings[i] = (mSamples[i] > 0) ? static_cast<float>(mSumMm[i] / mSamples[i]) * MM_TO_INCH : -1.0f;
+        readings[i] = (mSamples[i] > 0) ? mCalibration[i].apply(static_cast<float>(mSumMm[i] / mSamples[i]) * MM_TO_INCH)
+                                        : -1.0f;
         any = any || mSamples[i] > 0;
     }
     if (!any) return 0;

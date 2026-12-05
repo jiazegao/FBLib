@@ -104,11 +104,14 @@ void DriveWorld::step(double dt) {
     mY += v * std::sin(mid) * dt;
     mTheta += omega * dt;
     mThetaTotal += omega * dt;
+    mTime += dt;
     mSL += mVL * dt;
     mSR += mVR * dt;
     mSVert += (v + mSpec.vertOffset * omega) * dt;
     mSHoriz += (mSpec.horizOffset * omega) * dt;
     if (mSpec.walls) keepInsideWalls(dt);
+    mHistory.push_back({mTime, mX, mY, mTheta});
+    if (mHistory.size() > 2 && mHistory[1].t < mTime - 0.25) mHistory.erase(mHistory.begin());
 
     mSinceDistanceMs += dt * 1000.0;
     if (!mSpec.distanceSensors.empty() &&
@@ -235,13 +238,21 @@ void DriveWorld::setObjects(const std::vector<Disc>& objects) {
     readDistanceSensors();
 }
 
-double DriveWorld::castRay(double x, double y, double c, double s, bool high) const {
+double DriveWorld::castRay(double x, double y, double c, double s, bool high, double* wallCos) const {
     const double w = mSpec.fieldHalf;
     double best = 1e9;
-    if (c > 1e-12) best = std::min(best, (w - x) / c);
-    if (c < -1e-12) best = std::min(best, (-w - x) / c);
-    if (s > 1e-12) best = std::min(best, (w - y) / s);
-    if (s < -1e-12) best = std::min(best, (-w - y) / s);
+    double cosOffSquare = 1.0;
+    auto wall = [&](double t, double cosNormal) {
+        if (t < best) {
+            best = t;
+            cosOffSquare = std::fabs(cosNormal);
+        }
+    };
+    if (c > 1e-12) wall((w - x) / c, c);
+    if (c < -1e-12) wall((-w - x) / c, c);
+    if (s > 1e-12) wall((w - y) / s, s);
+    if (s < -1e-12) wall((-w - y) / s, s);
+    const double wallDist = best;
 
     auto segments = [&](const std::vector<Segment>& list) {
         for (const Segment& g : list) {
@@ -277,32 +288,83 @@ double DriveWorld::castRay(double x, double y, double c, double s, bool high) co
     discs(high ? mHighDiscs : mLowDiscs);
     discs(mDiscs);
     discs(mObjects);
+    if (wallCos != nullptr) *wallCos = (best < wallDist) ? 1.0 : cosOffSquare;
     return best;
+}
+
+void DriveWorld::poseAgo(double ago, double& x, double& y, double& theta) const {
+    x = mX;
+    y = mY;
+    theta = mTheta;
+    const double t = mTime - ago;
+    if (ago <= 0.0 || mHistory.empty() || t >= mHistory.back().t) return;
+    if (t <= mHistory.front().t) {
+        x = mHistory.front().x;
+        y = mHistory.front().y;
+        theta = mHistory.front().theta;
+        return;
+    }
+    for (std::size_t i = mHistory.size() - 1; i > 0; i--) {
+        const PastPose& a = mHistory[i - 1];
+        const PastPose& b = mHistory[i];
+        if (a.t <= t) {
+            const double f = (b.t > a.t) ? (t - a.t) / (b.t - a.t) : 1.0;
+            x = a.x + (b.x - a.x) * f;
+            y = a.y + (b.y - a.y) * f;
+            theta = a.theta + (b.theta - a.theta) * f;
+            return;
+        }
+    }
 }
 
 void DriveWorld::readDistanceSensors() {
     if (mSpec.distanceSensors.empty()) return;
-    const double c = std::cos(mTheta);
-    const double s = std::sin(mTheta);
-    std::vector<std::pair<std::int32_t, std::int32_t>> readings;  // mm, confidence
+    // The readings describe where the robot was distanceLatencyMs ago
+    double px, py, ptheta;
+    poseAgo(mSpec.distanceLatencyMs / 1000.0, px, py, ptheta);
+    const double c = std::cos(ptheta);
+    const double s = std::sin(ptheta);
+    struct Reading {
+        std::int32_t mm, confidence;
+    };
+    std::vector<Reading> readings;
     for (const DistanceSensorSpec& d : mSpec.distanceSensors) {
-        const double x = mX + d.x * c - d.y * s;
-        const double y = mY + d.x * s + d.y * c;
-        const double angle = mTheta + d.theta;
-        double mm = castRay(x, y, std::cos(angle), std::sin(angle), d.high) * 25.4;
+        const double x = px + d.x * c - d.y * s;
+        const double y = py + d.x * s + d.y * c;
+        const double angle = ptheta + d.theta;
+        double wallCos = 1.0;
+        double inches = castRay(x, y, std::cos(angle), std::sin(angle), d.high, &wallCos);
+        std::int32_t confidence = 63;
+        if (mSpec.steepWallsReadShort && wallCos < 1.0) {
+            // 1239E's logs: fine to 40° off square, a median 3.3" short at
+            // 50-60° and 13.7" beyond, with low confidence
+            const double offDeg = std::acos(std::clamp(wallCos, 0.0, 1.0)) * 180.0 / PI;
+            double shortBy = 0.0;
+            if (offDeg > 65.0) {
+                shortBy = 13.7;
+            } else if (offDeg > 55.0) {
+                shortBy = 3.3 + (13.7 - 3.3) * (offDeg - 55.0) / 10.0;
+            } else if (offDeg > 40.0) {
+                shortBy = 3.3 * (offDeg - 40.0) / 15.0;
+            }
+            if (offDeg > 55.0) confidence = 15;
+            inches = std::max(inches - shortBy, 0.5);
+        }
+        double mm = (inches * d.scale + d.offset) * 25.4;
         if (mm > 2000.0) {
             readings.push_back({9999, 0});
             continue;
         }
         mm += std::max(3.0, mSpec.distanceNoise * mm) * mNoise(mRng);
         const auto reported = static_cast<std::int32_t>(std::lround(std::max(0.0, mm)));
-        readings.push_back({reported, reported > 200 ? 63 : 10});
+        readings.push_back({reported, reported > 200 ? confidence : 10});
     }
     std::lock_guard<std::mutex> g(fakepros::deviceMutex());
     for (std::size_t i = 0; i < readings.size(); i++) {
         auto& sensor = fakepros::distance(mSpec.distanceSensors[i].port);
-        sensor.mm = readings[i].first;
-        sensor.confidence = readings[i].second;
+        sensor.mm = readings[i].mm;
+        sensor.confidence = readings[i].confidence;
+        sensor.objectSize = readings[i].mm == 9999 ? 0 : 200;
     }
 }
 

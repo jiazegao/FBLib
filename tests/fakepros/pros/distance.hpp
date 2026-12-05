@@ -18,6 +18,7 @@ public:
     virtual std::int32_t get();             // millimetres, 9999 = nothing in range
     virtual std::int32_t get_distance() { return get(); }
     virtual std::int32_t get_confidence();  // 0-63
+    virtual std::int32_t get_object_size(); // 0-400, roughly how big the target looks
     std::uint8_t get_port() const { return mPort; }
 
 private:

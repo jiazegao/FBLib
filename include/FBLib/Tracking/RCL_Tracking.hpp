@@ -117,6 +117,9 @@ public:
     /// Non-null distance entries are enabled with the corresponding mount offset;
     /// null entries are disabled. sensorCount is set to the count of
     /// non-null entries (minimum 1, maximum MAX_DISTANCE_SENSORS).
+    /// Per-sensor distance corrections (see SensorCalibration)
+    void setSensorCalibration(const std::array<SensorCalibration, MAX_DISTANCE_SENSORS>& calibration);
+
     void configureSensors(const std::array<pros::Distance*, MAX_DISTANCE_SENSORS>& sensors,
                           const std::array<Pose, MAX_DISTANCE_SENSORS>& mounts);
 
@@ -283,6 +286,7 @@ private:
     Config mConfig;
     OdomTracking& mOdom;
     std::array<RclSensor, MAX_DISTANCE_SENSORS> mSensors;
+    std::array<SensorCalibration, MAX_DISTANCE_SENSORS> mCalibration{};
     std::vector<LineObstacle> mLineObstacles;
     std::vector<CircleObstacle> mCircleObstacles;
 

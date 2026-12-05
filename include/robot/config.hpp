@@ -118,20 +118,8 @@ inline FBLIB::ChassisConfig chassisConfig = {
     .mclConfig = {
         .particleCount = 2048,
         .resampleThreshold = 1024,
-        .distResampleVariance = 1.0f,
-        .thetaResampleVariance = 0.0f,
-        .maxThetaDeviation = 0.0f,      // particles keep the IMU heading
-        .trackingWheelVariance = 0.05f,
-        .imeVariance = 0.05f,           // the drive encoders measure travel here
-        .imuVariance = 0.0f,
-        .horizDependentVarianceProp = 0.02f,
-        .horizConstantNoise = 0.02f,
-        .distSyncProp = 0.05f,
-        .updatePeriodMs = 30.0f,
-        .confidenceThreshold = 20,
-        .minSensorRange = 10.0f,
+        .criticalResampleThreshold = 512,
         .highSensors = HIGH_SENSORS,
-        .sensorCountScaling = 0.20f,
     },
     // For RCL tracking, if enabled: a fix a second, never synced on its own
     .rclConfig = {

@@ -29,13 +29,19 @@ namespace sim {
 /// distance to the nearest surface in mm up to 2000 mm (9999 and confidence 0
 /// beyond), confidence 63 beyond 200 mm and 10 nearer (the sensor only rates
 /// far readings), with Gaussian noise, and a new reading every
-/// DriveSpec::distancePeriodMs.
+/// DriveSpec::distancePeriodMs, describing where the robot was
+/// DriveSpec::distanceLatencyMs before that. As team 1239E measured on theirs,
+/// a beam meeting a wall far off square reads short (none to 40°, 3.3" by
+/// 55°, 13.7" from 65°; beyond 55° with confidence 15), and each sensor has
+/// its own bias (scale, offset).
 struct DistanceSensorSpec {
     int port{0};
     double x{0.0};      // inches ahead of the tracking centre
     double y{0.0};      // inches left of it
     double theta{0.0};  // where it points: radians CCW from straight ahead
     bool high{false};   // mounted high: sees the field map's high elements, not its low ones
+    double scale{1.0};  // it reads true distance x scale + offset
+    double offset{0.0}; // inches
 };
 
 struct DriveSpec {
@@ -78,7 +84,9 @@ struct DriveSpec {
     double halfLength{7.5};
     double halfWidth{7.5};
     std::vector<DistanceSensorSpec> distanceSensors;
-    std::uint32_t distancePeriodMs{33};
+    std::uint32_t distancePeriodMs{36};   // 1239E: a new reading every 36 ms
+    double distanceLatencyMs{4.0};        // plus the refresh: 20-25 ms old when read, on average
+    bool steepWallsReadShort{true};
     double distanceNoise{0.01};  // sigma as a fraction of the distance (3 mm at least)
     std::uint32_t seed{1};       // for the reading noise
 };
@@ -125,8 +133,11 @@ private:
     void step(double dt);
     void keepInsideWalls(double dt);
     /// Distance (inches) along a ray to the nearest surface a sensor at that
-    /// height sees: a wall, a field element or an object
-    double castRay(double x, double y, double c, double s, bool high) const;
+    /// height sees: a wall, a field element or an object. `wallCos` gets the
+    /// cosine of the angle off square if that is a wall, else 1.
+    double castRay(double x, double y, double c, double s, bool high, double* wallCos = nullptr) const;
+    /// Where the robot was `ago` seconds ago (interpolated)
+    void poseAgo(double ago, double& x, double& y, double& theta) const;
     /// New readings for every distance sensor (caller holds mMutex)
     void readDistanceSensors();
 
@@ -143,6 +154,11 @@ private:
     std::vector<Segment> mHighSegments, mLowSegments, mSegments;  // high only, low only, every height
     std::vector<Disc> mHighDiscs, mLowDiscs, mDiscs;
     std::vector<Disc> mObjects;
+    struct PastPose {
+        double t, x, y, theta;
+    };
+    double mTime{0.0};                 // seconds since construction
+    std::vector<PastPose> mHistory;    // the last 0.25 s, oldest first
     std::mt19937 mRng;
     std::normal_distribution<double> mNoise{0.0, 1.0};
 };

@@ -73,6 +73,7 @@ struct RotationState {
 struct DistanceState {
     std::int32_t mm{9999};       // 9999 = nothing in range (what the V5 sensor reports)
     std::int32_t confidence{0};
+    std::int32_t objectSize{0};  // 0-400
     bool connected{true};
 };
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <mutex>
 
 #include "FBLib/Util/FastTrig.hpp"
@@ -17,10 +18,20 @@ constexpr MclTracking::LineObstacle kFieldWalls[4] = {
     {{ 70.2f,  70.2f}, {-70.2f,  70.2f}},  // top
     {{-70.2f,  70.2f}, {-70.2f, -70.2f}}   // left
 };
+
+/// Slack (inches) when culling, so float rounding never drops a real hit
+constexpr float CULL_MARGIN = 0.01f;
+
+/// The weight of a particle that can't be the robot (off the field, or too
+/// far from odometry)
+constexpr float IMPOSSIBLE_WEIGHT = 1e-35f;
+
+/// The V5 distance sensor only rates readings beyond this
+constexpr int RATED_MM = 200;
 }  // namespace
 
 // ============================================================================
-// Ray-casting helpers
+// Ray casting
 // ============================================================================
 
 float MclTracking::intersectLine(float rayX, float rayY,
@@ -70,10 +81,8 @@ float MclTracking::intersectCircle(float rayX, float rayY,
         return maxRange;
     }
 
-    float fx = rayX - circle.x;
-    float fy = rayY - circle.y;
-    float b = 2.0f * (fx * dx + fy * dy);
-    float cVal = (fx * fx + fy * fy) - (circle.radius * circle.radius);
+    float b = 2.0f * (xDiff * dx + yDiff * dy);
+    float cVal = (xDiff * xDiff + yDiff * yDiff) - (circle.radius * circle.radius);
     float discriminant = b * b - 4.0f * cVal;
 
     if (discriminant < 0.0f) return maxRange;
@@ -87,6 +96,10 @@ float MclTracking::intersectCircle(float rayX, float rayY,
     return maxRange;
 }
 
+bool MclTracking::present(int group) const {
+    return group < 0 || group >= MAX_FIELD_GROUPS || ((mAbsentGroups >> group) & 1u) == 0;
+}
+
 MclTracking::RayHit MclTracking::castRay(float rayX, float rayY, float rayCos, float raySin,
                                          bool highSensor) const {
     const float range = mConfig.maxSensorRange;
@@ -96,19 +109,19 @@ MclTracking::RayHit MclTracking::castRay(float rayX, float rayY, float rayCos, f
     const auto& lines = highSensor ? mFieldMap.highLines : mFieldMap.lowLines;
     const auto& circles = highSensor ? mFieldMap.highCircles : mFieldMap.lowCircles;
     for (const auto& line : lines) {
-        dist = std::min(dist, intersectLine(rayX, rayY, line, range, rayCos, raySin));
+        if (present(line.group)) dist = std::min(dist, intersectLine(rayX, rayY, line, range, rayCos, raySin));
     }
     for (const auto& circle : circles) {
-        dist = std::min(dist, intersectCircle(rayX, rayY, circle, range, rayCos, raySin));
+        if (present(circle.group)) dist = std::min(dist, intersectCircle(rayX, rayY, circle, range, rayCos, raySin));
     }
     if (dist < range) return {dist, false};
 
     // 2) Elements every sensor sees
     for (const auto& line : mFieldMap.universalLines) {
-        dist = std::min(dist, intersectLine(rayX, rayY, line, range, rayCos, raySin));
+        if (present(line.group)) dist = std::min(dist, intersectLine(rayX, rayY, line, range, rayCos, raySin));
     }
     for (const auto& circle : mFieldMap.universalCircles) {
-        dist = std::min(dist, intersectCircle(rayX, rayY, circle, range, rayCos, raySin));
+        if (present(circle.group)) dist = std::min(dist, intersectCircle(rayX, rayY, circle, range, rayCos, raySin));
     }
     if (dist < range) return {dist, false};
 
@@ -121,6 +134,109 @@ MclTracking::RayHit MclTracking::castRay(float rayX, float rayY, float rayCos, f
     return {range, false};
 }
 
+MclTracking::RayHit MclTracking::castRayCulled(float rayX, float rayY, const Beam& beam,
+                                               const Candidates& c) const {
+    const float range = mConfig.maxSensorRange;
+    float dist = range;
+    for (const LineObstacle* line : c.lines) {
+        dist = std::min(dist, intersectLine(rayX, rayY, *line, range, beam.cosVal, beam.sinVal));
+    }
+    for (const CircleObstacle* circle : c.circles) {
+        dist = std::min(dist, intersectCircle(rayX, rayY, *circle, range, beam.cosVal, beam.sinVal));
+    }
+    if (dist < range) return {dist, false};
+    for (const LineObstacle* line : c.universalLines) {
+        dist = std::min(dist, intersectLine(rayX, rayY, *line, range, beam.cosVal, beam.sinVal));
+    }
+    for (const CircleObstacle* circle : c.universalCircles) {
+        dist = std::min(dist, intersectCircle(rayX, rayY, *circle, range, beam.cosVal, beam.sinVal));
+    }
+    if (dist < range) return {dist, false};
+    for (const LineObstacle* wall : c.walls) {
+        const float d = intersectLine(rayX, rayY, *wall, range, beam.cosVal, beam.sinVal);
+        if (d < range) return {d, true};
+    }
+    return {range, false};
+}
+
+// Ray coordinates: for a beam pointing along (cos, sin), describe a point
+// (x, y) by u = x cos + y sin (how far along the beam's direction) and
+// v = -x sin + y cos (how far to its side). A beam starting at (u0, v0) only
+// visits points with v = v0 and u0 <= u <= u0 + maxSensorRange, so a beam
+// starting anywhere in the box of ray origins can only hit pieces of the map
+// that overlap that box's v range and lie ahead of it within range. The
+// culled cast returns exactly what castRay() would for every such origin.
+void MclTracking::buildCandidates(Candidates& c, const Beam& beam, bool highSensor,
+                                  float x0, float x1, float y0, float y1) const {
+    float uMin = std::numeric_limits<float>::infinity(), uMax = -uMin;
+    float vMin = uMin, vMax = -uMin;
+    for (float x : {x0, x1}) {
+        for (float y : {y0, y1}) {
+            const float u = beam.cosVal * x + beam.sinVal * y;
+            const float v = -beam.sinVal * x + beam.cosVal * y;
+            uMin = std::min(uMin, u);
+            uMax = std::max(uMax, u);
+            vMin = std::min(vMin, v);
+            vMax = std::max(vMax, v);
+        }
+    }
+    const float reach = uMax + mConfig.maxSensorRange;
+    auto lineIn = [&](const LineObstacle& seg) {
+        const float u1 = beam.cosVal * seg.p1.x + beam.sinVal * seg.p1.y;
+        const float u2 = beam.cosVal * seg.p2.x + beam.sinVal * seg.p2.y;
+        const float v1 = -beam.sinVal * seg.p1.x + beam.cosVal * seg.p1.y;
+        const float v2 = -beam.sinVal * seg.p2.x + beam.cosVal * seg.p2.y;
+        if (std::max(v1, v2) < vMin - CULL_MARGIN || std::min(v1, v2) > vMax + CULL_MARGIN) return false;
+        return std::max(u1, u2) >= uMin - CULL_MARGIN && std::min(u1, u2) <= reach + CULL_MARGIN;
+    };
+    auto circleIn = [&](const CircleObstacle& circle) {
+        const float u = beam.cosVal * circle.x + beam.sinVal * circle.y;
+        const float v = -beam.sinVal * circle.x + beam.cosVal * circle.y;
+        const float r = circle.radius + CULL_MARGIN;
+        return v + r >= vMin && v - r <= vMax && u + r >= uMin && u - r <= reach;
+    };
+
+    c.lines.clear();
+    c.circles.clear();
+    c.universalLines.clear();
+    c.universalCircles.clear();
+    c.walls.clear();
+    for (const auto& line : highSensor ? mFieldMap.highLines : mFieldMap.lowLines) {
+        if (present(line.group) && lineIn(line)) c.lines.push_back(&line);
+    }
+    for (const auto& circle : highSensor ? mFieldMap.highCircles : mFieldMap.lowCircles) {
+        if (present(circle.group) && circleIn(circle)) c.circles.push_back(&circle);
+    }
+    for (const auto& line : mFieldMap.universalLines) {
+        if (present(line.group) && lineIn(line)) c.universalLines.push_back(&line);
+    }
+    for (const auto& circle : mFieldMap.universalCircles) {
+        if (present(circle.group) && circleIn(circle)) c.universalCircles.push_back(&circle);
+    }
+    for (const auto& wall : kFieldWalls) {
+        if (lineIn(wall)) c.walls.push_back(&wall);
+    }
+}
+
+// ============================================================================
+// Gaussian LUT
+// ============================================================================
+
+void MclTracking::buildGaussianLUT() {
+    for (int i = 0; i <= GAUSSIAN_LUT_SIZE; i++) {
+        const float x = (static_cast<float>(i) / GAUSSIAN_LUT_SIZE) * 4.0f;  // 0..4 sigmas
+        mGaussianLUT[i] = std::exp(-(x * x) / 2.0f);
+    }
+}
+
+float MclTracking::likelihood(float z) const {
+    const float idx = z * (GAUSSIAN_LUT_SIZE / 4.0f);
+    if (!(idx < static_cast<float>(GAUSSIAN_LUT_SIZE))) return 0.0f;  // past 4 sigma (or NaN)
+    const int i = static_cast<int>(idx);
+    const float frac = idx - static_cast<float>(i);
+    return mGaussianLUT[i] + (mGaussianLUT[i + 1] - mGaussianLUT[i]) * frac;
+}
+
 // ============================================================================
 // Noise generation
 // ============================================================================
@@ -131,7 +247,10 @@ MclTracking::RayHit MclTracking::castRay(float rayX, float rayY, float rayCos, f
 // steady drift instead of noise. Particle i reads NOISE_RUN draws from its
 // own place; NOISE_RUN * NOISE_STEP is odd and the pool size a power of two,
 // so no two particles get the same draws for the same purpose (with an even
-// run, particles i and i + NOISE_POOL_SIZE / 2 would move as one).
+// run, particles i and i + NOISE_POOL_SIZE / 2 would move as one; 1239E's
+// six-bar code takes 6 draws a particle and has that pairing). The pool
+// holds each value next to its negative (as 1239E's does), so its mean is
+// exactly 0; a particle's own draws are 123 apart and never such a pair.
 namespace {
 constexpr int NOISE_STEP = 123;  // pool entries between consecutive draws
 constexpr int NOISE_RUN = 7;     // odd, and at least the draws a particle takes per step
@@ -150,19 +269,10 @@ void MclTracking::seekNoise(int particle) {
 }
 
 void MclTracking::regenerateNoise() {
-    mNoisePool[mRegenIdx] = mDist(mGen);
-    mRegenIdx = (mRegenIdx + 1) & NOISE_MASK;
-}
-
-// ============================================================================
-// Gaussian LUT
-// ============================================================================
-
-void MclTracking::buildGaussianLUT() {
-    for (int i = 0; i < GAUSSIAN_LUT_SIZE; i++) {
-        float x = (static_cast<float>(i) / GAUSSIAN_LUT_SIZE) * 4.0f;  // 0..4 sigmas
-        mGaussianLUT[i] = std::exp(-(x * x) / 2.0f);
-    }
+    const float v = mDist(mGen);
+    mNoisePool[mRegenIdx] = v;
+    mNoisePool[(mRegenIdx + 1) & NOISE_MASK] = -v;
+    mRegenIdx = (mRegenIdx + 2) & NOISE_MASK;
 }
 
 // ============================================================================
@@ -178,28 +288,16 @@ MclTracking::MclTracking(OdomTracking& odom,
       mDistanceSensors(distanceSensors),
       mGen(std::random_device{}()),
       mDist(0.0f, 1.0f) {
-    
-    // Check particle count valitity
-    if (mConfig.particleCount > PARTICLE_MAX) {
-        mConfig.particleCount = PARTICLE_MAX;
-    }
+    mConfig.particleCount = std::clamp(mConfig.particleCount, 1, PARTICLE_MAX);
 
     // Sensor mounts default to zero — call setSensorMounts() after
     // construction with your robot's measured sensor positions.
     mSensorMounts.fill({});
-    for (int i = 0; i < SENSOR_COUNT; i++) {
-        mMountTrigs[i] = {1.0f, 0.0f};  // cos(0)=1, sin(0)=0
-    }
+    mSensorStatus.fill(SensorStatus::None);
 
-    // Pre-generate noise pool
-    for (int i = 0; i < NOISE_POOL_SIZE; i++) {
-        mNoisePool[i] = mDist(mGen);
-    }
-
-    // Build Gaussian LUT
+    for (int i = 0; i < NOISE_POOL_SIZE / 2; i++) regenerateNoise();
     buildGaussianLUT();
 
-    // Initialize particles around start pose
     setPose(startPose);
 }
 
@@ -213,6 +311,10 @@ MclTracking::~MclTracking() {
 
 void MclTracking::startTracking() {
     if (mTask == nullptr) {
+        {
+            std::lock_guard<pros::Mutex> lock(mMutex);
+            mLastUpdateStartUs = 0;  // the first update isn't a period
+        }
         mRunning = true;
         mTask = new pros::Task([this]() { run(); });
     }
@@ -248,20 +350,21 @@ bool MclTracking::isTracking() const {
 
 void MclTracking::run() {
     while (mRunning) {
-        uint32_t startTime = pros::millis();
+        const uint32_t startMs = pros::millis();
         // Odometry freshness is provided by the Chassis background odometry
         // task (the sole caller of mOdom.update()). Calling update() here too
         // would race on odometry state and consume delta baselines.
         update();
 
-        // Maintain consistent update rate
-        int32_t elapsed = pros::millis() - startTime;
-        int32_t remaining = static_cast<int32_t>(mConfig.updatePeriodMs) - elapsed;
-        if (remaining > 2) {
-            pros::delay(remaining);
-        } else {
-            pros::delay(2);  // Minimum delay to yield
+        // Faster while driving; and never less than minPauseMs of sleep, so an
+        // update that overran doesn't run straight into the next one
+        float period;
+        {
+            std::lock_guard<pros::Mutex> lock(mMutex);
+            period = (mLatestSpeed > mConfig.drivingSpeed) ? mConfig.periodDrivingMs : mConfig.periodIdleMs;
         }
+        const float elapsed = static_cast<float>(pros::millis() - startMs);
+        pros::delay(static_cast<uint32_t>(std::lround(std::max(mConfig.minPauseMs, period - elapsed))));
     }
 }
 
@@ -269,9 +372,13 @@ void MclTracking::run() {
 // Pose management
 // ============================================================================
 
-void MclTracking::setPose(const Pose& pose) {
+void MclTracking::setPose(const Pose& pose, float spread) {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    initParticlesAround(pose);
+    // Discard motion accumulated before this reposition — it predates the
+    // new particle distribution and would otherwise be applied to freshly
+    // initialized particles on the next predict().
+    mOdom.consumeDelta();
+    initParticlesAround(pose, spread < 0.0f ? mConfig.resampleJitter : spread);
 }
 
 void MclTracking::uniformReset() {
@@ -279,129 +386,75 @@ void MclTracking::uniformReset() {
     scatterParticles();
 }
 
-void MclTracking::initParticlesAround(const Pose& pose) {
-    // Discard motion accumulated before this reposition — it predates the
-    // new particle distribution and would otherwise be applied to freshly
-    // initialized particles on the next predict().
-    mOdom.consumeDelta();
-
-    std::normal_distribution<float> xDist(pose.x, mConfig.distResampleVariance);
-    std::normal_distribution<float> yDist(pose.y, mConfig.distResampleVariance);
-    std::normal_distribution<float> tDist(pose.theta, mConfig.thetaResampleVariance);
-
+void MclTracking::initParticlesAround(const Pose& pose, float spread) {
+    std::normal_distribution<float> xDist(pose.x, std::max(spread, 1e-6f));
+    std::normal_distribution<float> yDist(pose.y, std::max(spread, 1e-6f));
     auto& particles = *mParticles;
     for (auto& p : particles) {
-        p.pose = {xDist(mGen), yDist(mGen), tDist(mGen)};
-        p.weight = 1.0f;
+        p = {xDist(mGen), yDist(mGen), 1.0f};
     }
-
     mRawEstimate = pose;
     mLastResamplePose = pose;
     mLatestSpeed = 0.0f;
+    mStepX = mStepY = mStepTheta = 0.0f;
 }
 
 void MclTracking::scatterParticles() {
-    std::uniform_real_distribution<float> xDist(-Field::FIELD_HALF_WALL, Field::FIELD_HALF_WALL);
-    std::uniform_real_distribution<float> yDist(-Field::FIELD_HALF_WALL, Field::FIELD_HALF_WALL);
-    std::normal_distribution<float> tDist(0.0f, PI);
-
+    std::uniform_real_distribution<float> dist(-mConfig.particleBound, mConfig.particleBound);
     auto& particles = *mParticles;
     for (auto& p : particles) {
-        p.pose = {xDist(mGen), yDist(mGen), tDist(mGen)};
-        p.weight = 1.0f;
+        p = {dist(mGen), dist(mGen), 1.0f};
     }
-
-    mRawEstimate = Pose{};
-    mLastResamplePose = Pose{};
+    mRawEstimate = {0.0f, 0.0f, mOdom.getPose().theta};
+    mLastResamplePose = mRawEstimate;
     mLatestSpeed = 0.0f;
+    mStepX = mStepY = mStepTheta = 0.0f;
 }
 
 // ============================================================================
-// predict() — motion update (propagate particles using odometry)
+// predict() — motion update
 // ============================================================================
 
 void MclTracking::predict() {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    predictUnlocked();
+    predictUnlocked(mConfig.periodIdleMs);
 }
 
-void MclTracking::predictUnlocked() {
-    // ========================================================================
-    // Motion update using decomposed odometry delta with per-sensor-type noise.
-    //
-    // dVert and dHoriz are independent sensor measurements from OdomTracking.
-    // Three sensor sources → three configurable noise levels:
-    //
-    //   Vertical axis (always measured):
-    //     Tracking wheel → trackingWheelVariance (low, direct ground contact)
-    //     Motor encoders → imeVariance             (higher, wheel slip/backlash)
-    //
-    //   Horizontal axis:
-    //     Tracking wheel → trackingWheelVariance   (low, direct measurement)
-    //     No sensor      → random walk:
-    //         horizDependentVarianceProp * |dVert| (lateral slip ∝ forward travel)
-    //         + horizConstantNoise                (baseline per update)
-    //
-    // The decomposed delta from odometry preserves per-axis noise independence
-    // because dVert and dHoriz are physically distinct sensor channels, not
-    // trigonometrically decomposed from a fused global (X,Y) pose.
-    // ========================================================================
+void MclTracking::predictUnlocked(float dtMs) {
+    // Motion since the previous predict(), from odometry's per-axis deltas:
+    // dVert and dHoriz are separate sensors, so each gets its own noise.
+    //   Vertical: tracking wheel → trackingWheelVariance, motor encoders →
+    //     imeVariance (wheel slip, backlash).
+    //   Horizontal: tracking wheel → trackingWheelVariance; none → a random
+    //     walk, horizDependentVarianceProp × |dVert| + horizConstantNoise.
+    // consumeDelta() returns everything since the last call, however many
+    // 10 ms odometry ticks that covers.
+    const OdomDelta delta = mOdom.consumeDelta();
 
-    // consumeDelta() returns motion ACCUMULATED since our previous predict()
-    // and resets the accumulator (thread-safe). getLastDelta() must not be
-    // used here: it holds only the most recent 10ms odometry tick, so any
-    // ticks that ran between MCL iterations (odometry updates at 10ms, MCL
-    // at 25ms) would be silently lost and particles would fall behind.
-    OdomDelta delta = mOdom.consumeDelta();
+    // Every particle has odometry's heading (the IMU's): move them all along
+    // the heading at the middle of the step
+    const float heading = mOdom.getPose().theta;
+    const float dTheta = delta.dTheta;
+    const float mid = heading - 0.5f * dTheta;
+    const float half = 0.5f * dTheta;
+    const float moveScale = (std::fabs(dTheta) < 1e-6f) ? 1.0f : std::sin(half) / half;  // arc approximation
+    const float c = std::cos(mid);
+    const float s = std::sin(mid);
 
-    // Particle headings are clamped around the odometry heading: the IMU
-    // measures rotation, and the odometry pose holds it in the FIELD frame
-    // (the raw IMU heading only matches the field until setPose/setHeading).
-    float fieldHeadingRad = mOdom.getPose().theta;
-    float dThetaRad = delta.dTheta;
+    const float dtSec = std::max(dtMs, 1.0f) / 1000.0f;
+    const float dVertPure = delta.dVert + mVertDriftPerSec * dtSec;
+    const float dHorizPure = delta.dHoriz + mHorizDriftPerSec * dtSec;
+    mLatestSpeed = std::hypot(dVertPure, dHorizPure) / dtSec;
+    const float driftVariance = std::hypot(mVertDriftPerSec, mHorizDriftPerSec) * dtSec * 0.5f;
 
-    // Update raw estimate heading
-    mRawEstimate.theta += dThetaRad;
-    mRawEstimate.theta = wrapRad(mRawEstimate.theta);
+    // The step itself (field frame), for the sensor lag
+    mStepX = (dVertPure * c - dHorizPure * s) * moveScale;
+    mStepY = (dVertPure * s + dHorizPure * c) * moveScale;
+    mStepTheta = dTheta;
+    mRawEstimate.theta = heading;
 
-    // Arc approximation scale factor (sin(x)/x for small x → 1)
-    float halfDThetaRad = dThetaRad * 0.5f;
-    float moveScale;
-    if (std::fabs(dThetaRad) < 1e-6f) {
-        moveScale = 1.0f;
-    } else {
-        moveScale = std::sin(halfDThetaRad) / halfDThetaRad;
-    }
-
-    // Apply per-axis drift compensation.
-    // Drift is stored per-update (setDrift divides by updates/sec).
-    float dVertPure  = delta.dVert  + mVertDrift;
-    float dHorizPure = delta.dHoriz + mHorizDrift;
-
-    // Speed estimate (inches/sec) for resampling gating
-    mLatestSpeed = std::hypot(dVertPure, dHorizPure) * (1000.0f / mConfig.updatePeriodMs);
-
-    // Combined drift variance for particle jitter
-    float driftVariance = std::hypot(mVertDrift, mHorizDrift) * 0.5f;
-
-    // ========================================================================
-    // Per-sensor-type noise model.
-    //
-    // Three sensor sources → three noise levels:
-    //   Tracking wheel: low noise (direct ground contact, minimal slip)
-    //   IME (motor encoder): higher noise (wheel slip, gear backlash)
-    //   None: pure random walk (no measurement — lateral axis only)
-    //
-    // The vertical axis always has SOME sensor (tracking wheel or IME).
-    // The horizontal axis may have a tracking wheel or nothing at all
-    // (tank drives cannot measure lateral movement from motor encoders).
-    // ========================================================================
-
-    bool hasVertWheel  = mOdom.hasVerticalTrackingWheel();
-    bool hasHorizWheel = mOdom.hasHorizontalTracking();
-
-    // Select vertical noise: tracking wheel → low, IME → higher
-    float vertVariance = hasVertWheel ? mConfig.trackingWheelVariance : mConfig.imeVariance;
+    const bool hasHorizWheel = mOdom.hasHorizontalTracking();
+    const float vertVariance = mOdom.hasVerticalTrackingWheel() ? mConfig.trackingWheelVariance : mConfig.imeVariance;
 
     mNoiseBase = static_cast<int>(mGen() & NOISE_MASK);
     auto& particles = *mParticles;
@@ -409,57 +462,27 @@ void MclTracking::predictUnlocked() {
         auto& p = particles[i];
         seekNoise(i);
 
-        // — Vertical axis (always measured: tracking wheel or IME) —
-        float vertNoise = 1.0f + nextNoise() * vertVariance;
-        float forwardDist = dVertPure * vertNoise + nextNoise() * driftVariance;
+        // Vertical axis (always measured: tracking wheel or motor encoders)
+        const float forwardDist = dVertPure * (1.0f + nextNoise() * vertVariance) + nextNoise() * driftVariance;
 
-        // — Horizontal axis —
+        // Horizontal axis (left +)
         float localHoriz;
         if (hasHorizWheel) {
-            // Dedicated horizontal tracking wheel: low-noise measurement.
-            // Noise scales with measured lateral distance.
-            float horizNoise = 1.0f + nextNoise() * mConfig.trackingWheelVariance;
-            float strafeDist = dHorizPure * horizNoise + nextNoise() * driftVariance;
+            const float strafeDist = dHorizPure * (1.0f + nextNoise() * mConfig.trackingWheelVariance) +
+                                     nextNoise() * driftVariance;
             localHoriz = strafeDist * moveScale;
         } else {
-            // No horizontal sensor: pure random walk with two components:
-            //   1. Movement-coupled: lateral slip ∝ forward travel (goes through
-            //      the arc approximation — it's tied to physical motion).
-            //   2. Constant: baseline uncertainty per update (independent of
-            //      movement geometry, does NOT go through arc approximation).
-            float movementNoise = nextNoise() * driftVariance
-                                + nextNoise() * mConfig.horizDependentVarianceProp * std::fabs(dVertPure);
-            localHoriz = movementNoise * moveScale
-                       + nextNoise() * mConfig.horizConstantNoise;
+            // No sideways sensor: slip that grows with forward travel (part of
+            // the motion, so through the arc approximation), plus a constant
+            // random walk each update (not part of it)
+            const float movementNoise = nextNoise() * driftVariance +
+                                        nextNoise() * mConfig.horizDependentVarianceProp * std::fabs(dVertPure);
+            localHoriz = movementNoise * moveScale + nextNoise() * mConfig.horizConstantNoise;
         }
+        const float localVert = forwardDist * moveScale;
 
-        float localVert = forwardDist * moveScale;
-
-        // Update particle theta with IMU noise
-        p.pose.theta += halfDThetaRad + nextNoise() * mConfig.imuVariance;
-
-        float pCos = FastTrig::cos(p.pose.theta);
-        float pSin = FastTrig::sin(p.pose.theta);
-
-        // Transform local-frame motion to global frame using the
-        // particle's own heading (each particle has a different heading,
-        // so each transforms the same local delta differently).
-        // Local frame matches OdomTracking: vertical = forward, horizontal = LEFT.
-        p.pose.x += localVert * pCos - localHoriz * pSin;
-        p.pose.y += localVert * pSin + localHoriz * pCos;
-
-        // Add second half of rotation and clamp to the odometry heading.
-        // Particles cannot deviate arbitrarily far from it — the IMU is the
-        // ground-truth for orientation.
-        // Use angular-distance clamping instead of raw linear clamp —
-        // linear clamp breaks near the ±π wrap boundary where a particle's
-        // angle may be on the opposite side of the boundary from the IMU.
-        {
-            float rawTheta = p.pose.theta + halfDThetaRad;
-            float diff = angleDiffRad(fieldHeadingRad, rawTheta);
-            float clampedDiff = clamp(diff, -mConfig.maxThetaDeviation, mConfig.maxThetaDeviation);
-            p.pose.theta = wrapRad(fieldHeadingRad + clampedDiff);
-        }
+        p.x += localVert * c - localHoriz * s;
+        p.y += localVert * s + localHoriz * c;
     }
 }
 
@@ -469,164 +492,199 @@ void MclTracking::predictUnlocked() {
 
 void MclTracking::updateWeights() {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    updateWeightsUnlocked();
+    updateWeightsUnlocked(mConfig.periodIdleMs);
 }
 
-void MclTracking::updateWeightsUnlocked() {
-    float activeSensors = 0.0f;
+void MclTracking::updateWeightsUnlocked(float dtMs) {
+    // — Where the beams were when the readings were taken —
+    // A reading is sensorLagMs old by the time it's used. Assuming the robot
+    // moved steadily through the last step, it was that fraction of the step
+    // back (extrapolated, up to two steps, if the step was shorter).
+    const float lagFrac = clamp(mConfig.sensorLagMs / std::max(dtMs, 1.0f), 0.0f, 2.0f);
+    const float lagHeading = mRawEstimate.theta - mStepTheta * lagFrac;
+    const float lagX = mStepX * lagFrac;
+    const float lagY = mStepY * lagFrac;
+    const float lc = std::cos(lagHeading);
+    const float ls = std::sin(lagHeading);
+    // The estimate moved by this step, for the per-sensor checks
+    const float estX = mRawEstimate.x + mStepX;
+    const float estY = mRawEstimate.y + mStepY;
+    const float cosMaxWallAngle = std::cos(degToRad(mConfig.maxWallAngle));
 
-    // Current robot trig (from raw estimate)
-    float currCos = FastTrig::cos(mRawEstimate.theta);
-    float currSin = FastTrig::sin(mRawEstimate.theta);
-
+    Beam beams[SENSOR_COUNT];
+    int used[SENSOR_COUNT];
+    int usedCount = 0;
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        // Null check — skip unused sensor slots
-        if (mDistanceSensors[i] == nullptr) {
-            mValidSensors[i] = false;
+        mValidSensors[i] = false;
+        pros::Distance* sensor = mDistanceSensors[i];
+        if (sensor == nullptr) {
+            mSensorStatus[i] = SensorStatus::None;
             continue;
         }
 
-        // Read sensor
-        mSensorReadingsMm[i] = mDistanceSensors[i]->get();
-        mSensorReadingsInch[i] = mSensorReadingsMm[i] * MM_TO_INCH;
-        mSensorConfs[i] = mDistanceSensors[i]->get_confidence();
-        mValidSensors[i] = true;
+        const int mm = sensor->get();
+        const int conf = sensor->get_confidence();
+        mSensorReadingsMm[i] = mm;
+        mSensorConfs[i] = conf;
+        mSensorReadingsInch[i] = mCalibration[i].apply(static_cast<float>(mm) * MM_TO_INCH);
 
-        // Compute world-space sensor position from raw estimate
-        float sx = mRawEstimate.x + (mSensorMounts[i].x * currCos - mSensorMounts[i].y * currSin);
-        float sy = mRawEstimate.y + (mSensorMounts[i].x * currSin + mSensorMounts[i].y * currCos);
+        const Pose& mount = mSensorMounts[i];
+        Beam& beam = beams[i];
+        beam.offsetX = mount.x * lc - mount.y * ls - lagX;
+        beam.offsetY = mount.x * ls + mount.y * lc - lagY;
+        beam.cosVal = std::cos(lagHeading + mount.theta);
+        beam.sinVal = std::sin(lagHeading + mount.theta);
 
-        // Sensor ray direction
-        float sCos = currCos * mMountTrigs[i].cosVal - currSin * mMountTrigs[i].sinVal;
-        float sSin = currSin * mMountTrigs[i].cosVal + currCos * mMountTrigs[i].sinVal;
-
-        // Validation checks
-        if (mDisabledSensors[i]) { mValidSensors[i] = false; continue; }
-        if (mSensorReadingsMm[i] > 9000) { mValidSensors[i] = false; continue; }
-        if (mSensorReadingsMm[i] < mConfig.minSensorRange) { mValidSensors[i] = false; continue; }
-        // Confidence threshold for longer readings
-        if (mSensorReadingsMm[i] > 200 && mSensorConfs[i] < mConfig.confidenceThreshold) {
-            mValidSensors[i] = false; continue;
-        }
-
-        // Disabling obstacles: any one in the beam disqualifies the reading
-        if (mLineObstacles != nullptr) {
-            for (const auto& line : *mLineObstacles) {
-                if (intersectLine(sx, sy, line, mConfig.maxSensorRange, sCos, sSin) < mConfig.maxSensorRange) {
-                    mValidSensors[i] = false;
-                    break;
+        SensorStatus status = SensorStatus::Used;
+        if (mDisabledSensors[i]) {
+            status = SensorStatus::Disabled;
+        } else if (mm > mConfig.maxReadingMm || static_cast<float>(mm) < mConfig.minSensorRange) {
+            status = SensorStatus::OutOfRange;
+        } else if (mm < mConfig.nearCuts[i].belowMm && sensor->get_object_size() <= mConfig.nearCuts[i].maxObjectSize) {
+            status = SensorStatus::NearCut;
+        } else if (mm > RATED_MM && conf < mConfig.confidenceThreshold) {
+            status = SensorStatus::LowConfidence;
+        } else {
+            const float ox = estX + beam.offsetX;
+            const float oy = estY + beam.offsetY;
+            const float range = mConfig.maxSensorRange;
+            if (mLineObstacles != nullptr) {
+                for (const auto& line : *mLineObstacles) {
+                    if (intersectLine(ox, oy, line, range, beam.cosVal, beam.sinVal) < range) {
+                        status = SensorStatus::Obstacle;
+                        break;
+                    }
+                }
+            }
+            if (status == SensorStatus::Used && mCircleObstacles != nullptr) {
+                for (const auto& circle : *mCircleObstacles) {
+                    if (intersectCircle(ox, oy, circle, range, beam.cosVal, beam.sinVal) < range) {
+                        status = SensorStatus::Obstacle;
+                        break;
+                    }
+                }
+            }
+            if (status == SensorStatus::Used) {
+                // A beam meeting a wall at a steep angle reads short (1239E:
+                // 3.3" at 50-60° off square, 13.7" beyond). The walls are
+                // axis-aligned: which one it hits says which axis is square.
+                const RayHit hit = castRay(ox, oy, beam.cosVal, beam.sinVal, ((mConfig.highSensors >> i) & 1u) != 0);
+                if (hit.wall) {
+                    const float hx = ox + beam.cosVal * hit.distance;
+                    const float hy = oy + beam.sinVal * hit.distance;
+                    const bool sideWall = std::fabs(std::fabs(hx) - Field::FIELD_HALF_WALL) <
+                                          std::fabs(std::fabs(hy) - Field::FIELD_HALF_WALL);
+                    const float cosOffSquare = std::fabs(sideWall ? beam.cosVal : beam.sinVal);
+                    if (cosOffSquare < cosMaxWallAngle) status = SensorStatus::WallAngle;
                 }
             }
         }
-        if (!mValidSensors[i]) continue;
-
-        if (mCircleObstacles != nullptr) {
-            for (const auto& circle : *mCircleObstacles) {
-                if (intersectCircle(sx, sy, circle, mConfig.maxSensorRange, sCos, sSin) < mConfig.maxSensorRange) {
-                    mValidSensors[i] = false;
-                    break;
-                }
-            }
+        mSensorStatus[i] = status;
+        if (status == SensorStatus::Used) {
+            mValidSensors[i] = true;
+            used[usedCount++] = i;
         }
-        if (!mValidSensors[i]) continue;
+    }
+    mSensorsUsed = usedCount;
 
-        activeSensors += 1.0f;
+    // — Each reading's sigma —
+    float invSigmas[SENSOR_COUNT] = {};
+    const float countMult = (usedCount > 0) ? std::sqrt(static_cast<float>(usedCount) * mConfig.sensorCountScaling) : 1.0f;
+    for (int k = 0; k < usedCount; k++) {
+        const int i = used[k];
+        float sigma = mConfig.nearSigma;
+        if (mSensorReadingsMm[i] > RATED_MM) {
+            sigma = mSensorReadingsInch[i] * mConfig.farSigmaFraction * 32.0f /
+                    std::max(static_cast<float>(mSensorConfs[i]), 1.0f);
+        }
+        invSigmas[i] = 1.0f / std::max(sigma * countMult, 1e-3f);
     }
 
-    // Compute per-sensor sigma (measurement noise estimate)
-    float invSigmas[SENSOR_COUNT];      // reading ends at a field element
-    float wallInvSigmas[SENSOR_COUNT];  // reading ends at a wall
-    float sensorCountMult = (activeSensors > 0.0f) ? std::sqrt(activeSensors * mConfig.sensorCountScaling) : 1.0f;
-
-    for (int i = 0; i < SENSOR_COUNT; i++) {
-        if (!mValidSensors[i]) continue;
-
-        // Base sigma: close readings have fixed noise, far readings have proportional noise
-        float sigma = (mSensorReadingsMm[i] <= 200)
-            ? 0.787f   // ~20mm for close readings
-            : mSensorReadingsInch[i] * 0.05f;  // 5% of reading for far readings
-
-        // Confidence scaling for far readings
-        if (mSensorReadingsMm[i] > 200) {
-            float safeConf = std::max(static_cast<float>(mSensorConfs[i]), 1.0f);
-            sigma *= 32.0f / safeConf;
-        }
-
-        sigma *= sensorCountMult;
-        invSigmas[i] = 1.0f / sigma;
-
-        // A beam meeting a wall at a glancing angle reads less reliably. The
-        // walls are axis-aligned, so the angle off square follows from the
-        // heading; it says nothing about how the beam meets a field element.
-        float angleOffset = std::fmod(std::fabs(mRawEstimate.theta + mSensorMounts[i].theta), HALF_PI);
-        if (angleOffset > QUARTER_PI) {
-            angleOffset = HALF_PI - angleOffset;
-        }
-        wallInvSigmas[i] = invSigmas[i] / (1.0f + angleOffset * (2.0f / PI) * mConfig.wallAngleSigmaGain);
-    }
-
-    // Weight particles
+    // — Which particles can be the robot, and the box around them —
     auto& particles = *mParticles;
-    for (int i = 0; i < mConfig.particleCount; i++) {
-        float totalWeight = 1.0f;
+    const int n = mConfig.particleCount;
+    const Pose odom = mOdom.getPose();
+    const float bound = mConfig.particleBound;
+    const float maxD2 = mConfig.maxDistFromOdom * mConfig.maxDistFromOdom;
+    auto possible = [&](const Particle& p) {
+        const float dx = p.x - odom.x;
+        const float dy = p.y - odom.y;
+        return std::fabs(p.x) <= bound && std::fabs(p.y) <= bound &&
+               (mConfig.maxDistFromOdom <= 0.0f || dx * dx + dy * dy <= maxD2);
+    };
+    float bx0 = std::numeric_limits<float>::infinity(), bx1 = -bx0, by0 = bx0, by1 = -bx0;
+    int valid = 0;
+    for (int i = 0; i < n; i++) {
         auto& p = particles[i];
-
-        // Instant disqualification if outside field bounds
-        if (std::fabs(p.pose.x) > Field::FIELD_HALF_WALL ||
-            std::fabs(p.pose.y) > Field::FIELD_HALF_WALL) {
-            p.weight = 1e-35f;
+        if (!possible(p)) {
+            p.weight = IMPOSSIBLE_WEIGHT;
             continue;
         }
+        valid++;
+        bx0 = std::min(bx0, p.x);
+        bx1 = std::max(bx1, p.x);
+        by0 = std::min(by0, p.y);
+        by1 = std::max(by1, p.y);
+    }
+    mValidParticles = valid;
+    if (valid == 0 || usedCount == 0) return;
 
-        float pCos = FastTrig::cos(p.pose.theta);
-        float pSin = FastTrig::sin(p.pose.theta);
+    // — Per sensor, only the map pieces its beams can reach this update —
+    for (int k = 0; k < usedCount; k++) {
+        const int i = used[k];
+        const Beam& beam = beams[i];
+        buildCandidates(mCandidates[i], beam, ((mConfig.highSensors >> i) & 1u) != 0, bx0 + beam.offsetX,
+                        bx1 + beam.offsetX, by0 + beam.offsetY, by1 + beam.offsetY);
+    }
 
-        for (int j = 0; j < SENSOR_COUNT; j++) {
-            if (!mValidSensors[j]) continue;
-
-            // Sensor ray from particle position.
-            // Rotate the sensor mount offset by the PARTICLE's heading
-            // (each particle has a different orientation).
-            float sCos = pCos * mMountTrigs[j].cosVal - pSin * mMountTrigs[j].sinVal;
-            float sSin = pSin * mMountTrigs[j].cosVal + pCos * mMountTrigs[j].sinVal;
-
-            float sx = p.pose.x + (mSensorMounts[j].x * pCos - mSensorMounts[j].y * pSin);
-            float sy = p.pose.y + (mSensorMounts[j].x * pSin + mSensorMounts[j].y * pCos);
-
-            // What this particle expects the sensor to read. With nothing in
-            // range it expects maxSensorRange, which a valid reading is far
-            // from, so the particle gets the fault-tolerance weight below.
-            const RayHit hit = castRay(sx, sy, sCos, sSin, ((mConfig.highSensors >> j) & 1u) != 0);
-
-            // Compare expected vs actual distance using Gaussian LUT
-            float z = std::fabs(mSensorReadingsInch[j] - hit.distance) *
-                      (hit.wall ? wallInvSigmas[j] : invSigmas[j]);
-            int lutIdx = static_cast<int>(z * 256.0f);
-
-            if (lutIdx < GAUSSIAN_LUT_SIZE) {
-                totalWeight *= mGaussianLUT[lutIdx];
-            } else {
-                totalWeight *= mGaussianLUT[GAUSSIAN_LUT_SIZE - 1] * mConfig.faultTolerance;
-            }
+    // — Weigh: multiply each particle's weight by every reading's likelihood —
+    // Likelihood: a Gaussian in (reading - expected) / sigma, plus
+    // faultTolerance, so a reading nothing on the map explains (a robot in
+    // the beam) costs a bounded factor; but a reading longer than the wall a
+    // particle expects by more than longReadingThreshold gets only
+    // longReadingTolerance (scaled so a perfect match weighs the same).
+    const float longScale = (1.0f + mConfig.faultTolerance) / (1.0f + mConfig.longReadingTolerance);
+    for (int i = 0; i < n; i++) {
+        auto& p = particles[i];
+        if (!possible(p)) continue;  // weighted IMPOSSIBLE_WEIGHT above
+        float w = p.weight;
+        for (int k = 0; k < usedCount; k++) {
+            const int j = used[k];
+            const Beam& beam = beams[j];
+            const RayHit hit = castRayCulled(p.x + beam.offsetX, p.y + beam.offsetY, beam, mCandidates[j]);
+            const float diff = mSensorReadingsInch[j] - hit.distance;
+            const float gauss = likelihood(std::fabs(diff) * invSigmas[j]);
+            w *= (hit.wall && diff > mConfig.longReadingThreshold)
+                     ? (gauss + mConfig.longReadingTolerance) * longScale
+                     : gauss + mConfig.faultTolerance;
         }
-        p.weight = totalWeight;
+        p.weight = w;
+    }
+}
+
+bool MclTracking::normalizeUnlocked(float& nEff) {
+    auto& particles = *mParticles;
+    const int n = mConfig.particleCount;
+    double total = 0.0;
+    for (int i = 0; i < n; i++) total += particles[i].weight;
+
+    // Nothing explains the readings, or every particle is off the field or
+    // too far from odometry: start again around odometry
+    if (total < 1e-20) {
+        mCollapses++;
+        initParticlesAround(mOdom.getPose(), mConfig.collapseSpread);
+        nEff = 0.0f;
+        return false;
     }
 
-    // Normalize so the best particle has weight 1. Products of several small
-    // per-sensor likelihoods otherwise underflow float precision, and the
-    // squared weights in the N_eff estimate reach zero first. If NO particle
-    // explains the readings (sensors blocked by a robot, bad data), keep the
-    // particles as they are rather than acting on noise.
-    float maxWeight = 0.0f;
-    for (int i = 0; i < mConfig.particleCount; i++) {
-        maxWeight = std::max(maxWeight, particles[i].weight);
+    const double inv = 1.0 / total;
+    double sqrSum = 0.0;
+    for (int i = 0; i < n; i++) {
+        particles[i].weight = static_cast<float>(particles[i].weight * inv);
+        sqrSum += static_cast<double>(particles[i].weight) * particles[i].weight;
     }
-    if (maxWeight > 1e-30f) {
-        float inv = 1.0f / maxWeight;
-        for (int i = 0; i < mConfig.particleCount; i++) particles[i].weight *= inv;
-    } else {
-        for (int i = 0; i < mConfig.particleCount; i++) particles[i].weight = 1.0f;
-    }
+    nEff = (sqrSum > 0.0) ? static_cast<float>(1.0 / sqrSum) : 0.0f;
+    return true;
 }
 
 // ============================================================================
@@ -641,53 +699,32 @@ void MclTracking::resample() {
 void MclTracking::resampleUnlocked() {
     auto& particles = *mParticles;
     auto& newParticles = *mNewParticles;
+    const int n = mConfig.particleCount;
 
-    // Calculate total weight
     float totalWeight = 0.0f;
-    for (int i = 0; i < mConfig.particleCount; i++) {
-        totalWeight += particles[i].weight;
-    }
+    for (int i = 0; i < n; i++) totalWeight += particles[i].weight;
+    if (!(totalWeight > 0.0f)) return;
 
-    // Degenerate weights carry no information. Scattering the particles over
-    // the whole field here would drag odometry (via sync) toward mid-field;
-    // keep the current cloud and give every particle equal weight instead.
-    // (uniformReset() stays available for deliberate relocalization.)
-    if (totalWeight < 1e-20f) {
-        for (int i = 0; i < mConfig.particleCount; i++) particles[i].weight = 1.0f;
-        return;
-    }
-
-    float step = totalWeight / static_cast<float>(mConfig.particleCount);
-
-    // Random start in [0, step)
+    const float step = totalWeight / static_cast<float>(n);
     std::uniform_real_distribution<float> starter(0.0f, step);
     float currPos = starter(mGen);
-
     float cumWeight = particles[0].weight;
     int index = 0;
     mNoiseBase = static_cast<int>(mGen() & NOISE_MASK);
 
-    for (int m = 0; m < mConfig.particleCount; m++) {
-        // Walk to target position
-        while (index < mConfig.particleCount - 1 && currPos > cumWeight) {
+    for (int m = 0; m < n; m++) {
+        while (index < n - 1 && currPos > cumWeight) {
             index++;
             cumWeight += particles[index].weight;
         }
-
-        // Select and jitter
         Particle selected = particles[index];
         seekNoise(m);
-        selected.pose.x     += nextNoise() * mConfig.distResampleVariance;
-        selected.pose.y     += nextNoise() * mConfig.distResampleVariance;
-        selected.pose.theta  = wrapRad(selected.pose.theta +
-                                       nextNoise() * mConfig.thetaResampleVariance);
-        selected.weight = 1.0f;
-
+        selected.x += nextNoise() * mConfig.resampleJitter;
+        selected.y += nextNoise() * mConfig.resampleJitter;
+        selected.weight = 1.0f / static_cast<float>(n);
         newParticles[m] = selected;
         currPos += step;
     }
-
-    // Swap buffers
     std::swap(mParticles, mNewParticles);
 }
 
@@ -697,40 +734,24 @@ void MclTracking::resampleUnlocked() {
 
 std::pair<Pose, float> MclTracking::getEstimate() const {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    return estimateUnlocked();
+    auto estimate = estimateUnlocked();
+    estimate.first.theta = mOdom.getPose().theta;
+    return estimate;
 }
 
 std::pair<Pose, float> MclTracking::estimateUnlocked() const {
-    float xSum = 0.0f, ySum = 0.0f;
-    float sinSum = 0.0f, cosSum = 0.0f;
-    float totalWeight = 0.0f;
-    float weightSqrSum = 0.0f;
-
+    double xSum = 0.0, ySum = 0.0, total = 0.0, sqrSum = 0.0;
     const auto& particles = *mParticles;
     for (int i = 0; i < mConfig.particleCount; i++) {
         const auto& p = particles[i];
-        xSum += p.pose.x * p.weight;
-        ySum += p.pose.y * p.weight;
-        sinSum += FastTrig::sin(p.pose.theta) * p.weight;
-        cosSum += FastTrig::cos(p.pose.theta) * p.weight;
-        totalWeight += p.weight;
-        weightSqrSum += p.weight * p.weight;
+        xSum += static_cast<double>(p.x) * p.weight;
+        ySum += static_cast<double>(p.y) * p.weight;
+        total += p.weight;
+        sqrSum += static_cast<double>(p.weight) * p.weight;
     }
-
-    if (totalWeight < 1e-20f) {
-        return {mRawEstimate, 0.0f};
-    }
-
-    Pose estimate = {
-        xSum / totalWeight,
-        ySum / totalWeight,
-        std::atan2(sinSum, cosSum)
-    };
-
-    // N_eff = (sum of weights)^2 / sum of (weights^2)
-    float nEff = totalWeight * totalWeight / weightSqrSum;
-
-    return {estimate, nEff};
+    if (total < 1e-20 || sqrSum <= 0.0) return {mRawEstimate, 0.0f};
+    return {{static_cast<float>(xSum / total), static_cast<float>(ySum / total), mRawEstimate.theta},
+            static_cast<float>(total * total / sqrSum)};
 }
 
 // ============================================================================
@@ -739,85 +760,100 @@ std::pair<Pose, float> MclTracking::estimateUnlocked() const {
 
 Pose MclTracking::update() {
     std::lock_guard<pros::Mutex> lock(mMutex);
+    const std::uint64_t startUs = pros::micros();
+    float dtMs = mConfig.periodIdleMs;
+    std::uint32_t periodUs = 0;
+    if (mLastUpdateStartUs != 0) {
+        periodUs = static_cast<std::uint32_t>(startUs - mLastUpdateStartUs);
+        dtMs = static_cast<float>(periodUs) / 1000.0f;
+    }
+    mLastUpdateStartUs = startUs;
 
-    // Update sensor disable timers
+    // Sensor disable timers count real time
     for (int i = 0; i < SENSOR_COUNT; i++) {
         if (mDisableTimers[i] > 0.0f) {
-            mDisableTimers[i] -= mConfig.updatePeriodMs;
+            mDisableTimers[i] -= dtMs;
             mDisabledSensors[i] = (mDisableTimers[i] > 0.0f);
         }
     }
 
-    // predict() consumes the decomposed delta accumulated by the odometry
-    // task. It is purely physical (raw sensor deltas) — syncToOdometry()
-    // position corrections cannot contaminate it because it is computed from
-    // sensor differences, not from pose differences.
-    predictUnlocked();
-    updateWeightsUnlocked();
+    predictUnlocked(dtMs);
+    updateWeightsUnlocked(dtMs);
 
-    auto estimate = estimateUnlocked();
-
-    // Resample only when N_eff is too low AND robot has moved enough
-    float distSinceResample = distanceToPoint(mLastResamplePose, estimate.first.x, estimate.first.y);
-
-    bool shouldResample = false;
-    if (estimate.second < mConfig.resampleThreshold * 0.5f) {
-        shouldResample = true;
-    } else if (estimate.second < mConfig.resampleThreshold &&
-               distSinceResample > 5.0f &&
-               mLatestSpeed < 100.0f) {
-        shouldResample = true;
+    float nEff = 0.0f;
+    mLastSyncProp = 0.0f;
+    if (normalizeUnlocked(nEff)) {
+        const Pose estimate = estimateUnlocked().first;
+        // Resample when the weight has gathered on few particles: always below
+        // the critical threshold, otherwise only after moving a little and not
+        // too fast (turning on the spot would resample on the same readings)
+        const float moved = distanceToPoint(mLastResamplePose, estimate.x, estimate.y);
+        if (nEff < static_cast<float>(mConfig.criticalResampleThreshold) ||
+            (nEff < static_cast<float>(mConfig.resampleThreshold) && moved > mConfig.minResampleMove &&
+             mLatestSpeed < mConfig.maxResampleSpeed)) {
+            resampleUnlocked();
+            mLastResamplePose = estimate;
+            mResamples++;
+        }
+        mRawEstimate = {estimate.x, estimate.y, mRawEstimate.theta};
+        if (mConfig.autoSync) syncUnlocked();
     }
+    mLastNEff = nEff;
 
-    if (shouldResample) {
-        resampleUnlocked();
-        mLastResamplePose = estimate.first;
+    static constexpr int REGEN_COUNT = 3;  // pairs of fresh noise values
+    for (int i = 0; i < REGEN_COUNT; i++) regenerateNoise();
+
+    mUpdates++;
+    recordTiming(static_cast<std::uint32_t>(pros::micros() - startUs), periodUs);
+    return mRawEstimate;
+}
+
+void MclTracking::recordTiming(std::uint32_t computeUs, std::uint32_t periodUs) {
+    mComputeUs[mTimingCount % TIMING_WINDOW] = computeUs;
+    mTimingCount++;
+    if (periodUs > 0) {
+        mPeriodUs[mPeriodCount % TIMING_WINDOW] = periodUs;
+        mPeriodCount++;
     }
-
-    mRawEstimate = estimate.first;
-
-    // Sync to odometry (corrects mOdom's position). The motion delta used in
-    // predict() is raw sensor differences, unaffected by pose corrections, so
-    // the next iteration stays free of sync artifacts.
-    if (mConfig.autoSync) {
-        syncUnlocked();
-    }
-
-    // Regenerate noise pool entries
-    static constexpr int REGEN_COUNT = 3;
-    for (int i = 0; i < REGEN_COUNT; i++) {
-        regenerateNoise();
-    }
-
-    return estimate.first;
 }
 
 // ============================================================================
-// syncToOdometry() — smooth interpolation of MCL into odometry
+// Syncing odometry
 // ============================================================================
 
 void MclTracking::syncToOdometry() {
     std::lock_guard<pros::Mutex> lock(mMutex);
+    const bool syncing = mSyncing;
+    mSyncing = true;
     syncUnlocked();
+    mSyncing = syncing;
 }
 
 void MclTracking::syncUnlocked() {
-    Pose odomPose = mOdom.getPose();
+    if (!mSyncing) return;
+    // Close a fraction of the gap: more while driving, when odometry's own
+    // error grows fastest
+    const float prop = (mLatestSpeed > mConfig.drivingSpeed) ? mConfig.syncPropDriving : mConfig.syncPropIdle;
+    const Pose odomPose = mOdom.getPose();
+    // Applied as one atomic correction, so odometry motion integrated between
+    // the read above and the write is not lost. Heading is not synced: the
+    // IMU stays authoritative for orientation.
+    mOdom.translate(prop * (mRawEstimate.x - odomPose.x), prop * (mRawEstimate.y - odomPose.y));
+    mLastSyncProp = prop;
+}
 
-    // Lerp position, applied as an atomic correction so odometry motion
-    // integrated between the read above and the write is not lost.
-    float dx = mConfig.distSyncProp * (mRawEstimate.x - odomPose.x);
-    float dy = mConfig.distSyncProp * (mRawEstimate.y - odomPose.y);
-    mOdom.translate(dx, dy);
+void MclTracking::setSyncing(bool syncing) {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    mSyncing = syncing;
+}
 
-    // Heading is not synced: particles are clamped around the odometry
-    // heading, so pulling that heading toward the particles would feed back
-    // on itself. The IMU stays authoritative for orientation
-    // (Config::thetaSyncProp is therefore unused).
+bool MclTracking::isSyncing() const {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    return mSyncing;
 }
 
 // ============================================================================
-// Sensor enable/disable
+// Sensors
 // ============================================================================
 
 void MclTracking::setDistanceSensors(const std::array<pros::Distance*, SENSOR_COUNT>& sensors) {
@@ -832,10 +868,11 @@ void MclTracking::setDistanceSensors(const std::array<pros::Distance*, SENSOR_CO
 void MclTracking::setSensorMounts(const std::array<Pose, SENSOR_COUNT>& mounts) {
     std::lock_guard<pros::Mutex> lock(mMutex);
     mSensorMounts = mounts;
-    for (int i = 0; i < SENSOR_COUNT; i++) {
-        mMountTrigs[i] = {std::cos(mSensorMounts[i].theta),
-                          std::sin(mSensorMounts[i].theta)};
-    }
+}
+
+void MclTracking::setSensorCalibration(const std::array<SensorCalibration, SENSOR_COUNT>& calibration) {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    mCalibration = calibration;
 }
 
 void MclTracking::enableSensor(int index) {
@@ -860,12 +897,24 @@ void MclTracking::disableSensorFor(int index, float durationMs) {
 }
 
 // ============================================================================
-// Obstacle and drift management
+// The field
 // ============================================================================
 
 void MclTracking::setFieldMap(const FieldMap& map) {
     std::lock_guard<pros::Mutex> lock(mMutex);
     mFieldMap = map;
+}
+
+void MclTracking::setFieldGroup(int group, bool isPresent) {
+    if (group < 0 || group >= MAX_FIELD_GROUPS) return;
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    const std::uint64_t bit = std::uint64_t{1} << group;
+    mAbsentGroups = isPresent ? (mAbsentGroups & ~bit) : (mAbsentGroups | bit);
+}
+
+bool MclTracking::fieldGroupPresent(int group) const {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    return present(group);
 }
 
 std::pair<float, bool> MclTracking::expectedReading(const Pose& pose, int slot) const {
@@ -881,7 +930,7 @@ std::pair<float, bool> MclTracking::expectedReading(const Pose& pose, int slot) 
 }
 
 void MclTracking::setObstacles(const std::vector<LineObstacle>* lineObstacles,
-                                const std::vector<CircleObstacle>* circleObstacles) {
+                               const std::vector<CircleObstacle>* circleObstacles) {
     std::lock_guard<pros::Mutex> lock(mMutex);
     mLineObstacles = lineObstacles;
     mCircleObstacles = circleObstacles;
@@ -889,10 +938,8 @@ void MclTracking::setObstacles(const std::vector<LineObstacle>* lineObstacles,
 
 void MclTracking::setDrift(float verticalDrift, float horizontalDrift) {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    // Convert per-second drift to per-update drift
-    float updatesPerSec = 1000.0f / mConfig.updatePeriodMs;
-    mVertDrift = verticalDrift / updatesPerSec;
-    mHorizDrift = horizontalDrift / updatesPerSec;
+    mVertDriftPerSec = verticalDrift;
+    mHorizDriftPerSec = horizontalDrift;
 }
 
 // ============================================================================
@@ -905,15 +952,15 @@ std::pair<float, float> MclTracking::spread() const {
     const int n = mConfig.particleCount;
     double sumX = 0.0, sumY = 0.0;
     for (int i = 0; i < n; i++) {
-        sumX += particles[i].pose.x;
-        sumY += particles[i].pose.y;
+        sumX += particles[i].x;
+        sumY += particles[i].y;
     }
     const double meanX = sumX / n;
     const double meanY = sumY / n;
     double varX = 0.0, varY = 0.0;
     for (int i = 0; i < n; i++) {
-        varX += (particles[i].pose.x - meanX) * (particles[i].pose.x - meanX);
-        varY += (particles[i].pose.y - meanY) * (particles[i].pose.y - meanY);
+        varX += (particles[i].x - meanX) * (particles[i].x - meanX);
+        varY += (particles[i].y - meanY) * (particles[i].y - meanY);
     }
     return {static_cast<float>(std::sqrt(varX / n)), static_cast<float>(std::sqrt(varY / n))};
 }
@@ -921,6 +968,38 @@ std::pair<float, float> MclTracking::spread() const {
 Pose MclTracking::getRawEstimate() const {
     std::lock_guard<pros::Mutex> lock(mMutex);
     return mRawEstimate;
+}
+
+std::array<MclTracking::SensorStatus, MclTracking::SENSOR_COUNT> MclTracking::sensorStatus() const {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    return mSensorStatus;
+}
+
+MclTracking::Stats MclTracking::stats() const {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    Stats s;
+    s.updates = mUpdates;
+    s.nEff = mLastNEff;
+    s.validParticles = mValidParticles;
+    s.sensorsUsed = mSensorsUsed;
+    s.resamples = mResamples;
+    s.collapses = mCollapses;
+    s.syncProp = mLastSyncProp;
+
+    auto summarize = [](const std::array<std::uint32_t, TIMING_WINDOW>& ring, int count, float& median, float* p95,
+                        float& max) {
+        const int n = std::min(count, TIMING_WINDOW);
+        if (n == 0) return;
+        std::array<std::uint32_t, TIMING_WINDOW> v{};
+        std::copy(ring.begin(), ring.begin() + n, v.begin());
+        std::sort(v.begin(), v.begin() + n);
+        median = static_cast<float>(v[n / 2]) / 1000.0f;
+        if (p95 != nullptr) *p95 = static_cast<float>(v[(n - 1) * 95 / 100]) / 1000.0f;
+        max = static_cast<float>(v[n - 1]) / 1000.0f;
+    };
+    summarize(mComputeUs, mTimingCount, s.computeMedianMs, &s.computeP95Ms, s.computeMaxMs);
+    summarize(mPeriodUs, mPeriodCount, s.periodMedianMs, nullptr, s.periodMaxMs);
+    return s;
 }
 
 }  // namespace FBLIB

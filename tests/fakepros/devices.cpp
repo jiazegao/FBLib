@@ -336,6 +336,12 @@ std::int32_t Distance::get_confidence() {
     return s.connected ? s.confidence : PROS_ERR;
 }
 
+std::int32_t Distance::get_object_size() {
+    Guard g(deviceMutex());
+    const auto& s = fakepros::distance(mPort);
+    return s.connected ? s.objectSize : PROS_ERR;
+}
+
 // ---------------------------------------------------------------------------
 // Controller
 // ---------------------------------------------------------------------------

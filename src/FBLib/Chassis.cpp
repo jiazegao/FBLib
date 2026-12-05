@@ -221,10 +221,12 @@ Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
 {
     // Apply user-configured sensor mount offsets (robot-specific)
     mMcl.setSensorMounts(config.sensorMounts);
+    mMcl.setSensorCalibration(config.sensorCalibration);
 
     // Auto-configure RCL sensors from config arrays.
     // Null distance sensor entries are automatically disabled.
     mRcl.configureSensors(config.distanceSensors, config.sensorMounts);
+    mRcl.setSensorCalibration(config.sensorCalibration);
 
     // Start the persistent motion task (created once, reused for all motions)
     ensureMotionTask();

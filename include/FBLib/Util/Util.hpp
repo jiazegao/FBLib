@@ -31,6 +31,37 @@ constexpr float DEG_TO_RAD = M_PI / 180.0f;
 /// after a change — `pros make clean && pros make`.
 constexpr int MAX_DISTANCE_SENSORS = 8;
 
+/// One distance sensor's correction: true distance = reading x scale +
+/// offset (inches). V5 distance sensors are biased per sensor and either way:
+/// team 1239E measured fits of 0.931-1.026 x reading with offsets of -0.65 to
+/// +1.42" on one robot. fit() makes one from readings at known distances.
+struct SensorCalibration {
+    float scale{1.0f};
+    float offset{0.0f};  // inches
+
+    float apply(float readingIn) const { return readingIn * scale + offset; }
+
+    /// Least-squares line through {reading, true distance} pairs (inches).
+    /// Needs at least two distinct readings, and should have three or more
+    /// spread over the range the sensor is used at; otherwise returns the
+    /// identity.
+    template <typename Pairs>
+    static SensorCalibration fit(const Pairs& readingAndTrue) {
+        double n = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+        for (const auto& [reading, truth] : readingAndTrue) {
+            n += 1.0;
+            sx += reading;
+            sy += truth;
+            sxx += static_cast<double>(reading) * reading;
+            sxy += static_cast<double>(reading) * truth;
+        }
+        const double den = n * sxx - sx * sx;
+        if (n < 2.0 || den <= 1e-9 * n * sxx) return {};
+        const double scale = (n * sxy - sx * sy) / den;
+        return {static_cast<float>(scale), static_cast<float>((sy - scale * sx) / n)};
+    }
+};
+
 // ============================================================================
 // Pose — 2D position + heading
 // ============================================================================
