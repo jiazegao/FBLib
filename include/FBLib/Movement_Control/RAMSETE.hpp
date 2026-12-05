@@ -96,6 +96,7 @@ private:
     SettlePhase mPhase{SettlePhase::Turn};
     bool mSettleBackwards{false}; // Aim/Drive: backing onto the end point
     float mSettleHeading{0.0f};   // Drive: the heading it was aimed with
+    bool mRestartProgress{false}; // a settle phase began: tell Chassis (MotionOutput)
 };
 
 }  // namespace FBLIB

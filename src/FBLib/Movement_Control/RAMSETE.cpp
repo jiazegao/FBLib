@@ -163,6 +163,7 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
         // left to track (its gain fades with the reference speed), so settle
         // on the final pose instead of rolling through it.
         mSettling = true;
+        mRestartProgress = true;  // the settle counts turning, which tracking didn't
         const float offAxis = angleDiffRad(pose.theta, std::atan2(end.y - pose.y, end.x - pose.x));
         mPhase = SettlePhase::Turn;
         if (distToEnd > mParams.targetTolerance &&
@@ -244,6 +245,7 @@ constexpr float SETTLE_AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
 void RamseteMotion::startAim(float along, const MotionContext& ctx) {
     mPhase = SettlePhase::Aim;
     mSettleBackwards = along < 0.0f;  // past the end: back onto it instead of turning around
+    mRestartProgress = true;          // the turns there and back are new work
     ctx.angularPID.reset();
 }
 
@@ -303,6 +305,8 @@ MotionOutput RamseteMotion::settle(const Pose& pose, float dt, const MotionConte
     MotionOutput out = mixDrive(clamp(lateral, -mParams.maxSpeed, mParams.maxSpeed),
                                 clamp(angular, -mParams.maxSpeed, mParams.maxSpeed), mParams.maxSpeed);
     out.remaining = remaining;
+    out.restartProgress = mRestartProgress;
+    mRestartProgress = false;
     return out;
 }
 

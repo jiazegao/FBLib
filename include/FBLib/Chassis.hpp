@@ -339,11 +339,14 @@ public:
     /// along a wall: it can only drive along it.
     MotionResult backOffFromWall(float distance = 2.0f, float timeout = 1000.0f);
 
-    /// For a route that may run long: at `atMs` on the autonomous clock,
-    /// refuse new motions for `refuseMs` (until autonomous is surely over),
-    /// stop the running one, and backOffFromWall(distance). Arm it after
-    /// startAutonClock(); finishing earlier is still the route's own job.
-    void finishOffWallAt(uint32_t atMs, float distance = 2.0f, uint32_t refuseMs = 3000);
+    /// For a route that may run long: at `atMs` on the autonomous clock, if
+    /// the robot's centre is within `onlyWithin` inches of a wall (so it may
+    /// be touching it), refuse new motions for `refuseMs` (until autonomous
+    /// is surely over), stop the running one, and backOffFromWall(distance).
+    /// Farther from the walls it does nothing. Arm it after startAutonClock();
+    /// finishing earlier is still the route's own job.
+    void finishOffWallAt(uint32_t atMs, float distance = 2.0f, float onlyWithin = 10.0f,
+                         uint32_t refuseMs = 3000);
     void disarmFinish();
 
     // ========================================================================
@@ -427,6 +430,8 @@ private:
                                bool evenIfRefusing = false);
     /// backOffFromWall()'s motion, from the current pose
     std::unique_ptr<Motion> backOffMotion(float distance);
+    /// The robot centre's distance to the nearest wall (by odometry)
+    float wallClearance() const;
     void runFinishTask();
     void runMotionTask();
     MotionResult executeMotion(MotionRequest& req);
@@ -513,6 +518,7 @@ private:
     std::atomic<bool> mFinishArmed{false};
     std::atomic<uint32_t> mFinishAtMs{0};
     std::atomic<float> mFinishDistance{2.0f};
+    std::atomic<float> mFinishOnlyWithin{10.0f};
     std::atomic<uint32_t> mFinishRefuseMs{3000};
     std::atomic<bool> mFinishTaskShouldStop{false};
     pros::Task* mFinishTask{nullptr};

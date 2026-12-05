@@ -219,3 +219,19 @@ TEST(Drive_FinishOffWallStopsALateRoute) {
     r.chassis.startAutonClock();
     CHECK(r.chassis.moveDistance(-2.0f, 1000).exit != MotionExit::Cancelled);
 }
+
+// Away from the walls the deadline does nothing: the route carries on (it
+// may be scoring in the middle of the field).
+TEST(Drive_FinishOffWallLeavesARobotAwayFromTheWalls) {
+    RobotOptions o;
+    o.drive.walls = true;
+    o.start = {0.0f, 0.0f, 0.0f};
+    TestRobot r(o);
+    r.chassis.startAutonClock();
+    r.chassis.finishOffWallAt(300, 2.0f);
+    const MotionResult res = r.chassis.moveDistance(24.0f, 3000);
+    fbtest::note(fbtest::format("%s after %.0f ms at x = %.2f", toString(res.exit), res.durationMs, r.world.pose().x));
+    CHECK(res.exit == MotionExit::Settled);
+    CHECK_NEAR(r.world.pose().x, 24.0f, 1.0f);
+    CHECK(r.chassis.moveDistance(-4.0f, 1000).exit != MotionExit::Cancelled);
+}

@@ -74,6 +74,9 @@ struct MotionOutput {
     float remaining{-1.0f}; // wheel travel still needed (inches); Chassis ends a
                             // motion that stops making progress on this number.
                             // Negative = not reported (no stall exit).
+    bool restartProgress{false};  // `remaining` is measured afresh from this tick (the
+                            // motion entered a new phase, with work it didn't count
+                            // before): the stall and "Stopped" exits start over
     float distanceError{std::numeric_limits<float>::quiet_NaN()};  // inches from the target
                             // position, >= 0 (NaN: the motion has no position target)
     float headingError{std::numeric_limits<float>::quiet_NaN()};   // degrees from the target

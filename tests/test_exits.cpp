@@ -318,6 +318,41 @@ TEST(Exit_CustomMotions) {
     CHECK(hold.exit == MotionExit::Settled);
 }
 
+// A motion entering a new phase with more work than it counted before (a
+// RAMSETE settle that has to aim, drive and turn back) says so with
+// restartProgress: the stall exit measures progress from there instead of
+// against the old phase's best.
+TEST(Exit_RestartProgressForANewPhase) {
+    // Phase 1: 0.3 s, remaining 5 -> 1. Phase 2: 1.5 s of slow, steady
+    // progress from 10 to 0 (always above phase 1's best until the end).
+    struct TwoPhases : Motion {
+        bool restart = true;
+        float t = 0.0f;
+        MotionOutput update(const Pose&, float dt, const MotionContext&) override {
+            t += dt;
+            MotionOutput out;
+            out.left = out.right = 30;  // keep moving: no settle or "Stopped" exits
+            if (t < 0.3f) {
+                out.remaining = 5.0f - 4.0f * t / 0.3f;
+            } else {
+                out.restartProgress = restart && t - dt < 0.3f;
+                out.remaining = 10.0f * (1.0f - (t - 0.3f) / 1.5f);
+                out.done = t >= 1.8f;
+            }
+            return out;
+        }
+    };
+    for (bool restart : {true, false}) {
+        TestRobot r;
+        auto motion = std::make_unique<TwoPhases>();
+        motion->restart = restart;
+        const MotionResult res = r.chassis.runMotion(std::move(motion));
+        fbtest::note(fbtest::format("restartProgress %d: %s after %.0f ms", restart, toString(res.exit),
+                                    res.durationMs));
+        CHECK(res.exit == (restart ? MotionExit::Finished : MotionExit::Stalled));
+    }
+}
+
 // moveToPoint holds the heading it locked onto, so a knock near the end
 // doesn't send it off sideways (the README always said it did).
 TEST(Exit_MoveToPointHoldsLockedHeading) {

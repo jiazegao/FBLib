@@ -601,6 +601,13 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         // Odometry freshness comes from the background odometry task.
         Pose pose = simulate ? simulatedPose() : mOdom.getPose();
         MotionOutput out = req.motion->update(pose, dt, ctx);
+        if (out.restartProgress) {
+            // A new phase: progress counts from here, not against the old phase's best
+            bestRemaining = std::numeric_limits<float>::infinity();
+            lastProgressMs = elapsedMs;
+            nearSinceMs = -1.0f;
+            nearBest = std::numeric_limits<float>::infinity();
+        }
 
         if (simulate) {
             stepSimulation(out.brakeLeft ? 0.0f : out.left, out.brakeRight ? 0.0f : out.right, MOTION_PERIOD_S);
@@ -849,10 +856,17 @@ MotionResult Chassis::backOffFromWall(float distance, float timeout) {
     return enqueueMotion(backOffMotion(distance), timeout, false);
 }
 
-void Chassis::finishOffWallAt(uint32_t atMs, float distance, uint32_t refuseMs) {
+float Chassis::wallClearance() const {
+    const Pose p = mOdom.getPose();
+    const float half = Field::FIELD_HALF_WALL;
+    return std::min({half - p.x, p.x + half, half - p.y, p.y + half});
+}
+
+void Chassis::finishOffWallAt(uint32_t atMs, float distance, float onlyWithin, uint32_t refuseMs) {
     if (previewing()) return;  // a preview only simulates the route
     mFinishAtMs = atMs;
     mFinishDistance = distance;
+    mFinishOnlyWithin = onlyWithin;
     mFinishRefuseMs = std::max<uint32_t>(refuseMs, 1);
     mFinishArmed = true;
     if (mFinishTask == nullptr) {
@@ -869,11 +883,13 @@ void Chassis::runFinishTask() {
     while (!mFinishTaskShouldStop) {
         if (mFinishArmed && mAutonClockStarted && autonElapsedMs() >= mFinishAtMs.load()) {
             mFinishArmed = false;
-            // Refuse the route's motions first, then stop the running one (see
-            // enqueueMotion), then back off past both
-            mRefuseUntilMs = std::max<uint32_t>(pros::millis() + mFinishRefuseMs.load(), 1);
-            cancelMotion();
-            enqueueMotion(backOffMotion(mFinishDistance.load()), 1000.0f, false, true);
+            if (wallClearance() < mFinishOnlyWithin.load()) {  // it may be touching a wall
+                // Refuse the route's motions first, then stop the running one
+                // (see enqueueMotion), then back off past both
+                mRefuseUntilMs = std::max<uint32_t>(pros::millis() + mFinishRefuseMs.load(), 1);
+                cancelMotion();
+                enqueueMotion(backOffMotion(mFinishDistance.load()), 1000.0f, false, true);
+            }
         }
         pros::delay(5);
     }
