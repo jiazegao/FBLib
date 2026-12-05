@@ -1,6 +1,7 @@
 #include "robot/mechanisms.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <mutex>
 
@@ -13,131 +14,113 @@ namespace {
 
 constexpr uint32_t LOOP_MS = 20;
 
-// Effector homing: wait, then drive into the hard stop and call that 0
-constexpr uint32_t HOME_SETTLE_MS = 200;
-constexpr uint32_t HOME_DRIVE_MS = 1000;
-
 // Holding the lift never pulls it down harder than this error asks for, so
 // lowering is gentle (motor degrees)
 constexpr float LIFT_MAX_DOWN_ERROR = -60.0f;
 
-// scoreCup: the lift counts as down within this of the drop height (motor
-// degrees). If the cup or base stops it short, release anyway after the timeout.
-constexpr float SCORE_DROP_MARGIN = 100.0f;
-constexpr uint32_t SCORE_DROP_TIMEOUT_MS = 1500;
-constexpr uint32_t SCORE_RELEASE_MS = 100;
+// Lift reset: full speed down until it stalls (not before 200 ms), or 1.5 s
+constexpr uint32_t RESET_GRACE_MS = 200;
+constexpr uint32_t RESET_TIMEOUT_MS = 1500;
+constexpr float RESET_STALL_RPM = 5.0f;
 
-constexpr int EFFECTOR_HOLD_POWER = 50;
-constexpr int EFFECTOR_OUTTAKE_RPM = 140;
+constexpr uint32_t CLAW_HOME_MS = 500;
 
-// Converted from the LemLib PIDs (kP 1.2, kD 0.5 per 20 ms tick): FBLib's
-// derivative is per second. Errors are in motor degrees.
-FBLIB::PID effectorPID(1.2f, 0.0f, 0.01f);
-FBLIB::PID liftPID(1.2f, 0.0f, 0.01f);
+// Converted from the LemLib PID (kP 1.2, kD 0.5 per 20 ms tick; 1.5 and 1.5
+// with both lift motors): FBLib's derivative is per second. Errors are in
+// motor degrees.
+constexpr FBLIB::PIDGains LIFT_GAINS{1.2f, 0.0f, 0.01f};
+constexpr FBLIB::PIDGains LIFT_GAINS_TWO_MOTORS{1.5f, 0.0f, 0.03f};
+FBLIB::PID liftPID(LIFT_GAINS.kP, LIFT_GAINS.kI, LIFT_GAINS.kD);
 
-enum class Homing { OFF, SETTLE, DRIVE };
-enum class IntakeEnd { STOP, RAISE_EFFECTOR };
-enum class Score { OFF, DROPPING, RELEASING };
+enum class Reset { OFF, RUNNING };
 
 // Shared with the mechanism task. Callers only touch it briefly under the
 // mutex: a competition task stopped mid-call must not leave it locked.
 pros::Mutex stateMutex;
 struct State {
-    float effectorTarget = 0.0f;  // effector degrees
-    Homing homing = Homing::OFF;
-    uint32_t homingStart = 0;
-
-    float liftTarget = 0.0f;      // inches
+    float liftTarget = 0.0f;  // motor degrees
+    float liftMaxSpeed = 127.0f;
     bool liftHold = false;
     bool liftHoldEngaged = false;
 
-    bool intakeMacro = false;     // timed effector-intake outtake
-    uint32_t intakeMacroEnd = 0;
-    IntakeEnd intakeMacroThen = IntakeEnd::STOP;
+    Reset reset = Reset::OFF;
+    uint32_t resetStart = 0;
+    bool resetAbort = false;
 
-    Score score = Score::OFF;     // scoreCup
-    float scoreDrop = 0.0f, scoreRaise = 0.0f;
-    uint32_t scoreStepStart = 0;
+    bool clawHomed = true;
+    uint32_t clawHomeStart = 0;
+
+    bool listening = false;  // clawListen
+    float listenX = 0.0f, listenY = 0.0f, listenDistance = 0.0f;
+    uint32_t listenEnd = 0;
+    int listenVelocity = 127;
 } state;
 
 pros::Task* mechanismTask = nullptr;
 
 bool previewing() { return chassis.isDryRun(); }
 
-int clampPower(float value) {
-    return static_cast<int>(std::clamp(value, -127.0f, 127.0f));
-}
+float liftPosition() { return static_cast<float>(liftMotors.get_position()); }
 
 // ---- Mechanism task (caller holds stateMutex) ----
 
-void stepEffector(uint32_t now, float dt) {
-    switch (state.homing) {
-    case Homing::SETTLE:
-        effectorRotateMotor.move(0);
-        if (now - state.homingStart >= HOME_SETTLE_MS) {
-            state.homing = Homing::DRIVE;
-            state.homingStart = now;
-        }
+void stepLiftReset(uint32_t now) {
+    if (state.reset != Reset::RUNNING) return;
+    const uint32_t elapsed = now - state.resetStart;
+    const bool stalled = elapsed >= RESET_GRACE_MS && std::fabs(liftMotors.get_actual_velocity()) <= RESET_STALL_RPM;
+    if (!state.resetAbort && !stalled && elapsed < RESET_TIMEOUT_MS) {
+        liftMotors.move(-127);
         return;
-    case Homing::DRIVE:
-        effectorRotateMotor.move(-127);
-        if (now - state.homingStart >= HOME_DRIVE_MS) {
-            effectorRotateMotor.set_zero_position(0.0);
-            effectorRotateMotor.move(0);
-            effectorPID.reset();
-            state.homing = Homing::OFF;
-        }
-        return;
-    case Homing::OFF:
-        break;
     }
-    const float error = state.effectorTarget * EFFECTOR_GEAR_RATIO -
-                        static_cast<float>(effectorRotateMotor.get_position());
-    effectorRotateMotor.move(clampPower(effectorPID.update(error, dt)));
+    if (!state.resetAbort) {
+        // Only call it the bottom if it got there
+        liftMotors.brake();
+        liftMotors.tare_position_all();
+    }
+    state.reset = Reset::OFF;
+    state.liftHoldEngaged = false;  // the hold takes over afresh
 }
 
-void stepLift(float dt) {
-    if (!state.liftHold) {
+void stepLiftHold(float dt) {
+    if (!state.liftHold || state.reset == Reset::RUNNING) {
         state.liftHoldEngaged = false;
         return;
     }
+    const float position = liftPosition();
+    const float error = std::max(state.liftTarget - position, LIFT_MAX_DOWN_ERROR);
     if (!state.liftHoldEngaged) {
-        liftPID.reset();
+        liftPID.reset();  // just took over: no derivative kick from an old error
         state.liftHoldEngaged = true;
     }
-    float error = state.liftTarget * LIFT_GEAR_RATIO - static_cast<float>(liftMotors.get_position());
-    error = std::max(error, LIFT_MAX_DOWN_ERROR);
-    liftMotors.move(clampPower(liftPID.update(error, dt)));
+    float output = liftPID.update(error, dt);
+    if (output > 0.0f && position >= LIFT_MAX_DEG) output = 0.0f;  // hard stop
+    output = std::clamp(output, -state.liftMaxSpeed, state.liftMaxSpeed);
+    if (std::fabs(output) > 1.0f) {
+        liftMotors.move(static_cast<int>(output));
+    } else {
+        liftMotors.brake();
+    }
 }
 
-void stepMacros(uint32_t now) {
-    if (state.intakeMacro && static_cast<int32_t>(now - state.intakeMacroEnd) >= 0) {
-        state.intakeMacro = false;
-        if (state.intakeMacroThen == IntakeEnd::RAISE_EFFECTOR) {
-            state.effectorTarget = EFFECTOR_ANGLES[HIGH_ANGLE];  // intake keeps reversing
+void stepClaw(uint32_t now) {
+    if (!state.clawHomed) {
+        if (now - state.clawHomeStart < CLAW_HOME_MS) {
+            clawGrippersMotor.move(-127);
         } else {
-            effectorIntakeMotor.move(0);
+            clawGrippersMotor.brake();
+            clawGrippersMotor.set_zero_position(0.0);
+            state.clawHomed = true;
         }
     }
-
-    switch (state.score) {
-    case Score::DROPPING: {
-        const bool down = liftMotors.get_position() <= state.scoreDrop * LIFT_GEAR_RATIO + SCORE_DROP_MARGIN;
-        if (down || now - state.scoreStepStart >= SCORE_DROP_TIMEOUT_MS) {
-            effectorIntakeMotor.move_velocity(-EFFECTOR_OUTTAKE_RPM);  // release the cup
-            state.score = Score::RELEASING;
-            state.scoreStepStart = now;
+    if (state.listening) {
+        if (static_cast<int32_t>(now - state.listenEnd) >= 0) {
+            state.listening = false;
+        } else if (state.clawHomed) {
+            const FBLIB::Pose p = chassis.getPose();
+            if (std::hypot(p.x - state.listenX, p.y - state.listenY) < state.listenDistance) {
+                clawGrippersMotor.move_absolute(0.0, state.listenVelocity);
+            }
         }
-        break;
-    }
-    case Score::RELEASING:
-        if (now - state.scoreStepStart >= SCORE_RELEASE_MS) {
-            state.liftTarget = state.scoreRaise;
-            state.score = Score::OFF;
-        }
-        break;
-    case Score::OFF:
-        break;
     }
 }
 
@@ -149,37 +132,35 @@ void mechanismLoop() {
         last = now;
         {
             std::lock_guard<pros::Mutex> lock(stateMutex);
-            stepEffector(now, dt);
-            stepLift(dt);
-            stepMacros(now);
+            stepLiftReset(now);
+            stepLiftHold(dt);
+            stepClaw(now);
         }
         pros::delay(LOOP_MS);
     }
 }
 
-void startIntakeMacro(uint32_t ms, IntakeEnd then) {
-    if (previewing()) return;
-    effectorIntakeMotor.move_velocity(-EFFECTOR_OUTTAKE_RPM);
+bool clawHomed() {
     std::lock_guard<pros::Mutex> lock(stateMutex);
-    state.intakeMacro = true;
-    state.intakeMacroEnd = pros::millis() + ms;
-    state.intakeMacroThen = then;
+    return state.clawHomed;
 }
 
 }  // namespace
 
 void initMechanisms() {
     if (mechanismTask != nullptr) return;
-    effectorRotateMotor.set_encoder_units(pros::MotorEncoderUnits::degrees);
     // The _all versions: the plain MotorGroup setters only change the first motor
     liftMotors.set_encoder_units_all(pros::MotorEncoderUnits::degrees);
     liftMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
     liftMotors.set_zero_position_all(0.0);
+    clawGrippersMotor.set_encoder_units(pros::MotorEncoderUnits::degrees);
+    // Both lift motors (skills) can take stiffer gains
+    if (liftMotor20.is_installed()) liftPID.setGains(LIFT_GAINS_TWO_MOTORS);
     mechanismTask = new pros::Task([] { mechanismLoop(); }, TASK_PRIORITY_DEFAULT,
                                    TASK_STACK_DEPTH_DEFAULT, "mechanisms");
 }
 
-// ---- Intakes ----
+// ---- Front intake ----
 
 void startFrontIntake(int power) {
     if (!previewing()) frontIntakeMotor.move(power);
@@ -188,104 +169,130 @@ void reverseFrontIntake(int power) {
     if (!previewing()) frontIntakeMotor.move(-power);
 }
 void stopFrontIntake() {
-    if (!previewing()) frontIntakeMotor.move(0);
-}
-void startEffectorIntake(int rpm) {
-    if (!previewing()) effectorIntakeMotor.move_velocity(rpm);
-}
-void reverseEffectorIntake(int rpm) {
-    if (!previewing()) effectorIntakeMotor.move_velocity(-rpm);
-}
-void holdEffectorIntake() {
-    if (!previewing()) effectorIntakeMotor.move(EFFECTOR_HOLD_POWER);
-}
-void stopEffectorIntake() {
-    if (!previewing()) effectorIntakeMotor.move(0);
+    if (!previewing()) frontIntakeMotor.brake();
 }
 
-// ---- End effector ----
+// ---- Claw ----
 
-void setEffector(EffectorAngle angle) {
-    setEffector(EFFECTOR_ANGLES[angle]);
+void startClawIntake(int rpm) {
+    if (!previewing()) clawIntakeMotor.move_velocity(rpm);
 }
-void setEffector(float degrees) {
+void reverseClawIntake(int rpm) {
+    if (!previewing()) clawIntakeMotor.move_velocity(-rpm);
+}
+void stopClawIntake() {
+    if (!previewing()) clawIntakeMotor.brake();
+}
+void openClaw(float degrees, int velocity) {
+    if (previewing() || !clawHomed()) return;
+    clawGrippersMotor.move_absolute(degrees, velocity);
+}
+void closeClaw(int velocity) {
+    if (previewing() || !clawHomed()) return;
+    clawGrippersMotor.move_absolute(0.0, velocity);
+}
+void stopClaw() {
+    if (previewing() || !clawHomed()) return;
+    clawGrippersMotor.brake();
+}
+void hardResetClaw() {
     if (previewing()) return;
     std::lock_guard<pros::Mutex> lock(stateMutex);
-    state.effectorTarget = degrees;
+    state.clawHomed = false;
+    state.clawHomeStart = pros::millis();
 }
-void resetEffector() {
-    setEffector(0.0f);
+void setClawPosition(float degrees) {
+    if (!previewing()) clawGrippersMotor.set_zero_position(degrees);
 }
-void homeEffector() {
+void clawListen(float x, float y, float distance, uint32_t timeoutMs, int velocity) {
     if (previewing()) return;
     std::lock_guard<pros::Mutex> lock(stateMutex);
-    state.effectorTarget = 0.0f;
-    state.homing = Homing::SETTLE;
-    state.homingStart = pros::millis();
-}
-float effectorDegrees() {
-    return static_cast<float>(effectorRotateMotor.get_position()) / EFFECTOR_GEAR_RATIO;
+    state.listening = true;
+    state.listenX = x;
+    state.listenY = y;
+    state.listenDistance = distance;
+    state.listenEnd = pros::millis() + timeoutMs;
+    state.listenVelocity = velocity;
 }
 
 // ---- Lift ----
 
-void setLift(LiftHeight height) {
-    setLift(LIFT_HEIGHTS[height]);
+void setLift(LiftHeight height, float maxSpeed) {
+    setLift(LIFT_HEIGHTS[height], maxSpeed);
 }
-void setLift(float inches) {
+void setLift(float degrees, float maxSpeed) {
     if (previewing()) return;
     std::lock_guard<pros::Mutex> lock(stateMutex);
-    state.liftTarget = inches;
-}
-void resetLift() {
-    setLift(0.0f);
+    state.liftTarget = std::min(degrees, LIFT_MAX_DEG);
+    state.liftMaxSpeed = std::clamp(maxSpeed, 0.0f, 127.0f);
 }
 void setLiftHold(bool hold) {
     if (previewing()) return;
     std::lock_guard<pros::Mutex> lock(stateMutex);
     state.liftHold = hold;
 }
-void driveLift(int power) {
+void resetLift() {
+    if (previewing()) return;
+    std::lock_guard<pros::Mutex> lock(stateMutex);
+    state.liftTarget = 0.0f;
+    if (state.reset == Reset::RUNNING) return;  // already going down
+    state.reset = Reset::RUNNING;
+    state.resetStart = pros::millis();
+    state.resetAbort = false;
+}
+bool isLiftResetting() {
+    std::lock_guard<pros::Mutex> lock(stateMutex);
+    return state.reset == Reset::RUNNING;
+}
+void abortLiftReset() {
+    if (previewing()) return;
+    std::lock_guard<pros::Mutex> lock(stateMutex);
+    if (state.reset == Reset::RUNNING) state.resetAbort = true;
+}
+void raiseLift(int power) {
     if (previewing()) return;
     {
         std::lock_guard<pros::Mutex> lock(stateMutex);
         state.liftHold = false;
     }
-    liftMotors.move(power);
+    if (liftPosition() >= LIFT_MAX_DEG) {
+        liftMotors.brake();  // hard stop: hold instead of driving up
+    } else {
+        liftMotors.move(power);
+    }
 }
-float liftInches() {
-    return static_cast<float>(liftMotors.get_position()) / LIFT_GEAR_RATIO;
-}
-
-// ---- Macros ----
-
-void scoreCup(float dropHeight, float raiseHeight) {
+void lowerLift(int power) {
     if (previewing()) return;
+    {
+        std::lock_guard<pros::Mutex> lock(stateMutex);
+        state.liftHold = false;
+    }
+    liftMotors.move(-power);
+}
+void stopLift() {
+    if (!previewing()) liftMotors.brake();
+}
+float liftDegrees() {
+    return liftPosition();
+}
+void holdLiftHere() {
+    if (previewing()) return;
+    const float here = liftPosition();
     std::lock_guard<pros::Mutex> lock(stateMutex);
-    state.liftTarget = dropHeight;
+    state.liftTarget = std::min(here, LIFT_MAX_DEG);
+    state.liftMaxSpeed = 127.0f;
     state.liftHold = true;
-    state.score = Score::DROPPING;
-    state.scoreDrop = dropHeight;
-    state.scoreRaise = raiseHeight;
-    state.scoreStepStart = pros::millis();
 }
-void scorePin() {
-    startIntakeMacro(400, IntakeEnd::STOP);
+
+// ---- Wedge ----
+
+void toggleWedge() {
+    if (!previewing()) wedge.toggle();
 }
-void effectorToggle() {
-    startIntakeMacro(800, IntakeEnd::STOP);
-}
-void releaseAndRaiseEffector() {
-    startIntakeMacro(300, IntakeEnd::RAISE_EFFECTOR);
-}
-bool effectorIntakeBusy() {
-    std::lock_guard<pros::Mutex> lock(stateMutex);
-    return state.intakeMacro;
-}
+
 void cancelMacros() {
     std::lock_guard<pros::Mutex> lock(stateMutex);
-    state.intakeMacro = false;
-    state.score = Score::OFF;
+    state.listening = false;
 }
 
 }  // namespace robot

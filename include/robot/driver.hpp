@@ -1,26 +1,28 @@
 #pragma once
 
 // ============================================================================
-// Driver control
+// Driver control (1239E's six-bar button map)
 // ============================================================================
 //
 // Sticks: tank drive (left Y = left side, right Y = right side).
-//   L1      release the cup (outtake 300 ms), then swing the effector up
-//   R1      hold: effector square, cup held, lift up once the effector is
-//           clear; above 27.5" the effector tips to the toggle angle
-//   R2      hold: lift down, cup held; below 27.5" the effector squares again
-//           (on release of R1/R2 the lift holds that height)
-//   L2      hold: pick up — lift and effector down, both intakes in
-//   B       hold: both intakes out
-//   Down    hold: toggle — effector to the toggle angle, effector intake out
-//   Y       hold: effector to the pin angle
+//   R1 / R2   hold: lift up / down by hand; on release the lift holds that
+//             height. Either one stops a lift reset in progress.
+//   UP        lift to the toggle height (TOGGLE_STACK)
+//   UP + X    emergency: re-home the claw and reset the lift to the bottom
+//   DOWN      toggle the wedge
+//   L2        hold: pick up — lift reset (once per press), claw closed, both
+//             intakes in; on release the claw rollers keep pulling at 50 rpm
+//   L1        hold: claw open, rollers out
+//   B         hold: claw open, front intake out, rollers stopped
+//   RIGHT     hold: claw open, front intake in, rollers in at 50 rpm
+//   Y         hold: claw wide open
 // ============================================================================
 
 namespace robot {
 
 /// Call once at the start of opcontrol(). Stops whatever autonomous left
-/// running: a motion would lock out the sticks, and a scoring macro would
-/// move the lift by itself.
+/// running (a motion would lock out the sticks), re-homes the claw and
+/// resets the lift to the bottom.
 void startDriverControl();
 
 /// One step of driver control. Call every 20 ms from opcontrol().

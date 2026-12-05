@@ -10,8 +10,8 @@
 
 namespace robot {
 
-/// Give MCL the season's field map and RCL the goal bases that block wall
-/// readings. Call once from initialize().
+/// Give MCL the season's field map and RCL the goal bases and loaders that
+/// block wall readings. Call once from initialize().
 void initLocalization();
 
 /// Route start: set the starting pose, correct one coordinate from the wall
@@ -23,15 +23,25 @@ void startLocalization(const FBLIB::Pose& start,
                        const std::vector<FBLIB::MclTracking::LineObstacle>* mclObstacles,
                        int wallSensor);
 
-/// Call at the start of autonomous(), before the route: brakes on hold, the
-/// lift holding its target, and the effector homing (~1.2 s, while the route
-/// starts driving).
+/// Call at the start of autonomous(), before the route: the autonomous clock,
+/// brakes on hold, the lift holding its target, the claw's starting position,
+/// the field's movable elements back where they start, and the win-point
+/// safety (backing off a wall the robot may be touching at 14.7 s).
 void startAutonomous();
 
-// ---- Routes ----
+/// Tell MCL what has changed on the field: an alliance base (0-3, see
+/// ALLIANCE_BASE_GROUP) blocks the beams once something is scored on it,
+/// and a pin or cup (0-11, see PIN_GROUP) no longer does once taken
+void setAllianceBaseScored(int index, bool scored);
+void setPinTaken(int index, bool taken);
 
-/// Left side: toggle twice, score a cup and a pin on the neutral base at
-/// (47.5, -23.5), grab another cup and score it there too.
-void left30();
+// ---- Routes (1239E's six-bar code, 12/4/26) ----
+
+/// Left side, from leftStart: pins on the alliance base at (47, 23.5),
+/// then at (23.5, 47.5), and the last on the neutral base at (47.5, -23.5).
+void left5pinAWP();
+/// The left route mirrored across the diagonal, from rightStart: the last
+/// pin goes on the neutral base at (-23.5, 47.5).
+void right5pinAWP();
 
 }  // namespace robot

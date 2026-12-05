@@ -18,12 +18,63 @@ void wait(uint32_t ms) {
     if (!chassis.isDryRun()) pros::delay(ms);
 }
 
-/// Wait until `ms` after `start` (a pros::millis() time).
-void waitUntil(uint32_t start, uint32_t ms) {
-    if (chassis.isDryRun()) return;
-    const uint32_t elapsed = pros::millis() - start;
-    if (elapsed < ms) pros::delay(ms - elapsed);
+/// Drive both sides at fixed power (-127..127), as the routes' open-loop
+/// pushes do. Not in a preview, which only simulates motions.
+void drive(float left, float right) {
+    if (!chassis.isDryRun()) drivetrain.setVoltage(left, right);
 }
+
+// 1239E's routes were written for LemLib, where every exit range was 0: a
+// motion ran for its whole timeout (unless minSpeed let it end on passing
+// its target), and a motion call first waited for the previous motion to
+// end. An async call then returned 10 ms after starting its motion. The
+// Timeline keeps that schedule. FBLib's motions settle sooner and the robot
+// holds still until the slot is up, so the lift and claw stay in step with
+// the drive as they were tuned.
+class Timeline {
+public:
+    /// Before a motion: wait for the previous motion's time to be up, then
+    /// book `ms` for this one
+    void next(uint32_t ms) {
+        waitForSlot();
+        mFreeAt = pros::millis() + ms;
+    }
+    /// After starting an async motion
+    void started() { wait(10); }
+    /// A blocking LemLib call returned at the end of its motion's time
+    void finish() { waitForSlot(); }
+
+private:
+    void waitForSlot() {
+        if (chassis.isDryRun()) return;
+        const int32_t left = static_cast<int32_t>(mFreeAt - pros::millis());
+        if (left > 0) pros::delay(static_cast<uint32_t>(left));
+    }
+    uint32_t mFreeAt{0};
+};
+
+Timeline timeline;
+
+void moveTo(float x, float y, uint32_t ms, const MoveToPointParams& params = {}) {
+    timeline.next(ms);
+    chassis.moveToPoint(x, y, static_cast<float>(ms), params, true);
+    timeline.started();
+}
+
+void turnTo(float x, float y, uint32_t ms, const TurnToPointParams& params = {}) {
+    timeline.next(ms);
+    chassis.turnToPoint(x, y, static_cast<float>(ms), params, true);
+    timeline.started();
+}
+
+void turnToHeading(float vexDeg, uint32_t ms, const TurntoHeadingParams& params = {}) {
+    timeline.next(ms);
+    chassis.turnToHeading(vexDeg, static_cast<float>(ms), params, true);
+    timeline.started();
+}
+
+/// LemLib's {.forwards = false} for a turn: face away from the point
+constexpr float BACK_TO = 180.0f;
 
 }  // namespace
 
@@ -48,92 +99,234 @@ void startLocalization(const Pose& start, const std::vector<MclTracking::LineObs
     chassis.mcl().startTracking();
 }
 
+void setAllianceBaseScored(int index, bool scored) {
+    if (!chassis.isDryRun()) chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
+}
+
+void setPinTaken(int index, bool taken) {
+    if (!chassis.isDryRun()) chassis.mcl().setFieldGroup(PIN_GROUP + index, !taken);
+}
+
 void startAutonomous() {
+    chassis.startAutonClock();
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
     setLiftHold(true);
-    homeEffector();
+    setClawPosition(CLAW_START);
+    for (int i = 0; i < 4; i++) setAllianceBaseScored(i, false);
+    for (int i = 0; i < 12; i++) setPinTaken(i, false);
+    // The autonomous win point needs the robot off the field perimeter at
+    // 15 s: if a route runs long and the robot is near a wall, stop it and
+    // back off at 14.7 s
+    chassis.finishOffWallAt(14700, 2.0f);
 }
 
 // ============================================================================
 // Routes
 // ============================================================================
 //
-// Ported from the LemLib version. There, every exit range was 0, so each
-// motion ran for its whole timeout (unless minSpeed let it end on passing the
-// target), and an async call waited for the previous motion before starting.
-// FBLib motions end when they arrive, so where the robot was meant to stay put
-// for the rest of a motion (intaking, waiting for a mechanism), waitUntil()
-// keeps that time.
+// Ported from 1239E's six-bar code (LemLib). leftGeneralStart() and
+// rightGeneralStart() are the shared openings of their 4- and 5-pin routes.
 
-void left30() {
-    // Facing the toggle side wall from (60, 0); the front-left sensor fixes X
-    startLocalization({60.0f, 0.0f, vexToStdRad(90.0f)}, &leftAutonObstacles, FRONT_L);
-    startFrontIntake();
+namespace {
 
-    // Toggle: back off and ram it, twice. Each ram is stopped by the wall and
-    // runs to its timeout.
-    chassis.moveDistance(-5.0f, 300, {.minSpeed = 60.0f});
-    chassis.moveDistance(15.0f, 600, {.minSpeed = 100.0f});
-    chassis.moveDistance(-5.0f, 300, {.minSpeed = 60.0f});
-    chassis.moveDistance(15.0f, 600, {.minSpeed = 100.0f});
+void leftGeneralStart() {
+    closeClaw();
+    startLocalization(leftStart, &leftAutonObstacles, FRONT);
 
-    // Get the cup
-    chassis.moveDistance(-10.0f, 800, {.minSpeed = 1.0f});
-    chassis.turnToHeading(270.0f, 800, {.maxSpeed = 100.0f});
-    chassis.moveToPoint(13.5f, -2.0f, 500, {.minSpeed = 100.0f});
-    const uint32_t onCup = pros::millis();
-    chassis.moveToPoint(13.5f, -2.0f, 1000, {.maxSpeed = 60.0f}, true);
-    startFrontIntake();
-    startEffectorIntake();
-    waitUntil(onCup, 1000);  // keep intaking until the approach's time is up
+    // Toggle
+    setLift(FOURTH_STACK);
+    startClawIntake(80);  // start intaking the pin
+    wait(750);
 
-    // Score pin + cup on the neutral base, backing in
-    chassis.turnToPoint(47.5f, -23.5f, 500, {.offset = 180.0f});
-    chassis.moveToPoint(47.5f, -23.5f, 1600, {.forwards = false, .maxSpeed = 75.0f}, true);
-    wait(500);
-    setEffector(RIGHT_ANGLE);
-    wait(300);
-    setLift(12.0f);
-    wait(600);
-    scoreCup(2.0f, 15.0f);
-    wait(800);
-    setEffector(HIGH_ANGLE);
+    // Score the first pin: swing back onto the alliance base
+    drive(-16.0f, -127.0f);
+    setLift(IDLE_HEIGHT);
+    wait(1000);  // drop the pin
+    drive(-50.0f, -15.0f);
+    wait(200);
+    openClaw(150.0f, 127);
+    reverseClawIntake(20);
+    wait(200);
+    setAllianceBaseScored(2, true);
 
-    // Grab pin
-    const uint32_t toPin = pros::millis();
-    chassis.moveToPoint(40.0f, 8.0f, 1200, {}, true);
-    resetLift();
-    startEffectorIntake();
-    waitUntil(toPin, 1200);
-    const uint32_t creep = pros::millis();
-    chassis.moveToPoint(40.0f, 8.0f, 800, {.maxSpeed = 40.0f}, true);
-    reverseFrontIntake();
-    waitUntil(creep, 800);
-
-    const uint32_t turn = pros::millis();
-    chassis.turnToPoint(24.0f, 23.5f, 500, {.offset = 180.0f}, true);
-    setEffector(HIGH_ANGLE);
-    startEffectorIntake();
-    waitUntil(turn, 500);  // give the effector the turn's time to swing up
-    chassis.moveToPoint(23.0f, 25.0f, 300, {.forwards = false});
-    const uint32_t onPin = pros::millis();
-    chassis.moveToPoint(23.0f, 25.0f, 500, {.forwards = false, .maxSpeed = 40.0f});
-    waitUntil(onPin, 500);
-
-    setEffector(EFFECTOR_ANGLES[LOW_ANGLE] - 6.0f);
+    // Back up, then grab the second pin
+    moveTo(35.0f, 14.0f, 500);
     wait(400);
-    setEffector(RIGHT_ANGLE);
+    hardResetClaw();
+    turnTo(23.5f, 23.5f, 450, {.offset = BACK_TO});
+    setLift(IDLE_HEIGHT);
+    wait(400);
+    openClaw(150.0f, 127);
+    startClawIntake(127);
+
+    moveTo(23.5f, 23.5f, 600, {.forwards = false, .maxSpeed = 50.0f});
+    wait(100);
+    clawListen(23.5f, 23.5f, 12.0f, 1000, 100);
+    wait(500);
+
+    // Score the second pin
+    setPinTaken(3, true);
+    setLift(SECOND_STACK);
+    turnToHeading(240.0f, 400);
+    moveTo(47.0f, 23.5f, 500, {.forwards = false});
+    moveTo(47.0f, 23.5f, 600, {.forwards = false, .maxSpeed = 60.0f});
+    setLift(IDLE_HEIGHT);
+    wait(500);
+    openClaw(150.0f, 127);
+    reverseClawIntake(20);
+    wait(100);
+
+    // Grab the third pin
+    moveTo(38.0f, 38.0f, 900);
+    turnTo(47.5f, 47.5f, 450, {.offset = BACK_TO});
+    moveTo(47.5f, 47.5f, 500, {.forwards = false, .maxSpeed = 50.0f});
+    wait(100);
+    startClawIntake(127);
+    clawListen(47.5f, 47.5f, 12.0f, 1000, 100);
+    wait(400);
+}
+
+void rightGeneralStart() {
+    closeClaw();
+    startLocalization(rightStart, &rightAutonObstacles, FRONT);
+
+    // Toggle
+    setLift(FOURTH_STACK);
+    startClawIntake(80);  // start intaking the pin
+    wait(750);
+
+    // Score the first pin: swing back onto the alliance base
+    drive(-127.0f, -16.0f);
+    setLift(IDLE_HEIGHT);
+    wait(1000);  // drop the pin
+    drive(-15.0f, -50.0f);
+    wait(200);
+    openClaw(150.0f, 127);
+    wait(100);
+    setAllianceBaseScored(3, true);
+
+    // Back up, then grab the second pin
+    moveTo(14.0f, 35.0f, 500);
+    wait(400);
+    hardResetClaw();
+    turnTo(23.5f, 23.5f, 450, {.offset = BACK_TO});
+    setLift(IDLE_HEIGHT);
+
+    moveTo(23.5f, 23.5f, 500, {.forwards = false, .maxSpeed = 50.0f});
+    wait(100);
+    startClawIntake(127);
+    openClaw(150.0f, 127);
+    clawListen(23.5f, 23.5f, 12.0f, 1000, 100);
+    wait(400);
+
+    // Score the second pin
+    setPinTaken(3, true);
+    setLift(SECOND_STACK);
+    turnToHeading(210.0f, 400);
+    moveTo(23.5f, 47.0f, 500, {.forwards = false});
+    moveTo(23.5f, 47.0f, 600, {.forwards = false, .maxSpeed = 60.0f});
+    setLift(IDLE_HEIGHT);
+    wait(500);
+    openClaw(150.0f, 127);
+    reverseClawIntake(20);
+    wait(100);
+
+    // Grab the third pin
+    moveTo(38.0f, 38.0f, 900);
+    wait(200);
+    openClaw(150.0f, 127);
+    turnTo(47.5f, 47.5f, 450, {.offset = BACK_TO});
+    moveTo(47.5f, 47.5f, 500, {.forwards = false, .maxSpeed = 50.0f});
+    wait(100);
+    startClawIntake(127);
+    clawListen(47.5f, 47.5f, 12.0f, 1000, 100);
+    wait(400);
+}
+
+}  // namespace
+
+void left5pinAWP() {
+    leftGeneralStart();
+
+    // Score the third pin on the neutral base at (23.5, 47.5)
+    setPinTaken(2, true);
+    setLift(SECOND_STACK);
+    turnTo(23.5f, 47.5f, 400, {.offset = BACK_TO});
+    moveTo(23.5f, 47.5f, 1100, {.forwards = false, .maxSpeed = 60.0f});
+    wait(600);
+    setLift(IDLE_HEIGHT);
+    wait(500);
+    openClaw(130.0f, 127);
+    reverseClawIntake(20);
+    wait(100);
+
+    // Grab the fourth pin from against the wall
+    moveTo(47.5f, 38.0f, 1200, {.maxSpeed = 80.0f});
+    closeClaw(127);
+    turnTo(66.0f, 21.0f, 800, {.offset = BACK_TO});
+    timeline.finish();  // a blocking call in the original
+    drive(-50.0f, -50.0f);
+    startClawIntake(127);
+    openClaw(100.0f, 127);
+    wait(600);
+    drive(-90.0f, -15.0f);
+    wait(190);
+    closeClaw(127);
     wait(300);
 
-    // Score again. (The LemLib version also set the drive motors to 10/-120
-    // here, but its approach was still running and overwrote them: the robot
-    // never pivoted. Left out, so the robot keeps doing what it was tested
-    // doing.)
-    chassis.turnToPoint(45.0f, -26.0f, 700, {.offset = 180.0f});
-    chassis.moveToPoint(45.0f, -26.0f, 2700, {.forwards = false, .maxSpeed = 80.0f}, true);
-    setLift(15.0f);
-    wait(1500);
-    scoreCup(4.0f, 4.0f);
+    // Score the fourth pin on the neutral base at (47.5, -23.5)
+    turnToHeading(10.0f, 400);
+    moveTo(47.5f, 0.0f, 1000, {.forwards = false});
+    wait(700);
+    setLift(GRAB_HEIGHT);
+    turnToHeading(180.0f, 500, {.direction = TurnDirection::CCW});
+    turnTo(47.5f, -23.5f, 700, {.direction = TurnDirection::CCW, .offset = BACK_TO});
+    moveTo(47.5f, -23.5f, 1600, {.forwards = false, .maxSpeed = 60.0f});
+    setLift(SECOND_STACK);
+    wait(1000);
+    setLift(800.0f);
+}
+
+void right5pinAWP() {
+    rightGeneralStart();
+
+    // Score the third pin on the neutral base at (47.5, 23.5)
+    setPinTaken(2, true);
+    setLift(SECOND_STACK);
+    turnTo(47.5f, 23.5f, 400, {.offset = BACK_TO});
+    moveTo(47.5f, 23.5f, 1100, {.forwards = false, .maxSpeed = 60.0f});
+    wait(600);
+    setLift(IDLE_HEIGHT);
+    wait(500);
+    openClaw(130.0f, 127);
+    reverseClawIntake(20);
+    wait(100);
+
+    // Grab the fourth pin from against the wall
+    moveTo(38.0f, 47.5f, 1200, {.maxSpeed = 80.0f});
+    closeClaw(127);
+    turnTo(21.0f, 66.0f, 800, {.offset = BACK_TO});
+    timeline.finish();  // a blocking call in the original
+    drive(-50.0f, -50.0f);
+    startClawIntake(127);
+    openClaw(100.0f, 127);
+    wait(600);
+    drive(-15.0f, -90.0f);
+    wait(190);
+    closeClaw(127);
+    wait(300);
+
+    // Score the fourth pin on the neutral base at (-23.5, 47.5)
+    turnToHeading(80.0f, 400);
+    moveTo(0.0f, 47.5f, 1000, {.forwards = false});
+    wait(700);
+    setLift(GRAB_HEIGHT);
+    turnToHeading(270.0f, 500, {.direction = TurnDirection::CW});
+    turnTo(-23.5f, 47.5f, 700, {.direction = TurnDirection::CW, .offset = BACK_TO});
+    moveTo(-23.5f, 47.5f, 1600, {.forwards = false, .maxSpeed = 60.0f});
+    setLift(SECOND_STACK);
+    wait(1000);
+    setLift(800.0f);
 }
 
 }  // namespace robot

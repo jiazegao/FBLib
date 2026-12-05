@@ -35,14 +35,15 @@ int liveTaskCount();
 
 std::mutex& deviceMutex();
 
-enum class MotorMode { Voltage, Velocity, Brake };
+enum class MotorMode { Voltage, Velocity, Brake, Position };
 
 struct MotorState {
     // Command, in the motor's own frame (a reversed port's command is already
     // negated by the time it gets here)
     MotorMode mode{MotorMode::Voltage};
     double voltageMv{0.0};
-    double velocityRpm{0.0};    // target, Velocity mode
+    double velocityRpm{0.0};    // target, Velocity mode (and Position mode's speed)
+    double targetPositionDeg{0.0};  // target, Position mode (move_absolute)
     std::uint32_t brakeCalls{0};
     // Feedback, motor frame, written by the physics
     double rawPositionDeg{0.0};

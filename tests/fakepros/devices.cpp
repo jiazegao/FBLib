@@ -142,6 +142,23 @@ std::int32_t MotorGroup::brake() const {
     return 1;
 }
 
+std::int32_t MotorGroup::move_absolute(double position, std::int32_t velocity) const {
+    Guard g(deviceMutex());
+    for (std::int8_t p : mPorts) {
+        auto& s = fakepros::motor(p);
+        s.mode = fakepros::MotorMode::Position;
+        s.targetPositionDeg = sgn(p) * position;
+        s.velocityRpm = velocity;
+    }
+    return 1;
+}
+
+bool MotorGroup::is_installed() const {
+    if (mPorts.empty()) return false;
+    Guard g(deviceMutex());
+    return fakepros::motor(mPorts[0]).connected;
+}
+
 double MotorGroup::get_position(std::uint8_t index) const {
     if (index >= mPorts.size()) return PROS_ERR_F;
     Guard g(deviceMutex());

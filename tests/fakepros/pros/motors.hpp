@@ -57,6 +57,8 @@ public:
     std::int32_t move_voltage(std::int32_t millivolts) const;
     std::int32_t move_velocity(std::int32_t rpm) const;
     std::int32_t brake() const;
+    std::int32_t move_absolute(double position, std::int32_t velocity) const;  // the mechanisms aren't simulated
+    bool is_installed() const;
 
     double get_position(std::uint8_t index = 0) const;
     std::vector<double> get_position_all() const;

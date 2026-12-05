@@ -1,9 +1,9 @@
 // ============================================================================
-// Competition template — team 1239E's 2026-27 program on FBLib
+// Competition template — team 1239E's 2026-27 six-bar robot on FBLib
 // ============================================================================
 //
 //   include/robot/config.hpp      ports, sensors, gains, season field data
-//   src/robot/mechanisms.cpp      intakes, end effector, lift, scoring macros
+//   src/robot/mechanisms.cpp      front intake, claw, six-bar lift, wedge
 //   src/robot/driver.cpp          driver control (button map in driver.hpp)
 //   src/robot/autons.cpp          autonomous routes + localization helpers
 //   src/robot/field_image.c       field picture behind the path preview
@@ -12,6 +12,8 @@
 // ============================================================================
 
 #include "main.h"
+
+#include <cstdio>
 
 #include "FBLib/FB_API.hpp"
 #include "robot/autons.hpp"
@@ -29,11 +31,20 @@ PathPreview preview;
 
 /// Runs once on startup, robot disabled. The lift must be all the way down.
 void initialize() {
+    // The 5.5 W drive motors run at a fixed 200 rpm: tell PROS, or their
+    // encoders read 3x off
+    leftMotors.set_gearing(pros::MotorGears::green, SMALL_DRIVE_MOTOR);
+    rightMotors.set_gearing(pros::MotorGears::green, SMALL_DRIVE_MOTOR);
+    if (drivetrain.motorWatts() > 55.0f) {
+        std::printf("Warning: the drive has %.1f W of motors; R11 allows 55 W\n", drivetrain.motorWatts());
+    }
+
     chassis.calibrate();  // IMU, ~2 s
     initMechanisms();
     initLocalization();
 
-    selector.registerAuton("Left 30", left30);
+    selector.registerAuton("Left 5 pin AWP", left5pinAWP);
+    selector.registerAuton("Right 5 pin AWP", right5pinAWP);
     selector.init();
     preview.init(&robot_field_image);
     selector.enableDryRun(chassis, preview);

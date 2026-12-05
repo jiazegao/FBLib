@@ -4,9 +4,10 @@
 // Robot configuration — hardware, tuning and season field data
 // ============================================================================
 //
-// Template competition program, ported from team 1239E's 2026-27 robot
-// (LemLib 0.5.6). Change the ports, offsets, gains and field data here for
-// your robot; the rest of src/robot/ works from these objects.
+// Template competition program, ported from team 1239E's 2026-27 six-bar
+// robot (LemLib 0.5.6, six-bar branch, 12/4/26). Change the ports, offsets,
+// gains and field data here for your robot; the rest of src/robot/ works
+// from these objects.
 //
 // Field frame (same as LemLib): inches from the field centre. Headings passed
 // to FBLib calls are VEX degrees (0 = +Y, clockwise); Pose.theta is radians
@@ -18,10 +19,12 @@
 #include <vector>
 
 #include "FBLib/FB_API.hpp"
+#include "pros/adi.hpp"
 #include "pros/distance.hpp"
 #include "pros/misc.hpp"
 #include "pros/motor_group.hpp"
 #include "pros/motors.hpp"
+#include "pros/rotation.hpp"
 
 namespace robot {
 
@@ -32,55 +35,63 @@ namespace robot {
 inline pros::Controller controller(pros::E_CONTROLLER_MASTER);
 
 // ----------------------------------------------------------------------------
-// Drivetrain: 2 + 2 blue motors, 3.25" wheels at 360 rpm
+// Drivetrain: 2.75" wheels at 450 rpm, three motors a side. The first motor
+// of each side (15 and 8) is a 5.5 W motor (a fixed 200 rpm), the others
+// 600 rpm 11 W ones: 4 x 11 + 2 x 5.5 = 55 W, R11's limit. initialize() sets
+// the 5.5 W motors' gearing to green so PROS reports their degrees right;
+// FBLib converts each motor's encoder by its own ratio.
 // ----------------------------------------------------------------------------
 
-inline pros::MotorGroup leftMotors({10, 9}, pros::MotorGearset::blue);
-inline pros::MotorGroup rightMotors({-19, -17}, pros::MotorGearset::blue);
+inline pros::MotorGroup leftMotors({-15, -14, -13}, pros::MotorGearset::blue);
+inline pros::MotorGroup rightMotors({8, 7, 10}, pros::MotorGearset::blue);
+constexpr std::uint8_t SMALL_DRIVE_MOTOR = 0;  // index of the 5.5 W motor in each group
 
-// The wheel rpm turns motor encoder counts into inches for odometry, so MCL
-// and every motion depend on it being right
 inline FBLIB::Drivetrain drivetrain(&leftMotors, &rightMotors,
-                                    10.4f,   // track width (inches)
-                                    3.25f,   // wheel diameter (inches)
-                                    360.0f,  // wheel RPM
-                                    2.0f);   // horizontal drift
+                                    11.4135f,  // track width (inches)
+                                    2.75f,     // wheel diameter (inches)
+                                    450.0f,    // wheel RPM
+                                    2.0f);     // horizontal drift
 
 // ----------------------------------------------------------------------------
 // Mechanisms (driven by mechanisms.cpp)
 // ----------------------------------------------------------------------------
 
-inline pros::MotorGroup liftMotors({-7, 21}, pros::MotorGearset::blue);
-inline pros::Motor frontIntakeMotor(20, pros::MotorGearset::blue);
-inline pros::Motor effectorIntakeMotor(-5, pros::MotorGearset::green);
-inline pros::Motor effectorRotateMotor(-4, pros::MotorGearset::green);
+// Six-bar lift. Motor 19 is always plugged in and is the one measured; 20
+// is only fitted for skills (the lift's gains are raised when it is).
+inline pros::MotorGroup liftMotors({-19, 20}, pros::MotorGearset::blue);
+inline pros::Motor liftMotor20(20, pros::MotorGearset::blue);
+inline pros::Motor frontIntakeMotor(17, pros::MotorGearset::blue);
+inline pros::Motor clawGrippersMotor(18, pros::MotorGearset::green);
+inline pros::Motor clawIntakeMotor(-16, pros::MotorGearset::green);
+inline pros::adi::Pneumatics wedge('A', false);  // single-acting, starts retracted
 
 // ----------------------------------------------------------------------------
 // Sensors
 // ----------------------------------------------------------------------------
 
-// This IMU reports 360.91° for one real turn
-inline FBLIB::ScaledIMU imu(16, 360.0, 360.91);
+// This IMU reports 354.343° for one real turn
+inline FBLIB::ScaledIMU imu(6, 360.0, 354.343);
 
-// Distance sensors, in their MCL/RCL slot order
-enum DistanceSlot { FRONT_L, FRONT_R, LEFT, BACK, RIGHT };
-inline pros::Distance frontLeftDist(1);
-inline pros::Distance frontRightDist(8);
-inline pros::Distance leftDist(18);
-inline pros::Distance backDist(2);
-inline pros::Distance rightDist(3);
+// One vertical tracking wheel (2.75", on the tracking centre); no sideways one
+inline pros::Rotation vertRotation(-9);
+inline FBLIB::TrackingWheel vertWheel(vertRotation, 2.75f, 0.0f);
 
-// FRONT_L, FRONT_R and BACK sit 9.12" up, LEFT and RIGHT 4.19": the low goal
-// bases pass under the high sensors' beams (see fieldMap below)
-constexpr uint8_t HIGH_SENSORS = (1u << FRONT_L) | (1u << FRONT_R) | (1u << BACK);
-
-// No tracking wheels: the drive motor encoders measure travel
 inline FBLIB::OdomSensors odomSensors = {
-    .vertWheelCollection = {},
+    .vertWheelCollection = {&vertWheel},
     .horizWheelCollection = {},
     .imuCollection = {&imu},
     .drivetrain = &drivetrain,
 };
+
+// Distance sensors, in their MCL/RCL slot order. The back corners' point 45°
+// out, toward the field's corners.
+enum DistanceSlot { FRONT, BACK, LEFT, RIGHT, BACK_LEFT, BACK_RIGHT };
+inline pros::Distance frontDist(2);
+inline pros::Distance backDist(21);
+inline pros::Distance leftDist(3);
+inline pros::Distance rightDist(5);
+inline pros::Distance backLeftDist(4);
+inline pros::Distance backRightDist(11);
 
 // ----------------------------------------------------------------------------
 // Chassis
@@ -99,27 +110,40 @@ inline FBLIB::ChassisConfig chassisConfig = {
     .throttleCurve = {.deadband = 15.0f, .minOutput = 20.0f, .curve = 1.05f},
     .steerCurve = {.deadband = 10.0f, .minOutput = 30.0f, .curve = 1.3f},
 
-    .distanceSensors = {&frontLeftDist, &frontRightDist, &leftDist, &backDist, &rightDist,
-                        nullptr, nullptr, nullptr},
+    .distanceSensors = {&frontDist, &backDist, &leftDist, &rightDist, &backLeftDist, &backRightDist,
+                        nullptr, nullptr},
     // Mount offsets: x forward, y left (inches from the tracking centre),
-    // theta = direction the sensor points (radians, CCW from forward)
+    // theta = direction the sensor points (radians, CCW from forward).
+    // Heights: front 3.33", back 3.03", sides 2.08", back corners 5.53".
     .sensorMounts = {{
-        {4.656f, 5.694f, 0.0f},                 // FRONT_L
-        {4.656f, -5.694f, 0.0f},                // FRONT_R
-        {-3.000f, 5.857f, FBLIB::HALF_PI},      // LEFT
-        {-0.920f, 5.694f, FBLIB::PI},           // BACK
-        {-3.000f, -5.857f, -FBLIB::HALF_PI},    // RIGHT
+        {2.754921f, 6.500079f, 0.0f},                   // FRONT
+        {-5.374094f, -4.756890f, FBLIB::PI},            // BACK
+        {0.289449f, 6.759719f, FBLIB::HALF_PI},         // LEFT
+        {0.289449f, -6.759720f, -FBLIB::HALF_PI},       // RIGHT
+        {-5.833577f, 6.104867f, 0.75f * FBLIB::PI},     // BACK_LEFT
+        {-5.833577f, -6.104868f, -0.75f * FBLIB::PI},   // BACK_RIGHT
     }},
+    // Distance sensors read a few percent off, each its own way (1239E
+    // measured 0.931-1.026 x the distance, -0.65 to +1.42"). Fit each one
+    // from readings at three or more known distances
+    // (SensorCalibration::fit) and enter it here.
+    .sensorCalibration = {},
 
     // Each route starts MCL itself (startLocalization); RCL is only used for
     // one-off wall resets (chassis.resetFromSensor)
     .useMclTracking = false,
     .useRclTracking = false,
+    // 1239E's six-bar tuning; the rest are the library defaults, which are
+    // its values too
     .mclConfig = {
         .particleCount = 2048,
         .resampleThreshold = 1024,
         .criticalResampleThreshold = 512,
-        .highSensors = HIGH_SENSORS,
+        .nearCuts = {{
+            {200, 24},   // FRONT: a near reading of something small is the lift
+            {200, 400},  // BACK: anything nearer than 200 mm is the claw
+        }},
+        .highSensors = 0,  // every sensor sees the same elements
     },
     // For RCL tracking, if enabled: a fix a second, never synced on its own
     .rclConfig = {
@@ -139,65 +163,131 @@ inline FBLIB::Chassis chassis(drivetrain, odomSensors, chassisConfig);
 // Season field data (2026-27)
 // ----------------------------------------------------------------------------
 
+// Field elements that come and go, as MCL field groups (setFieldGroup):
+// the alliance bases only block the beams once something is scored on them,
+// and pins and cups are taken off the field. See autons.hpp's
+// setAllianceBaseScored() and setPinTaken().
+constexpr int ALLIANCE_BASE_GROUP = 0;  // + 0-3: (-47, -23.5), (-23.5, -47), (47, 23.5), (23.5, 47)
+constexpr int PIN_GROUP = 4;            // + 0-11, see makeFieldMap() below
+
+namespace detail {
+using Line = FBLIB::MclTracking::LineObstacle;
+
+/// A square goal base's four sides
+inline void addBase(std::vector<Line>& out, float cx, float cy, int group = -1) {
+    const float h = 2.5f;
+    out.push_back({{cx + h, cy + h}, {cx + h, cy - h}, group});
+    out.push_back({{cx + h, cy - h}, {cx - h, cy - h}, group});
+    out.push_back({{cx - h, cy - h}, {cx - h, cy + h}, group});
+    out.push_back({{cx - h, cy + h}, {cx + h, cy + h}, group});
+}
+
+/// A pin or cup: a 4" cross
+inline void addPin(std::vector<Line>& out, float cx, float cy, int group) {
+    out.push_back({{cx - 2.0f, cy}, {cx + 2.0f, cy}, group});
+    out.push_back({{cx, cy - 2.0f}, {cx, cy + 2.0f}, group});
+}
+
+/// The pins and cups standing against a wall: an 11" x 4.6" box open to the
+/// wall, `along0`-`along1` along it. onX: the left or right wall (`side`
+/// -1 or +1); otherwise the bottom or top one.
+inline void addWallPins(std::vector<Line>& out, float along0, float along1, bool onX, float side) {
+    const float wall = 72.0f * side, inner = 67.4f * side;
+    auto pt = [&](float along, float across) {
+        return onX ? FBLIB::Pose{across, along} : FBLIB::Pose{along, across};
+    };
+    out.push_back({pt(along0, wall), pt(along0, inner)});
+    out.push_back({pt(along0, inner), pt(along1, inner)});
+    out.push_back({pt(along1, inner), pt(along1, wall)});
+}
+
+inline FBLIB::MclTracking::FieldMap makeFieldMap() {
+    FBLIB::MclTracking::FieldMap map;
+    auto& objects = map.lowLines;  // every sensor sees them (highSensors = 0)
+
+    // Neutral bases: always there
+    addBase(objects, -47.0f, 23.5f);
+    addBase(objects, -23.5f, 47.0f);
+    addBase(objects, 47.0f, -23.5f);
+    addBase(objects, 23.5f, -47.0f);
+    // Alliance bases: only seen once scored (low enough to pass under the
+    // beams until then)
+    addBase(objects, -47.0f, -23.5f, ALLIANCE_BASE_GROUP + 0);
+    addBase(objects, -23.5f, -47.0f, ALLIANCE_BASE_GROUP + 1);
+    addBase(objects, 47.0f, 23.5f, ALLIANCE_BASE_GROUP + 2);
+    addBase(objects, 23.5f, 47.0f, ALLIANCE_BASE_GROUP + 3);
+    // Pins and cups against the walls, 18-29" each side of each centre line
+    for (float side : {1.0f, -1.0f}) {
+        for (bool onX : {false, true}) {
+            addWallPins(objects, -29.0f, -18.0f, onX, side);
+            addWallPins(objects, 18.0f, 29.0f, onX, side);
+        }
+    }
+    // Pins and cups on the field, until taken (PIN_GROUP + index)
+    const float pins[12][2] = {
+        {-47.5f, 47.5f}, {-23.5f, 23.5f}, {47.5f, 47.5f}, {23.5f, 23.5f},      // 0-3
+        {-47.5f, -47.5f}, {-23.5f, -23.5f}, {47.5f, -47.5f}, {23.5f, -23.5f},  // 4-7
+        {0.0f, 23.5f}, {0.0f, -23.5f}, {23.5f, 0.0f}, {-23.5f, 0.0f},          // 8-11
+    };
+    for (int i = 0; i < 12; i++) addPin(objects, pins[i][0], pins[i][1], PIN_GROUP + i);
+    // The centre base's post (its low part is below every sensor)
+    map.lowCircles = {{0.0f, 0.0f, 1.594f}};
+
+    // Every sensor, only if nothing above: the match loaders, a 4" box on the
+    // left and right walls at each end
+    for (float sx : {1.0f, -1.0f}) {
+        for (float sy : {1.0f, -1.0f}) {
+            map.universalLines.push_back({{70.5f * sx, 56.75f * sy}, {66.5f * sx, 56.75f * sy}});
+            map.universalLines.push_back({{66.5f * sx, 56.75f * sy}, {66.5f * sx, 60.75f * sy}});
+            map.universalLines.push_back({{66.5f * sx, 60.75f * sy}, {70.5f * sx, 60.75f * sy}});
+        }
+    }
+    return map;
+}
+}  // namespace detail
+
 // What the distance sensors can see inside the walls, for MCL. A beam is
-// matched against the elements at its sensor's height first, then the match
-// loaders, then the walls.
-inline const FBLIB::MclTracking::FieldMap fieldMap = {
-    // High sensors: the centre base's post
-    .highLines = {},
-    .highCircles = {{0.0f, 0.0f, 1.594f}},
+// matched against the field objects first, then the match loaders, then the
+// walls.
+inline const FBLIB::MclTracking::FieldMap fieldMap = detail::makeFieldMap();
 
-    // Low sensors: the centre base's low part and the neutral bases (5" squares)
-    .lowLines = {
-        {{2.806f, 2.806f}, {2.806f, -2.806f}},    {{2.806f, -2.806f}, {-2.806f, -2.806f}},
-        {{-2.806f, -2.806f}, {-2.806f, 2.806f}},  {{-2.806f, 2.806f}, {2.806f, 2.806f}},
-        {{-44.5f, 26.0f}, {-44.5f, 21.0f}},  {{-44.5f, 21.0f}, {-49.5f, 21.0f}},
-        {{-49.5f, 21.0f}, {-49.5f, 26.0f}},  {{-49.5f, 26.0f}, {-44.5f, 26.0f}},
-        {{-21.0f, 49.5f}, {-21.0f, 44.5f}},  {{-21.0f, 44.5f}, {-26.0f, 44.5f}},
-        {{-26.0f, 44.5f}, {-26.0f, 49.5f}},  {{-26.0f, 49.5f}, {-21.0f, 49.5f}},
-        {{44.5f, -26.0f}, {44.5f, -21.0f}},  {{44.5f, -21.0f}, {49.5f, -21.0f}},
-        {{49.5f, -21.0f}, {49.5f, -26.0f}},  {{49.5f, -26.0f}, {44.5f, -26.0f}},
-        {{21.0f, -49.5f}, {21.0f, -44.5f}},  {{21.0f, -44.5f}, {26.0f, -44.5f}},
-        {{26.0f, -44.5f}, {26.0f, -49.5f}},  {{26.0f, -49.5f}, {21.0f, -49.5f}},
-    },
-    .lowCircles = {},
-
-    // Every sensor: the match loaders, one 4" x 4" box per corner
-    .universalLines = {
-        {{70.5f, 56.75f}, {66.5f, 56.75f}},     {{66.5f, 56.75f}, {66.5f, 60.75f}},
-        {{66.5f, 60.75f}, {70.5f, 60.75f}},
-        {{-70.5f, 56.75f}, {-66.5f, 56.75f}},   {{-66.5f, 56.75f}, {-66.5f, 60.75f}},
-        {{-66.5f, 60.75f}, {-70.5f, 60.75f}},
-        {{-70.5f, -56.75f}, {-66.5f, -56.75f}}, {{-66.5f, -56.75f}, {-66.5f, -60.75f}},
-        {{-66.5f, -60.75f}, {-70.5f, -60.75f}},
-        {{70.5f, -56.75f}, {66.5f, -56.75f}},   {{66.5f, -56.75f}, {66.5f, -60.75f}},
-        {{66.5f, -60.75f}, {70.5f, -60.75f}},
-    },
-    .universalCircles = {},
-};
+// Route starts. The right one is the left one mirrored across the diagonal
+// x = y (the alliance's two sides of the field).
+inline const FBLIB::Pose leftStart{57.0f, 6.75f, FBLIB::vexToStdRad(90.0f)};
+inline const FBLIB::Pose rightStart{6.75f, 57.0f, FBLIB::vexToStdRad(0.0f)};
 
 // MCL ignores sensor beams that cross these lines, so on each side of the
-// field its readings only come from the walls near the route. Pass a set to
+// field its readings only come from the walls near the route. The right set
+// is the left one mirrored the same way as the starts. Pass a set to
 // startLocalization(); it must outlive the route.
 inline const std::vector<FBLIB::MclTracking::LineObstacle> leftAutonObstacles = {
-    {{-72.0f, 72.0f}, {32.0f, -32.0f}},
-    {{32.0f, 32.0f}, {-72.0f, -72.0f}},
-    {{32.0f, -32.0f}, {32.0f, -72.0f}},
-    {{32.0f, 32.0f}, {32.0f, 72.0f}},
+    {{-72.0f, 72.0f}, {30.0f, -30.0f}},
+    {{30.0f, 30.0f}, {-72.0f, -72.0f}},
+    {{30.0f, -30.0f}, {30.0f, -72.0f}},
+    {{30.0f, 30.0f}, {30.0f, 72.0f}},
+    {{-72.0f, 72.0f}, {30.0f, 72.0f}},
+    {{-72.0f, 72.0f}, {-72.0f, -72.0f}},
+    {{-72.0f, -72.0f}, {30.0f, -72.0f}},
 };
-// 1239E's right-side set. It is the left set turned 90° about the centre, not
-// 180° (the field's symmetry): at the right start (-60, 0) facing -X it
-// blocks the left, right and back beams, leaving MCL only the front sensors
-// on the west wall, where the left set leaves a left start the side walls
-// too. Check which you want.
 inline const std::vector<FBLIB::MclTracking::LineObstacle> rightAutonObstacles = {
-    {{-72.0f, -72.0f}, {32.0f, 32.0f}},
-    {{32.0f, 32.0f}, {72.0f, 32.0f}},
-    {{72.0f, -72.0f}, {-32.0f, 32.0f}},
-    {{-32.0f, 32.0f}, {-72.0f, 32.0f}},
+    {{-72.0f, -72.0f}, {30.0f, 30.0f}},
+    {{30.0f, 30.0f}, {72.0f, 30.0f}},
+    {{-72.0f, 30.0f}, {-30.0f, 30.0f}},
+    {{-30.0f, 30.0f}, {72.0f, -72.0f}},
+    {{-72.0f, 30.0f}, {-72.0f, -72.0f}},
+    {{-72.0f, -72.0f}, {72.0f, -72.0f}},
+    {{72.0f, 30.0f}, {72.0f, -72.0f}},
+};
+inline const std::vector<FBLIB::MclTracking::LineObstacle> soloAWPObstacles = {
+    {{-72.0f, 72.0f}, {-72.0f, -72.0f}},
+    {{-72.0f, -72.0f}, {72.0f, -72.0f}},
+    {{72.0f, -72.0f}, {-72.0f, 72.0f}},
+    {{-72.0f, 72.0f}, {-23.5f, 72.0f}},
+    {{-23.5f, 72.0f}, {-23.5f, 23.5f}},
 };
 
-// Goal bases block wall readings for RCL resets: {x, y, radius}
+// Goal bases and match loaders block wall readings for RCL resets:
+// {x, y, radius}, 1.5" past their flat sides
 struct BaseCircle {
     float x, y, radius;
 };
@@ -206,6 +296,8 @@ inline const std::vector<BaseCircle> rclBlockers = {
     {47.0f, -23.5f, 4.0f}, {23.5f, -47.0f, 4.0f},
     {23.5f, 47.0f, 4.0f},  {47.0f, 23.5f, 4.0f},                          // alliance bases
     {-23.5f, -47.0f, 4.0f}, {-47.0f, -23.5f, 4.0f},
+    {68.5f, 58.75f, 3.5f}, {-68.5f, 58.75f, 3.5f},                       // match loaders
+    {-68.5f, -58.75f, 3.5f}, {68.5f, -58.75f, 3.5f},
 };
 
 }  // namespace robot

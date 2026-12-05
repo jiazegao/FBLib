@@ -1,9 +1,11 @@
-// The competition template's route, two ways: as the selector previews it
+// The competition template's routes, two ways: as the selector previews them
 // (dry-run: only the simulated drivetrain moves), and run for real on the
-// simulated field with the template's geometry, sensors and localization, to
-// check it still fits in the 15 s autonomous period and ends where it should.
+// simulated field with the template's six-bar robot (mixed drive, tracking
+// wheel, six distance sensors) and localization, to check they still fit in
+// the 15 s autonomous period and end where they should.
 
 #include <cmath>
+#include <mutex>
 
 #include "fakepros.hpp"
 #include "framework/fbtest.hpp"
@@ -16,10 +18,17 @@ using namespace FBLIB;
 
 namespace {
 
+const std::vector<int> LEFT_PORTS = {-15, -14, -13};
+const std::vector<int> RIGHT_PORTS = {8, 7, 10};
+
+/// No drive motor is being driven: each is braking or at 0 V
 bool driveMotorsIdle() {
     std::lock_guard<std::mutex> g(fakepros::deviceMutex());
-    for (int port : {10, 9, 19, 17}) {
-        if (fakepros::motor(port).voltageMv != 0.0) return false;
+    for (const auto* ports : {&LEFT_PORTS, &RIGHT_PORTS}) {
+        for (int port : *ports) {
+            const auto& m = fakepros::motor(port);
+            if (m.mode == fakepros::MotorMode::Voltage && m.voltageMv != 0.0) return false;
+        }
     }
     return true;
 }
@@ -31,9 +40,28 @@ std::vector<sim::DistanceSensorSpec> templateSensors() {
         pros::Distance* sensor = robot::chassisConfig.distanceSensors[i];
         if (sensor == nullptr) continue;
         const Pose& mount = robot::chassisConfig.sensorMounts[i];
-        out.push_back({sensor->get_port(), mount.x, mount.y, mount.theta, ((robot::HIGH_SENSORS >> i) & 1u) != 0});
+        out.push_back({sensor->get_port(), mount.x, mount.y, mount.theta,
+                       ((robot::chassisConfig.mclConfig.highSensors >> i) & 1u) != 0});
     }
     return out;
+}
+
+/// The template robot on the simulated field
+sim::DriveSpec templateRobot() {
+    sim::DriveSpec spec;
+    spec.leftPorts = LEFT_PORTS;
+    spec.rightPorts = RIGHT_PORTS;
+    spec.smallMotorPorts = {-15, 8};  // the 5.5 W motors
+    spec.imuPort = 6;
+    spec.trackWidth = 11.4135;
+    spec.wheelDiameter = 2.75;
+    spec.wheelRpm = 450.0;
+    spec.imuScale = 354.343 / 360.0;  // what the template's ScaledIMU corrects for
+    spec.vertPort = -9;               // the tracking wheel
+    spec.vertDiameter = 2.75;
+    spec.walls = true;
+    spec.distanceSensors = templateSensors();
+    return spec;
 }
 
 void setUpOnce() {
@@ -45,66 +73,106 @@ void setUpOnce() {
     robot::initLocalization();
 }
 
+struct Route {
+    const char* name;
+    void (*run)();
+    Pose start;   // the route's start (config.hpp)
+    float endX, endY;  // where its last motion goes
+};
+const Route ROUTES[] = {
+    {"left 5 pin AWP", robot::left5pinAWP, robot::leftStart, 47.5f, -23.5f},
+    {"right 5 pin AWP", robot::right5pinAWP, robot::rightStart, -23.5f, 47.5f},
+};
+
 }  // namespace
 
-TEST(Template_Left30PreviewCompletes) {
+TEST(Template_PreviewsComplete) {
     setUpOnce();
-    robot::chassis.setDryRun(true);
-    const std::uint32_t start = pros::millis();
-    robot::left30();
-    robot::chassis.waitUntilSettled();
-    const std::uint32_t took = pros::millis() - start;
-    const Pose end = robot::chassis.getPose();
-    const std::size_t points = robot::chassis.dryRunPath().size();
-    robot::chassis.setDryRun(false);
+    for (const Route& route : ROUTES) {
+        robot::chassis.setDryRun(true);
+        const std::uint32_t start = pros::millis();
+        route.run();
+        robot::chassis.waitUntilSettled();
+        const std::uint32_t took = pros::millis() - start;
+        const Pose end = robot::chassis.getPose();
+        const std::size_t points = robot::chassis.dryRunPath().size();
+        robot::chassis.setDryRun(false);
 
-    fbtest::note(fbtest::format("preview took %u ms of virtual time, %zu points, ends at (%.1f, %.1f)", took, points,
-                                end.x, end.y));
-    CHECK_LT(took, 2000u);  // previews skip the waits and fast-forward the motions
-    CHECK_GT(points, 100u);
-    // The last move backs into the neutral base at (45, -26)
-    CHECK_LT(std::hypot(end.x - 45.0f, end.y - (-26.0f)), 3.0f);
-    CHECK(driveMotorsIdle());
+        fbtest::note(fbtest::format("%s: preview took %u ms of virtual time, %zu points, ends at (%.1f, %.1f)",
+                                    route.name, took, points, end.x, end.y));
+        CHECK_LT(took, 2000u);  // previews skip the waits and fast-forward the motions
+        CHECK_GT(points, 100u);
+        // (The preview skips the routes' open-loop pushes, so only the end of
+        // the last motion is checked)
+        CHECK_LT(std::hypot(end.x - route.endX, end.y - route.endY), 3.0f);
+        CHECK(driveMotorsIdle());
+    }
 }
 
-// On the simulated field: walls (the toggle rams stop at one) and distance
-// sensors that read them and the season's field elements, with MCL running as
-// on the robot. The robot is set down 1.5" short of the start in X and 3" off
-// in Y: the front-left sensor fixes X at the start, and MCL has to find Y.
-TEST(Template_Left30RunsWithinAutonomous) {
+// On the simulated field: walls and distance sensors that read them and the
+// season's field elements, with MCL running as on the robot. The robot is set
+// down 1.5" off the start along the front sensor's beam and 1.5" off across
+// it: the front sensor fixes the first at the start, and MCL has to find the
+// second.
+//
+// The routes keep 1239E's LemLib timeline (12/4/26), in which the last motion
+// only starts at about 14.4 s: when autonomous ends at 15 s the robot is
+// still backing onto the neutral base (10.5" short on the left, 5.9" on the
+// right, here), and the lift move after it never runs in a match. So the
+// robot is checked at 15 s, on its way and where odometry thinks it is, and
+// again once the motion has finished.
+TEST(Template_RoutesRunWithinAutonomous) {
     setUpOnce();
-    sim::DriveSpec spec;
-    spec.leftPorts = {10, 9};
-    spec.rightPorts = {-19, -17};
-    spec.imuPort = 16;
-    spec.trackWidth = 10.4;
-    spec.wheelRpm = 360.0;
-    spec.imuScale = 360.91 / 360.0;  // what the template's ScaledIMU corrects for
-    spec.walls = true;
-    spec.distanceSensors = templateSensors();
-    sim::DriveWorld world(spec, {58.5f, 3.0f, 0.0f});
-    world.setField(robot::fieldMap);
-    robot::chassis.calibrate();
+    for (const Route& route : ROUTES) {
+        const float c = std::cos(route.start.theta), s = std::sin(route.start.theta);
+        const Pose truth0{route.start.x + 1.5f * c - 1.5f * s, route.start.y + 1.5f * s + 1.5f * c,
+                          route.start.theta};
+        sim::DriveWorld world(templateRobot(), truth0);
+        world.setField(robot::fieldMap);
+        robot::chassis.calibrate();
 
-    const std::uint32_t start = pros::millis();
-    robot::startAutonomous();
-    robot::left30();
-    robot::chassis.waitUntilSettled();
-    const std::uint32_t took = pros::millis() - start;
-    robot::chassis.mcl().stopTracking();
+        // What the robot looks like when autonomous ends
+        struct AtEnd {
+            Pose truth, believed;
+            std::uint32_t lastMotionId = 0;
+            bool taken = false;
+        } atEnd;
+        robot::startAutonomous();
+        pros::Task watcher([&] {
+            while (robot::chassis.autonElapsedMs() < 15000) pros::delay(5);
+            atEnd = {world.pose(), robot::chassis.getPose(), 0, true};
+        });
+        route.run();
+        robot::chassis.waitUntilSettled();
+        const MclTracking::Stats stats = robot::chassis.mcl().stats();
+        robot::chassis.mcl().stopTracking();
+        robot::chassis.disarmFinish();
+        while (!atEnd.taken) pros::delay(10);
 
-    for (const MotionResult& r : robot::chassis.recentResults()) {
-        fbtest::note(fbtest::format("#%u %s after %.0f ms, %.2f in / %.2f deg off", r.id, toString(r.exit),
-                                    r.durationMs, r.distanceError, r.headingError));
+        const Pose truth = world.pose();
+        const Pose believed = robot::chassis.getPose();
+        const float toTargetAt15 = std::hypot(atEnd.truth.x - route.endX, atEnd.truth.y - route.endY);
+        fbtest::note(fbtest::format("%s at 15 s: (%.2f, %.2f), %.2f in from the target, odometry %.2f in off; "
+                                    "settled at (%.2f, %.2f), odometry %.2f in off",
+                                    route.name, atEnd.truth.x, atEnd.truth.y, toTargetAt15,
+                                    std::hypot(atEnd.truth.x - atEnd.believed.x, atEnd.truth.y - atEnd.believed.y),
+                                    truth.x, truth.y, std::hypot(truth.x - believed.x, truth.y - believed.y)));
+        fbtest::note(fbtest::format("  MCL: %u updates every %.0f ms (at most %.0f), %u resamples, %u collapses",
+                                    stats.updates, stats.periodMedianMs, stats.periodMaxMs, stats.resamples,
+                                    stats.collapses));
+        // Odometry 0.2-0.6" off with MCL, 1.2-1.8" without (its correction off)
+        CHECK_LT(toTargetAt15, 16.0f);  // past the last waypoint, 23.5" out
+        CHECK_LT(std::hypot(atEnd.truth.x - atEnd.believed.x, atEnd.truth.y - atEnd.believed.y), 1.0f);
+        CHECK_LT(std::hypot(truth.x - route.endX, truth.y - route.endY), 1.5f);
+        CHECK_LT(std::hypot(truth.x - believed.x, truth.y - believed.y), 1.0f);
+        CHECK_EQ(stats.collapses, 0u);
     }
-    const Pose truth = world.pose();
-    const Pose believed = robot::chassis.getPose();
-    fbtest::note(fbtest::format("route took %u ms, ends at (%.2f, %.2f), odometry (%.2f, %.2f)", took, truth.x,
-                                truth.y, believed.x, believed.y));
-    // Typically 0.3" off the target and 0.4" between odometry and the truth
-    // (MCL's particles are random, so a run can do worse); with MCL's
-    // correction off, 3.7" and 3.0"
-    CHECK_LT(took, 15000u);
-    CHECK_LT(std::hypot(truth.x - 45.0f, truth.y - (-26.0f)), 2.0f);
-    CHECK_LT(std::hypot(truth.x - believed.x, truth.y - believed.y), 2.0f);
+}
+
+// The 5.5 W motors are a fixed 200 rpm: with their gearing set (as
+// initialize() does) the drive's encoders still measure the wheels
+TEST(Template_MixedDriveIsWithinR11) {
+    setUpOnce();
+    sim::DriveWorld world(templateRobot(), robot::leftStart);
+    CHECK_NEAR(robot::drivetrain.motorWatts(), 55.0f, 1e-4f);
 }
