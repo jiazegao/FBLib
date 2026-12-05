@@ -163,20 +163,20 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
         // left to track (its gain fades with the reference speed), so settle
         // on the final pose instead of rolling through it.
         mSettling = true;
+        const float offAxis = angleDiffRad(pose.theta, std::atan2(end.y - pose.y, end.x - pose.x));
+        mPhase = SettlePhase::Turn;
+        if (distToEnd > mParams.targetTolerance &&
+            std::fabs(distToEnd * std::sin(offAxis)) > mParams.targetTolerance) {
+            startAim(distToEnd * std::cos(offAxis), ctx);
+        }
     }
 
     if (mSettling) {
-        // Drive the distance left along the heading (negative once past the
-        // end, so an overshoot backs up) and turn to the final heading.
-        const float along = (end.x - pose.x) * std::cos(pose.theta) + (end.y - pose.y) * std::sin(pose.theta);
-        const float lateral = clamp(ctx.lateralPID.update(along, dt), -mParams.maxSpeed, mParams.maxSpeed);
-        const float angular = clamp(ctx.angularPID.update(endHeadingError, dt), -mParams.maxSpeed, mParams.maxSpeed);
-        MotionOutput settle = mixDrive(lateral, angular, mParams.maxSpeed);
-        settle.distanceError = out.distanceError;
-        settle.headingError = out.headingError;
-        settle.proximity = atEnd;
-        settle.remaining = std::fabs(along) + std::fabs(endHeadingError) * ctx.trackWidth * 0.5f;
-        return settle;
+        MotionOutput settled = settle(pose, dt, ctx, distToEnd, endHeadingError);
+        settled.distanceError = out.distanceError;
+        settled.headingError = out.headingError;
+        settled.proximity = atEnd;
+        return settled;
     }
 
     // — Reference pose: lookaheadDist of arc length ahead of the progress —
@@ -230,6 +230,80 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
     track.headingError = out.headingError;
     track.remaining = std::max(mTotalLen - progress, 0.0f) + (mClosest == n - 1 ? distToEnd : 0.0f);
     return track;
+}
+
+// ============================================================================
+// The settle on the final pose
+// ============================================================================
+
+namespace {
+/// Aim: facing the end point within this, start driving to it
+constexpr float SETTLE_AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
+}  // namespace
+
+void RamseteMotion::startAim(float along, const MotionContext& ctx) {
+    mPhase = SettlePhase::Aim;
+    mSettleBackwards = along < 0.0f;  // past the end: back onto it instead of turning around
+    ctx.angularPID.reset();
+}
+
+MotionOutput RamseteMotion::settle(const Pose& pose, float dt, const MotionContext& ctx, float distToEnd,
+                                   float endHeadingError) {
+    const Pose& end = mPath.back();
+    const float tol = mParams.targetTolerance;
+    const float bearing = std::atan2(end.y - pose.y, end.x - pose.x);
+    const float offAxis = angleDiffRad(pose.theta, bearing);
+    // Signed distance to the end along the heading (negative once past it,
+    // so an overshoot backs up), and how far it is off to the side
+    const float along = distToEnd * std::cos(offAxis);
+    const float sideways = distToEnd * std::sin(offAxis);
+    const float halfTrack = ctx.trackWidth * 0.5f;
+
+    // Out of tolerance, and not along the heading: driving along it can't get
+    // there (a bump, a localization fix moving the pose, or what an aim
+    // within SETTLE_AIM_TOLERANCE left over), so aim again. Inside the
+    // tolerance this can't trigger, so it doesn't dither.
+    if (mPhase == SettlePhase::Turn && distToEnd > tol && std::fabs(sideways) > tol) {
+        startAim(along, ctx);
+    }
+
+    float lateral = 0.0f;
+    float angular = 0.0f;
+    float remaining = 0.0f;  // wheel travel left, for the stall and "Stopped" exits
+    if (mPhase == SettlePhase::Aim) {
+        // Driving along the heading can't remove a sideways error: face the
+        // point first (turning in place doesn't move it)
+        const float facing = mSettleBackwards ? wrapRad(pose.theta + PI) : pose.theta;
+        const float aimError = angleDiffRad(facing, bearing);
+        angular = ctx.angularPID.update(aimError, dt);
+        remaining = distToEnd + (std::fabs(aimError) + std::fabs(angleDiffRad(wrapRad(bearing + (mSettleBackwards ? PI : 0.0f)),
+                                                                              end.theta))) * halfTrack;
+        if (std::fabs(aimError) < SETTLE_AIM_TOLERANCE) {
+            mPhase = SettlePhase::Drive;
+            mSettleHeading = pose.theta;
+            ctx.lateralPID.reset();
+            ctx.angularPID.reset();
+        }
+    }
+    if (mPhase == SettlePhase::Drive) {
+        lateral = ctx.lateralPID.update(along, dt);
+        angular = ctx.angularPID.update(angleDiffRad(pose.theta, mSettleHeading), dt);
+        remaining = distToEnd + std::fabs(endHeadingError) * halfTrack;
+        // Reached it, or drew level with it: what's left is along the heading
+        if (distToEnd <= tol || (mSettleBackwards ? along >= 0.0f : along <= 0.0f)) {
+            mPhase = SettlePhase::Turn;
+            ctx.angularPID.reset();
+        }
+    } else if (mPhase == SettlePhase::Turn) {
+        lateral = ctx.lateralPID.update(along, dt);
+        angular = ctx.angularPID.update(endHeadingError, dt);
+        remaining = std::fabs(along) + std::fabs(endHeadingError) * halfTrack;
+    }
+
+    MotionOutput out = mixDrive(clamp(lateral, -mParams.maxSpeed, mParams.maxSpeed),
+                                clamp(angular, -mParams.maxSpeed, mParams.maxSpeed), mParams.maxSpeed);
+    out.remaining = remaining;
+    return out;
 }
 
 }  // namespace FBLIB

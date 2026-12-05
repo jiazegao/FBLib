@@ -168,3 +168,62 @@ TEST(Ramsete_ChainedHandsOverAtSpeed) {
     CHECK(result.exit == MotionExit::Passed);
     CHECK_GT(result.exitSpeed, 15.0f);
 }
+
+// The estimate jumps sideways late in the path, as an MCL or RCL fix would.
+// RAMSETE itself steers out an early jump; later than that the settle has to:
+// driving along the heading can't remove a sideways error, so it turns to
+// face the end point, drives to it, then turns to the final heading.
+TEST(Ramsete_SettleRemovesALateSidewaysError) {
+    const auto path = straightPath(48.0f);
+    for (float before : {24.0f, 12.0f, 6.0f, 3.0f}) {
+        for (float off : {1.5f, 3.0f}) {
+            RobotOptions o;
+            o.start = {0.0f, 0.0f, 0.0f};
+            TestRobot r(o);
+            r.chassis.moveRAMSETE(path, 8000, {}, true);
+            bool moved = false;
+            while (!r.chassis.isSettled()) {
+                const Pose p = r.chassis.getPose();
+                if (!moved && p.x >= 48.0f - before) {
+                    r.chassis.setPosition(p.x, p.y + off);  // the estimate jumps sideways
+                    moved = true;
+                }
+                pros::delay(10);
+            }
+            const MotionResult res = r.chassis.lastResult();
+            fbtest::note(fbtest::format("%.1f in sideways %2.0f in before the end: %s after %.0f ms, %.2f in / %.1f deg off",
+                                        off, before, toString(res.exit), res.durationMs, res.distanceError,
+                                        res.headingError));
+            CHECK(res.exit == MotionExit::Settled);
+            CHECK_LT(res.distanceError, 1.0f);
+            CHECK_LT(res.headingError, 2.01f);  // settled: within the 2 deg tolerance
+        }
+    }
+}
+
+// Past the end and off to the side: it backs onto the point instead of
+// turning around.
+TEST(Ramsete_SettleBacksOntoAnEndBehindIt) {
+    const auto path = straightPath(24.0f);
+    RobotOptions o;
+    o.start = {0.0f, 0.0f, 0.0f};
+    TestRobot r(o);
+    r.chassis.moveRAMSETE(path, 6000, {}, true);
+    bool moved = false;
+    float worstTurnDeg = 0.0f;
+    while (!r.chassis.isSettled()) {
+        const Pose p = r.chassis.getPose();
+        if (!moved && p.x >= 23.5f) {
+            r.chassis.setPosition(p.x + 3.0f, p.y + 2.5f);  // now 3" past the end and 2.5" to its left
+            moved = true;
+        }
+        if (moved) worstTurnDeg = std::max(worstTurnDeg, std::fabs(radToDeg(angleDiffRad(r.chassis.getPose().theta, 0.0f))));
+        pros::delay(10);
+    }
+    const MotionResult res = r.chassis.lastResult();
+    fbtest::note(fbtest::format("%s, %.2f in / %.1f deg off, turned up to %.0f deg", toString(res.exit),
+                                res.distanceError, res.headingError, worstTurnDeg));
+    CHECK(res.exit == MotionExit::Settled);
+    CHECK_LT(res.distanceError, 1.0f);
+    CHECK_LT(worstTurnDeg, 90.0f);
+}

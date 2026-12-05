@@ -53,10 +53,14 @@ struct RAMSETEParams {
 // speed comes from a profile along the path (maxSpeed, maxAccel).
 //
 // Within lookaheadDist of the end (or once past it) the motion stops
-// tracking and settles on the final pose: it drives the remaining distance
-// along its heading and turns to the final theta, then ends like any other
-// motion (see ExitConditions). With minSpeed > 0 it is chained instead and
-// ends on reaching or passing the end, without stopping.
+// tracking and settles on the final pose, then ends like any other motion
+// (see ExitConditions). If the end point is off to the side of the heading
+// by more than targetTolerance (e.g. a localization fix moved the pose late
+// in the path), it first turns in place to face the point (or to back onto
+// it, once past it) and drives there; then it drives what is left along its
+// heading and turns to the final theta, aiming again whenever it is out of
+// tolerance to the side. With minSpeed > 0 it is chained instead and ends
+// on reaching or passing the end, without stopping.
 // ============================================================================
 
 class RamseteMotion : public Motion {
@@ -70,6 +74,16 @@ private:
     /// Arc length from path[0] to the robot's projection near path[mClosest].
     float progressAlongPath(const Pose& pose) const;
 
+    /// The settle on the final pose (see above)
+    enum class SettlePhase {
+        Aim,    // turning in place to face the end point
+        Drive,  // driving to it, holding the heading it was aimed with
+        Turn    // driving what's left along the heading, turning to the final theta
+    };
+    MotionOutput settle(const Pose& pose, float dt, const MotionContext& ctx, float distToEnd,
+                        float endHeadingError);
+    void startAim(float along, const MotionContext& ctx);
+
     std::vector<Pose> mPath;
     RAMSETEParams mParams;
     std::vector<float> mCumLen;   // arc length from path[0] to path[i]
@@ -79,6 +93,9 @@ private:
     float mB{0.0f};               // gain b in rad^2/in^2
     int mClosest{0};
     bool mSettling{false};        // reached the end: settling on the final pose
+    SettlePhase mPhase{SettlePhase::Turn};
+    bool mSettleBackwards{false}; // Aim/Drive: backing onto the end point
+    float mSettleHeading{0.0f};   // Drive: the heading it was aimed with
 };
 
 }  // namespace FBLIB
