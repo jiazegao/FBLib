@@ -63,6 +63,16 @@ void autonomous() {
 }
 
 void opcontrol() {
+    // What MCL cost during autonomous, for the terminal (pros terminal):
+    // check it fits in its 25-35 ms period on the Brain
+    const MclTracking::Stats mcl = chassis.mcl().stats();
+    if (mcl.updates > 0) {
+        std::printf("MCL: %lu updates, %.2f ms median, %.2f p95, %.2f max; every %.0f ms (max %.0f); "
+                    "%lu resamples, %lu re-seeds\n",
+                    static_cast<unsigned long>(mcl.updates), mcl.computeMedianMs, mcl.computeP95Ms, mcl.computeMaxMs,
+                    mcl.periodMedianMs, mcl.periodMaxMs, static_cast<unsigned long>(mcl.resamples),
+                    static_cast<unsigned long>(mcl.collapses));
+    }
     startDriverControl();
     while (true) {
         driverControlStep();
