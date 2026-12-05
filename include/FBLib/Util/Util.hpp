@@ -32,9 +32,8 @@ constexpr float DEG_TO_RAD = M_PI / 180.0f;
 constexpr int MAX_DISTANCE_SENSORS = 8;
 
 /// One distance sensor's correction: true distance = reading x scale +
-/// offset (inches). V5 distance sensors are biased per sensor and either way:
-/// team 1239E measured fits of 0.931-1.026 x reading with offsets of -0.65 to
-/// +1.42" on one robot. fit() makes one from readings at known distances.
+/// offset (inches). V5 distance sensors can read a few percent off, each its
+/// own way. fit() makes one from readings at distances measured by hand.
 struct SensorCalibration {
     float scale{1.0f};
     float offset{0.0f};  // inches

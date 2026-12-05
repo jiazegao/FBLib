@@ -95,7 +95,8 @@ public:
 
         // — Sensor model —
         float maxSensorRange = 100.0f;       // inches cast along each beam
-        int maxReadingMm = 2000;             // longer readings are invalid (9999: nothing in range)
+        int maxReadingMm = 2000;             // longer readings are ignored: the sensor returns some
+                                             //   out to ~2600 mm, unreliably (9999: nothing in range)
         float minSensorRange = 10.0f;        // mm: shorter readings are invalid
         int confidenceThreshold = 20;        // readings over 200 mm need this confidence (0-63);
                                              //   1239E's below 20 were a median 23" short
@@ -114,9 +115,10 @@ public:
         float longReadingThreshold = 1.0f;   // inches
         float maxWallAngle = 50.0f;          // degrees off square: readings off a wall at a steeper
                                              //   angle are ignored (1239E's read 3" short at 50-60°)
-        float sensorLagMs = 20.0f;           // readings are this old when used (1239E measured
-                                             //   20-25 ms): they are compared from where the robot
-                                             //   was then
+        float sensorLagMs = 20.0f;           // readings are compared from where the robot was this
+                                             //   long before. 1239E measured them 20-25 ms behind a
+                                             //   wheel read; odometry trails such a read by a few
+                                             //   ms, but 20-25 still worked best in the simulator
         std::array<NearCut, SENSOR_COUNT> nearCuts{};  // per sensor slot
         uint8_t highSensors = 0;             // bit i: slot i is mounted high (see FieldMap)
 

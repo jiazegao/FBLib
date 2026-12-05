@@ -123,9 +123,8 @@ inline FBLIB::ChassisConfig chassisConfig = {
         {-5.833577f, 6.104867f, 0.75f * FBLIB::PI},     // BACK_LEFT
         {-5.833577f, -6.104868f, -0.75f * FBLIB::PI},   // BACK_RIGHT
     }},
-    // Distance sensors read a few percent off, each its own way (1239E
-    // measured 0.931-1.026 x the distance, -0.65 to +1.42"). Fit each one
-    // from readings at three or more known distances
+    // Distance sensors can read a few percent off, each its own way. Fit
+    // each one from readings at three or more distances measured by hand
     // (SensorCalibration::fit) and enter it here.
     .sensorCalibration = {},
 
@@ -210,8 +209,10 @@ inline FBLIB::MclTracking::FieldMap makeFieldMap() {
     addBase(objects, -23.5f, 47.0f);
     addBase(objects, 47.0f, -23.5f);
     addBase(objects, 23.5f, -47.0f);
-    // Alliance bases: only seen once scored (low enough to pass under the
-    // beams until then)
+    // Alliance bases: only once scored, for every sensor. That is 1239E's
+    // map rule, not a fact about heights: check it against the sensor
+    // heights in chassisConfig (the low and high lists, highSensors and the
+    // field groups can follow the heights instead)
     addBase(objects, -47.0f, -23.5f, ALLIANCE_BASE_GROUP + 0);
     addBase(objects, -23.5f, -47.0f, ALLIANCE_BASE_GROUP + 1);
     addBase(objects, 47.0f, 23.5f, ALLIANCE_BASE_GROUP + 2);
@@ -230,7 +231,8 @@ inline FBLIB::MclTracking::FieldMap makeFieldMap() {
         {0.0f, 23.5f}, {0.0f, -23.5f}, {23.5f, 0.0f}, {-23.5f, 0.0f},          // 8-11
     };
     for (int i = 0; i < 12; i++) addPin(objects, pins[i][0], pins[i][1], PIN_GROUP + i);
-    // The centre base's post (its low part is below every sensor)
+    // The centre base: only its post, for every sensor. 1239E's map leaves
+    // the low part out, again a rule rather than a fact about heights
     map.lowCircles = {{0.0f, 0.0f, 1.594f}};
 
     // Every sensor, only if nothing above: the match loaders, a 4" box on the

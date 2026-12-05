@@ -25,15 +25,32 @@
 
 namespace sim {
 
-/// A V5 distance sensor on the robot. Like the real one it reports the
-/// distance to the nearest surface in mm up to 2000 mm (9999 and confidence 0
-/// beyond), confidence 63 beyond 200 mm and 10 nearer (the sensor only rates
-/// far readings), with Gaussian noise, and a new reading every
+/// A V5 distance sensor on the robot. It reports the distance to the nearest
+/// surface in mm with Gaussian noise, confidence 63 beyond 200 mm and 10
+/// nearer (the sensor only rates far readings), and a new reading every
 /// DriveSpec::distancePeriodMs, describing where the robot was
 /// DriveSpec::distanceLatencyMs before that. As team 1239E measured on theirs,
 /// a beam meeting a wall far off square reads short (none to 40°, 3.3" by
 /// 55°, 13.7" from 65°; beyond 55° with confidence 15), and each sensor has
 /// its own bias (scale, offset).
+///
+/// Timing: a reading is 21 ms old on average when read, 17 ms behind a wheel
+/// read made at the same moment (1239E measured 20-25 ms on theirs). But the
+/// simulated motors are read as soon as they refresh, so odometry here is a
+/// few ms fresher than on a robot, and the readings trail the odometry MCL
+/// compares them with by 16-18 ms, close to the 15-20 ms estimated for a
+/// robot running FBLib. A longer latency would match the wheels and overshoot
+/// odometry.
+///
+/// Simpler than the real sensor, so the tests show that MCL behaves like
+/// 1239E's filter but can't rank its constants:
+///   - beyond 2000 mm it reports 9999 (confidence 0); a real one returns
+///     readings out to about 2600 mm, unreliable ones, which
+///     MclTracking::Config::maxReadingMm drops
+///   - it never misreads: a reading is off the map only where a test puts an
+///     object in the beam, while a real one is often several inches off
+///   - its confidence doesn't fall with distance
+///   - every sensor refreshes at the same moment
 struct DistanceSensorSpec {
     int port{0};
     double x{0.0};      // inches ahead of the tracking centre
@@ -85,7 +102,7 @@ struct DriveSpec {
     double halfWidth{7.5};
     std::vector<DistanceSensorSpec> distanceSensors;
     std::uint32_t distancePeriodMs{36};   // 1239E: a new reading every 36 ms
-    double distanceLatencyMs{4.0};        // plus the refresh: 20-25 ms old when read, on average
+    double distanceLatencyMs{4.0};        // see "Timing" at DistanceSensorSpec
     bool steepWallsReadShort{true};
     double distanceNoise{0.01};  // sigma as a fraction of the distance (3 mm at least)
     std::uint32_t seed{1};       // for the reading noise
