@@ -55,6 +55,13 @@ void initialize() {
     selector.init();
     preview.init(&robot_field_image);
     selector.enableDryRun(chassis, preview);
+
+    // In the vexsim simulator, opcontrol() reads this setting; reading it here
+    // too tells vexsim's app of it as the program starts, with the library's
+    // (nothing on the robot: see FBLib/Simulator.hpp)
+    simulator::group("MCL");
+    simulator::choice("localize", {"off", "on", "left", "right"}, "off");
+    simulator::group("");
 }
 
 /// Runs while disabled (before and between matches). The selector screen
@@ -91,7 +98,7 @@ void opcontrol() {
     // `left` or `right` with that route's exclusion lines (a log of that
     // route), `on` with none. (Nothing on the robot: see FBLib/Simulator.hpp.)
     Pose replayStart;
-    const std::string localize = simulator::text("localize", "off");
+    const std::string localize = simulator::choice("localize", {"off", "on", "left", "right"}, "off");
     if (localize != "off" && simulator::startPose(replayStart)) {
         const std::vector<MclTracking::LineObstacle>* lines = nullptr;
         if (localize == "left") lines = &leftAutonObstacles;

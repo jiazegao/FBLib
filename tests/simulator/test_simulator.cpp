@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "framework/fbtest.hpp"
 #include "support/test_robot.hpp"
@@ -30,6 +31,67 @@ vexsim::test::Calls& calls() {
 }
 
 }  // namespace
+
+// (First: a setting is told to vexsim once, the first time it is read, so this
+// has to run before the tests below read any.)
+TEST(Simulator_TheSettingsItReadsAreToldToVexsim) {
+    // vexsim's app offers a program's settings as a form: FBLib tells it each
+    // one it reads, with the value the code has for it (not the run's)
+    CHECK(calls().settings.empty());
+    ChassisConfig given;
+    given.lateralGains = {10.0f, 0.0f, 0.2f};
+    given.angularGains.kP = 171.9f;
+    given.mclConfig.particleCount = 2048;
+    Setting kp("FBLIB_LATERAL_KP", "14");  // what the run gives isn't what is told
+    CHECK_EQ(simulator::configured(given).lateralGains.kP, 14.0f);
+
+    const auto said = [](const char* variable) {
+        const vexsim::test::Said* found = nullptr;
+        for (const vexsim::test::Said& s : calls().settings) {
+            if (s.variable == variable) found = &s;  // (the last time it was told)
+        }
+        return found;
+    };
+    const auto is = [&](const char* variable, const char* kind, const char* value, const char* label,
+                        const char* group) {
+        const vexsim::test::Said* s = said(variable);
+        return s != nullptr && s->kind == kind && s->value == value && s->label == label && s->group == group;
+    };
+    // the selector's first, for the form to start with them
+    CHECK(calls().settings.size() >= 3 && calls().settings[0].variable == "FBLIB_AUTON");
+    CHECK(is("FBLIB_AUTON", "text", "", "auton", "Routine"));
+    CHECK(is("FBLIB_ALLIANCE", "choice", "", "alliance", "Routine"));
+    CHECK(said("FBLIB_ALLIANCE")->choices == (std::vector<std::string>{"red", "blue", "none"}));
+    CHECK(is("FBLIB_SKILLS", "flag", "off", "skills", "Routine"));
+    // the config's, each under its part's heading, as the code has them
+    CHECK(is("FBLIB_LATERAL_KP", "number", "10", "lateral_kp", "Lateral PID"));
+    CHECK(is("FBLIB_LATERAL_KD", "number", "0.2", "lateral_kd", "Lateral PID"));
+    CHECK(is("FBLIB_ANGULAR_KP", "number", "171.9", "angular_kp", "Angular PID"));
+    CHECK(said("FBLIB_ANGULAR_SIGN_FLIP_RESET") != nullptr && said("FBLIB_ANGULAR_SIGN_FLIP_RESET")->kind == "flag");
+    CHECK(said("FBLIB_STALL_TIMEOUT_MS") != nullptr && said("FBLIB_STALL_TIMEOUT_MS")->group == "Exits");
+    CHECK(is("FBLIB_MCL", "flag", "on", "mcl", "MCL"));
+    CHECK(is("FBLIB_MCL_PARTICLES", "number", "2048", "mcl_particles", "MCL"));
+    CHECK(said("FBLIB_MCL_SEED") != nullptr);
+    const std::size_t count = calls().settings.size();
+    CHECK_EQ(count, static_cast<std::size_t>(43));  // the selector's 3, 7 for each PID, 7 exits, MCL's 19
+
+    // told once: reading one again tells nothing more
+    simulator::configured(given);
+    CHECK_EQ(simulator::number("lateral_kp", 99.0f), 14.0f);
+    CHECK_EQ(calls().settings.size(), count);
+    // the selector says which routines there are once they are registered
+    simulator::group("Routine");
+    CHECK(simulator::choice("auton", {"Left 5 pin AWP", "Right 5 pin AWP"}).empty());
+    CHECK_EQ(calls().settings.size(), count + 1);
+    CHECK(is("FBLIB_AUTON", "choice", "", "auton", "Routine"));
+    CHECK(said("FBLIB_AUTON")->choices.size() == 2 && said("FBLIB_AUTON")->choices[1] == "Right 5 pin AWP");
+    simulator::choice("auton", {"Left 5 pin AWP", "Right 5 pin AWP"});
+    CHECK_EQ(calls().settings.size(), count + 1);
+    // and a program's own setting is told as the library's are
+    simulator::group("");
+    CHECK_EQ(simulator::number("intake_speed", 127.0f), 127.0f);
+    CHECK(is("FBLIB_INTAKE_SPEED", "number", "127", "intake_speed", ""));
+}
 
 TEST(Simulator_SettingsComeFromTheRun) {
     CHECK(simulator::active());

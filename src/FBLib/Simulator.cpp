@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,15 @@ namespace simulator {
 
 namespace {
 
+/// The environment variable of the setting `name`: FBLIB_ and its name in capitals
+std::string variable(const char* name) {
+    std::string made = "FBLIB_";
+    for (const char* c = name; *c != '\0'; c++) {
+        made += static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+    }
+    return made;
+}
+
 /// The setting `name` as the run gives it: a benchmark controller's option,
 /// else the environment variable FBLIB_<NAME>
 bool lookup(const char* name, std::string& value) {
@@ -32,14 +43,47 @@ bool lookup(const char* name, std::string& value) {
         value = option->second;
         return true;
     }
-    std::string variable = "FBLIB_";
-    for (const char* c = name; *c != '\0'; c++) {
-        variable += static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
-    }
-    const char* found = std::getenv(variable.c_str());
+    const char* found = std::getenv(variable(name).c_str());
     if (found == nullptr) return false;
     value = found;
     return true;
+}
+
+/// The heading the settings told next go under (group())
+std::string& heading() {
+    static std::string name;
+    return name;
+}
+
+/// Whether vexsim hasn't been told of the setting `name` yet, or was told
+/// of it with other choices (the selector's routines, once they are known)
+bool untold(const char* name, const std::vector<std::string>& choices) {
+    static std::mutex mutex;
+    static std::map<std::string, std::vector<std::string>> told;
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto found = told.find(name);
+    if (found != told.end() && (choices.empty() || found->second == choices)) return false;
+    told[name] = choices;
+    return true;
+}
+
+/// Tell vexsim's app of the setting `name`, the first time it is read: its
+/// variable, the value the code has for it (the fallback), and the values it
+/// can take. A vexsim from before it took them is told nothing.
+template <typename Value>
+void tell(const char* name, const Value& own, const std::vector<std::string>& choices = {}) {
+#ifdef VEXSIM_SETTINGS
+    if (!untold(name, choices)) return;
+    vexsim::SettingInfo info;
+    info.label = name;  // as sim/README.md calls it
+    info.group = heading();
+    info.choices = choices;
+    vexsim::setting(variable(name), own, info);
+#else
+    (void)name;
+    (void)own;
+    (void)choices;
+#endif
 }
 
 void gains(PIDGains& g, const char* kp, const char* ki, const char* kd) {
@@ -65,6 +109,7 @@ bool has(const char* name) {
 }
 
 float number(const char* name, float fallback) {
+    tell(name, fallback);
     std::string value;
     if (!lookup(name, value)) return fallback;
     char* end = nullptr;
@@ -78,6 +123,7 @@ float number(const char* name, float fallback) {
 }
 
 bool flag(const char* name, bool fallback) {
+    tell(name, fallback);
     std::string value;
     if (!lookup(name, value)) return fallback;
     for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -89,18 +135,38 @@ bool flag(const char* name, bool fallback) {
 }
 
 std::string text(const char* name, const std::string& fallback) {
+    tell(name, fallback);
     std::string value;
     return lookup(name, value) ? value : fallback;
 }
 
+std::string choice(const char* name, const std::vector<std::string>& choices, const std::string& fallback) {
+    tell(name, fallback, choices);
+    std::string value;
+    return lookup(name, value) ? value : fallback;
+}
+
+void group(const char* name) {
+    heading() = name != nullptr ? name : "";
+}
+
 ChassisConfig configured(const ChassisConfig& given) {
     ChassisConfig c = given;
+    // The selector's, told first so that vexsim's form starts with them (the
+    // selector reads them, and says which routines there are, once they are
+    // registered: AutonSelector::applyRunSelection())
+    group("Routine");
+    tell("auton", std::string());
+    tell("alliance", std::string(), {"red", "blue", "none"});
+    tell("skills", false);
+    group("Lateral PID");
     gains(c.lateralGains, "lateral_kp", "lateral_ki", "lateral_kd");
-    gains(c.angularGains, "angular_kp", "angular_ki", "angular_kd");
     c.lateralOptions.integralZone = number("lateral_integral_zone", c.lateralOptions.integralZone);
     c.lateralOptions.integralLimit = number("lateral_integral_limit", c.lateralOptions.integralLimit);
     c.lateralOptions.signFlipReset = flag("lateral_sign_flip_reset", c.lateralOptions.signFlipReset);
     c.lateralOptions.derivativeFilter = number("lateral_derivative_filter", c.lateralOptions.derivativeFilter);
+    group("Angular PID");
+    gains(c.angularGains, "angular_kp", "angular_ki", "angular_kd");
     // (the angular zone in degrees: the PID's own unit is the radian)
     c.angularOptions.integralZone =
         degToRad(number("angular_integral_zone_deg", radToDeg(c.angularOptions.integralZone)));
@@ -108,6 +174,7 @@ ChassisConfig configured(const ChassisConfig& given) {
     c.angularOptions.signFlipReset = flag("angular_sign_flip_reset", c.angularOptions.signFlipReset);
     c.angularOptions.derivativeFilter = number("angular_derivative_filter", c.angularOptions.derivativeFilter);
 
+    group("Exits");
     c.exits.settleMs = number("settle_ms", c.exits.settleMs);
     c.exits.nearFactor = number("near_factor", c.exits.nearFactor);
     c.exits.nearMs = number("near_ms", c.exits.nearMs);
@@ -116,6 +183,8 @@ ChassisConfig configured(const ChassisConfig& given) {
     c.exits.speedWindowMs = number("speed_window_ms", c.exits.speedWindowMs);
     c.stallTimeoutMs = number("stall_timeout_ms", c.stallTimeoutMs);
 
+    group("MCL");
+    tell("mcl", true);  // (MclTracking::startTracking() reads it, when a routine starts MCL)
     MclTracking::Config& mcl = c.mclConfig;
     mcl.particleCount = static_cast<int>(number("mcl_particles", static_cast<float>(mcl.particleCount)));
     mcl.resampleThreshold =
@@ -138,6 +207,7 @@ ChassisConfig configured(const ChassisConfig& given) {
     mcl.syncPropDriving = number("mcl_sync_prop_driving", mcl.syncPropDriving);
     mcl.syncPropIdle = number("mcl_sync_prop_idle", mcl.syncPropIdle);
     mcl.seed = static_cast<std::uint32_t>(number("mcl_seed", static_cast<float>(mcl.seed)));
+    group("");
     return c;
 }
 
@@ -301,6 +371,12 @@ bool flag(const char*, bool fallback) {
 std::string text(const char*, const std::string& fallback) {
     return fallback;
 }
+
+std::string choice(const char*, const std::vector<std::string>&, const std::string& fallback) {
+    return fallback;
+}
+
+void group(const char*) {}
 
 ChassisConfig configured(const ChassisConfig& config) {
     return config;

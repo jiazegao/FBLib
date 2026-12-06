@@ -181,7 +181,11 @@ void AutonSelector::changedFromCode() {
 void AutonSelector::applyRunSelection() {
     if (!simulator::active() || mCount.load() == 0) return;  // (routines may be registered later)
     if (mRunSelectionApplied.exchange(true)) return;
-    const std::string auton = simulator::text("auton");
+    // (the routines there are, for vexsim's app to offer where a run picks one)
+    std::vector<std::string> names;
+    for (int i = 0; i < mCount.load(); i++) names.push_back(mAutons[i].name);
+    simulator::group("Routine");
+    const std::string auton = simulator::choice("auton", names);
     bool found = true;
     if (!auton.empty() && !select(auton)) {
         char* end = nullptr;
@@ -194,7 +198,8 @@ void AutonSelector::applyRunSelection() {
         }
     }
     // With a routine and no alliance, red: runSelected() runs nothing without one
-    std::string alliance = simulator::text("alliance", (auton.empty() || !found) ? "" : "red");
+    std::string alliance = simulator::choice("alliance", {"red", "blue", "none"});
+    if (alliance.empty() && !auton.empty() && found) alliance = "red";
     for (char& c : alliance) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (alliance == "red") {
         setAlliance(Alliance::RED);
@@ -205,7 +210,9 @@ void AutonSelector::applyRunSelection() {
     } else if (!alliance.empty()) {
         std::printf("FBLib: the alliance \"%s\" is neither red, blue nor none\n", alliance.c_str());
     }
-    if (simulator::has("skills") && found) setSkills(simulator::flag("skills", false));
+    const bool skills = simulator::flag("skills", false);
+    if (simulator::has("skills") && found) setSkills(skills);
+    simulator::group("");
 }
 
 void AutonSelector::printRoutines() const {

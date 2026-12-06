@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "FBLib/Util/Util.hpp"
 
@@ -22,7 +23,10 @@
 //     thought it was (`vexsim run --headless` lists them, `vexsim sweep`
 //     sums them up over many runs);
 //   - takes settings from the run in place of ChassisConfig's values (gains,
-//     exit conditions, MCL), so a sweep changes them without a rebuild;
+//     exit conditions, MCL), so a sweep changes them without a rebuild, and
+//     tells vexsim which settings it reads, each with the value the code has
+//     for it, so vexsim's app offers them as a form in place of typed
+//     NAME=value lines;
 //   - lets the run pick the selector's routine and alliance, since nobody can
 //     tap the simulated screen (AutonSelector, GUI.hpp);
 //   - runs a route from vexsim's autonomous maker in place of the selected
@@ -64,6 +68,17 @@ bool flag(const char* name, bool fallback);
 
 /// The setting as text
 std::string text(const char* name, const std::string& fallback = "");
+
+/// The setting as text that is one of `choices`: vexsim's app offers them
+/// where a run picks one
+std::string choice(const char* name, const std::vector<std::string>& choices, const std::string& fallback = "");
+
+/// The heading the settings read after this go under in vexsim's app's form
+/// of them ("": none), until the next call. A setting is told to vexsim the
+/// first time it is read (number(), flag(), text(), choice()), with its
+/// fallback as the value the code has for it: read the ones a run can give as
+/// the program starts, so that the form has them all.
+void group(const char* name);
 
 /// `config` with the run's settings in place of its values. Chassis does this
 /// with the config it is given: there is no need to call it.
