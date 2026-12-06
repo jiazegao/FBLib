@@ -1,0 +1,191 @@
+# FBLib in the vexsim simulator
+
+[vexsim](https://github.com/jiazegao/vexsim) builds this PROS project for a PC, unchanged, and runs it against a simulated robot on a simulated field. Its robot slides sideways in a fast turn, its motors run the V5 firmware's loops, heat and sag the battery, and its sensors answer late and with noise.
+
+FBLib's own tests ([tests/](../tests)) check the library's logic on an ideal drivetrain in milliseconds. vexsim answers the other question: what does this code do on a robot that behaves like the real one, over many runs?
+
+| You want to | Run | Takes |
+|---|---|---|
+| see a route, and how each of its motions ended | `vexsim run ... --headless`, or `vexsim ui` | 5 s |
+| know how a route does over many runs, with the robot put down a little differently each time | `vexsim sweep Routes` | 35 s for 16 runs |
+| try gains or MCL settings on a route without a rebuild | `vexsim sweep "Left: angular gains"` | 2 min for 54 runs |
+| tune one motion: a turn, a drive, a curve to a pose, a path | `vexsim bench sim/scenarios/turn_90.yaml` | 20 s for 240 trials |
+
+(Times are on a 4-core PC, after the first build, which takes about 10 s.)
+
+Nothing here changes what runs on the robot. The library's simulator support is one file, [Simulator.cpp](../src/FBLib/Simulator.cpp), which only does anything in a vexsim build.
+
+## Set up
+
+vexsim needs Python 3.11 or newer and g++ 11 or newer (on Windows, MSYS2's; its README has the steps). It doesn't need the PROS toolchain.
+
+```bash
+git clone -b ui https://github.com/jiazegao/vexsim
+python -m pip install -e "vexsim[viz,ui]"
+vexsim doctor        # checks the compiler
+```
+
+The motion reports this folder relies on are on vexsim's `ui` branch (December 2026).
+
+## Run a route
+
+From this project's folder:
+
+```bash
+vexsim run sim/robot.yaml --program . --field sim/field.yaml --start 62,6.5,0 \
+    --env "FBLIB_AUTON=Left 5 pin AWP" --headless
+```
+
+- **`--start`** is where the robot really stands: x, y in inches from the field's centre and its heading in degrees, counter-clockwise from +x. The left route starts at 62, 6.5, 0 and the right one at 6.5, 62, 90.
+- **`--env FBLIB_AUTON=...`** picks the routine, since nobody can tap the simulated screen: its name, or its number from 1. Without it no routine runs, and the console lists the registered ones.
+- **`--headless`** prints the result; leave it out to watch the run in a window. `--seed 4` gives another run: other sensor noise, another battery charge. The same seed gives the same run exactly, MCL's random particles included.
+- **`--mode match`** runs under field control, which ends autonomous at 15 s. The default runs the routine to its end.
+
+The run ends with a table of the motions FBLib made:
+
+```
+  the motions the robot code reported (18), each against its own target:
+      #    ended    took  motion                                       how it ended  really off        it thought        still moving
+      1     2.60    0.50  moveToPoint (35, 14)                         timeout       7.04 in           9.36 in           53.7 in/s, 8°/s
+      2     3.05    0.45  turnToPoint to face (23.5, 23.5), 180° off   timeout       4.5°              3.3°              2.3 in/s, 16°/s
+     ...
+     17    13.86    0.53  turnToPoint to face (47.5, -23.5), 180° off  stopped       4.5°              5.4°              0.0 in/s, 4°/s
+     18    15.42    1.29  moveToPoint (47.5, -23.5)                    settled       0.59 in           0.70 in           1.7 in/s, 0°/s
+  autonomous took 14.94 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)
+```
+
+| Column | Meaning |
+|---|---|
+| ended, took | seconds into autonomous when the motion ended, and how long it ran |
+| how it ended | the motion's `MotionExit`, as `chassis.recentResults()` has it |
+| really off | how far the robot truly was from the motion's target when it ended (for a turn, in degrees) |
+| it thought | the same from FBLib's own pose: `MotionResult::distanceError` or `headingError` |
+| still moving | the robot's true speed and turning then |
+
+The difference between "really off" and "it thought" is the localization error at that moment. The robot can only correct what it knows about.
+
+The last line is the autonomous win point's perimeter rule (SC8): how long `autonomous()` took, and how far the robot's outline was from the nearest wall when it returned.
+
+The template's routes keep 1239E's LemLib timeline, so most motions are cut off by their timeout while still moving, by design: the next motion takes over. Read those rows for where the robot was at each hand-over.
+
+**In the app.** `vexsim ui` in this folder opens vexsim's browser app. Its run bar has "Left 5 pin AWP", "Right 5 pin AWP" and "Driver control" ([.vexsim/launch.yaml](../.vexsim/launch.yaml)). It draws the field, the robot where it really is and where FBLib thinks it is, the distance sensors' beams, and plots of anything the run records. A finished run can be scrubbed back and forth. The app's Sweeps page has the sweeps below, and its Bench page the four benchmarks.
+
+## Routes over many runs: sweeps
+
+A sweep runs saved runs once per seed, and per value of the settings it varies. Each trial puts the robot down a little off its start (here 0.5 in and 1° standard deviation), as a hand does.
+
+```bash
+vexsim sweep --list
+vexsim sweep Routes
+vexsim sweep "Routes: MCL on and off"
+vexsim sweep "Left: angular gains"
+vexsim sweep --runs "Left 5 pin AWP" --vary FBLIB_STOP_SPEED=4,8 --seeds 10    # one that isn't saved
+```
+
+[.vexsim/sweeps.yaml](../.vexsim/sweeps.yaml) has the saved ones. For each run and variation it prints the autonomous time, the perimeter check, how far FBLib's pose was from the truth, and each motion over the trials:
+
+```
+Left 5 pin AWP, on: 8 trials
+  autonomous: 14.94 / 14.94 / 14.94 s (mean / p95 / max), all within its 15 s
+  at its end: clear of the perimeter in 8 of 8 (the nearest wall 12.56 in away at the closest)
+  the code's position: off by 0.95 in on average, 0.73 / 1.09 / 1.11 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 0 of 8
+    #  step                                         ended (s)  really off: mean / p95 / max    it thought    how it ended
+   ...
+   18  moveToPoint (47.5, -23.5)                        15.47  1.02 / 1.60 / 1.61 in           1.00 in       stopped 4, settled 4
+```
+
+The result is kept in `.vexsim/sweeps/` (`result.json`, `trials.csv`, and `steps.csv` with every motion of every trial), and the app's Sweeps page lists it.
+
+## One motion over many trials: benchmarks
+
+`vexsim bench` gives the project one task per trial: a heading to turn to, a distance, a point, a pose, or a path. `simulator::runBenchmark(chassis)`, first in `autonomous()`, runs it with FBLib's motion for it. Each controller in a scenario is this project with its own settings, so gains are compared without a rebuild, on the same seeds.
+
+```bash
+vexsim bench sim/scenarios/turn_90.yaml --seeds 30
+vexsim bench sim/scenarios/drive_48.yaml --seeds 30
+vexsim bench sim/scenarios/to_pose.yaml --seeds 30
+vexsim bench sim/scenarios/s_curve.yaml --seeds 30
+```
+
+| Scenario | Task | FBLib motion |
+|---|---|---|
+| [turn_90.yaml](scenarios/turn_90.yaml) | turn 90° on the spot | `turnToHeading` |
+| [drive_48.yaml](scenarios/drive_48.yaml) | drive 48" and stop | `moveDistance` |
+| [to_pose.yaml](scenarios/to_pose.yaml) | from the origin to (30, 30) facing +y | `moveBoomerang` |
+| [s_curve.yaml](scenarios/s_curve.yaml) | an S through four waypoints, shoved sideways on the way | `moveRAMSETE` |
+
+A benchmark scores the true pose, not FBLib's: success within the task's tolerance, the final error, the time, the localization error, and how the motion ended. It writes `report.html` with the charts, and `vexsim bench compare A B` compares two results seed by seed. To try other values, copy a controller line in the scenario and change its `options`.
+
+## Settings
+
+In a simulated run these take the place of the values in `ChassisConfig` and the motions' parameters. Give one as an environment variable, `FBLIB_` and the name in capitals (`--env FBLIB_LATERAL_KP=12`, a sweep's `vary:`), or under its own name in a benchmark controller's `options`. On the robot they don't exist: the code's values are used.
+
+| Setting | In place of |
+|---|---|
+| `auton`, `alliance`, `skills` | the selector's buttons: a routine's name or its number from 1; `red`, `blue` or `none`; `on` or `off`. With an `auton` and no `alliance`, the alliance is red |
+| `lateral_kp`, `lateral_ki`, `lateral_kd`, `angular_kp`, `angular_ki`, `angular_kd` | `lateralGains`, `angularGains` |
+| `lateral_integral_zone`, `lateral_integral_limit`, `lateral_sign_flip_reset`, `lateral_derivative_filter` | `lateralOptions` |
+| `angular_integral_zone_deg`, `angular_integral_limit`, `angular_sign_flip_reset`, `angular_derivative_filter` | `angularOptions` (the zone in degrees) |
+| `settle_ms`, `near_factor`, `near_ms`, `stop_speed`, `stop_turn_speed`, `speed_window_ms` | `exits` |
+| `stall_timeout_ms` | `stallTimeoutMs` |
+| `mcl` | `off`: `startTracking()` doesn't start MCL, so the route runs on odometry and its wall resets |
+| `mcl_particles`, `mcl_resample_threshold`, `mcl_critical_resample_threshold`, `mcl_resample_jitter`, `mcl_max_dist_from_odom`, `mcl_tracking_wheel_variance`, `mcl_ime_variance`, `mcl_confidence_threshold`, `mcl_near_sigma`, `mcl_far_sigma_fraction`, `mcl_sensor_count_scaling`, `mcl_fault_tolerance`, `mcl_long_reading_tolerance`, `mcl_max_wall_angle`, `mcl_sensor_lag_ms`, `mcl_sync_prop_driving`, `mcl_sync_prop_idle`, `mcl_seed` | the fields of `mclConfig` |
+| `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lead`, `lead_decay`, `b_bar`, `zeta`, `lookahead`, `max_accel`, `hold` | a benchmark's motion: its parameters, and the brake mode (`hold` on or off) |
+
+Your own code can read a setting of its own the same way: `simulator::number("intake_speed", 127)` is 127 on the robot, and whatever `--env FBLIB_INTAKE_SPEED=...` says in a simulated run.
+
+## What the library does in a simulated run
+
+- **Reports its pose** every odometry update. vexsim draws it beside the true pose and measures the difference.
+- **Reports each motion:** its target when it starts (`Motion::goal()`), and its `MotionExit` when it ends. A custom motion that doesn't override `goal()` is listed by its timing alone.
+- **Takes the run's settings** when the `Chassis` is constructed.
+- **Lets the run choose the routine** (`AutonSelector::select()`, also usable on the robot).
+- **Seeds MCL from the run's seed** (`MclTracking::Config::seed`), so a run repeats.
+- **Tells the field what the routine changed.** The simulated claw picks nothing up. So `setPinTaken()` and `setAllianceBaseScored()` in [autons.cpp](../src/robot/autons.cpp) also call `simulator::setElement()`, and the simulated field's element of that name leaves or returns, as it does in MCL's own map. The simulated distance sensors then see what the real ones would.
+
+## The files here
+
+| File | Contents |
+|---|---|
+| [robot.yaml](robot.yaml) | 1239E's six-bar robot as vexsim models it: the drive with its two 5.5 W motors, the mass, the tracking wheel, the six distance sensors with the errors the team's SD-card logs show. A copy of vexsim's `examples/robots/1239e_six_bar_as_logged.yaml`; its header says from which commit |
+| [field.yaml](field.yaml) | The 2026-27 field: walls, bases, and the pins and scored bases a routine can take away or add |
+| [scenarios/](scenarios) | The four benchmarks |
+| [../.vexsim/launch.yaml](../.vexsim/launch.yaml), [sweeps.yaml](../.vexsim/sweeps.yaml) | The saved runs and sweeps, for the commands above and the app |
+
+**For your own robot,** describe it in a `robot.yaml` of your own (vexsim's README, section 4): ports as in your code, mass, wheels, gearing and where the sensors sit. A model nobody measured still shows whether a route's logic works; for numbers worth tuning against, vexsim's calibration guide fits the model to a session of tests on your field.
+
+## What the first runs showed
+
+These are simulation results on vexsim's model of the six-bar robot (6 December 2026), not measurements on the robot. They say what to try first there.
+
+**Routes** (8 runs each, the robot put down 0.5" and 1° off):
+- **Both routes run out of time on their last drive.** It starts at about 14.1 s and needs until 15.4-15.5 s; left to finish, it ends 1.0" from its target on both (1.6" at worst).
+- **Left, under field control** (`--mode match`): `autonomous()` returns at 14.94 s and the drive is cut 5.7" from its target on average (3.0-10.6"), still at 20 in/s. vexsim starts driver control when `autonomous()` returns, 60 ms before a field would disable the robot, so on a field it gets about an inch closer.
+- **Right, under field control:** `autonomous()` is still running at 15 s (it would return at 15.19 s), and the drive is cut 3.8" from its target on average (0.1-9.0").
+- **The perimeter:** the robot is 12.6" or more from the walls when autonomous ends.
+- **MCL is what keeps the routes on target.** With it, FBLib's position is 0.9-1.1" off on average. With `mcl` off it is 6-8" off in every run, and the last drive "settles" 3.6" (left) and 8.3" (right) from its target while FBLib believes it is 0.6-0.8" away. Most of that error is there within 3 s, after the opening swing and the first fast drive: a robot sliding sideways is what one forward tracking wheel can't see.
+
+**Gains on the left route** (6 runs per value; the last drive's true distance to its target):
+- **Angular:** the template's kP 171.9, kD 11.17 gives 1.2" (1.6" at worst). kP 240 gives 0.7-0.9" with kD 8, 11.17 or 16. kP 120 gives 3-8". On the single turn below kD 16 does worst, so kP 240 with kD 8 to 11.17 is what both agree on.
+- **Lateral:** kP 10 and 14 give 1.1-1.5" with kD 0.2 or 0.6 (the template's kP 10, kD 0.2: 1.2"): no winner over 6 runs. kP 7 gives 2.0-2.8".
+
+**Single motions** (30 trials each):
+
+| Motion | Template's values | Better in the simulator |
+|---|---|---|
+| Turn 90° | ends `Stopped` 3.6° off every time (0.68 s); 3% within 2° | kD 8 in place of 11.17: `Settled` every time, 1.3° off, 0.55 s, 87% within 2°. Or kP 240: 1.2° off, 0.67 s |
+| Drive 48" | 0.7" off (1.1" at the 95th percentile), 87% within 1" | kD 0.6: 0.4" off, 100%. kP 14, kD 1.0: 0.2" off, 100% |
+| Boomerang to (30, 30) | flat out: 3.7" off, and odometry 3.9" off, because the robot slides in the curve | `maxSpeed` 100: 1.5" off, 73% within 2" and 3°. At 60 and below it times out or stalls 7-24" short |
+| RAMSETE S-curve with a shove | flat out: strays 9.7" from the path, ends `Stalled` while moving at 17 in/s, 1.8" off at the end | `maxSpeed` 90 with `bBar` 4: strays 3.1", ends `Settled`, 1.4" off at the end |
+
+Two things in these results look like the library's, not the robot's, and are worth a test of their own:
+- **The stall exit can end a motion that is moving** (RAMSETE at 17 in/s above; the boomerang at `maxSpeed` 40, at 5 in/s and 24" short).
+- **The boomerang and RAMSETE don't finish at low speed limits** (boomerang at 60 and below, RAMSETE at 50): they time out short of the target.
+
+## Limits
+
+- **The model isn't the robot.** vexsim's six-bar model is fitted to the team's logs where they exist and assumed elsewhere (its file says which). A gain that wins here is a starting point for the robot, not a result.
+- **Mechanisms don't handle game pieces.** The lift and claw move, but nothing is picked up or scored; the routine tells the field what changed.
+- **Three-wire (ADI) devices** aren't simulated: pneumatics remember their value, inputs read 0.
+- **The brain screen** is a stand-in: the selector and the preview build and run, and nothing is drawn.
+- **The simulated robot's file is a copy.** When vexsim's model of this robot changes, copy it again.

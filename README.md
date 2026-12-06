@@ -5,6 +5,7 @@ A C++ robotics library for VEX V5RC, built on the PROS kernel. It provides:
 - **Localization:** odometry (IMU + tracking wheels or drive encoders), Monte Carlo localization (MCL) and wall-distance localization (RCL) with V5 distance sensors.
 - **Motion control:** move a distance, move to a point, turn to a heading or point, swing turns, arcs, boomerang curves to a pose, and RAMSETE path following, all with blocking or async calls.
 - **Autonomous selector:** an LVGL touchscreen menu that previews each routine's path on the brain screen by simulating it.
+- **Simulation:** the project runs as it is in the [vexsim](https://github.com/jiazegao/vexsim) simulator, which lists each motion against where the robot really was and sweeps gains and settings over many runs without a rebuild ([sim/](sim/README.md)).
 
 **Target:** VEX V5 Brain, PROS kernel 4.2.2 · **Language:** C++20 or newer (the PROS template builds with gnu++26) · **Namespace:** `FBLIB`
 
@@ -190,6 +191,8 @@ chassis.runMotion(std::make_unique<DriveForTime>(0.5f));
 - `distanceError`, `headingError`: copied into the result.
 - `brakeLeft`, `brakeRight`: hold that side with its brake mode instead of driving it, as a swing's pivot side does.
 
+A motion can also say what it aims for by overriding `goal()`, which returns a `MotionGoal`: a name, the target position or heading, and the tolerances. The built-in motions do. Nothing on the robot reads it; in the [simulator](#simulating-with-vexsim) it is what each motion's true error is measured against.
+
 The helpers in Motion.hpp mix lateral and angular commands into left/right (`mixDrive`, positive angular = counter-clockwise) and apply a minimum speed (`applyMinSpeed`; given the direction of the target, it also turns a braking command into `minSpeed` toward it, as the built-in motions do when chained).
 
 ## Localization
@@ -280,6 +283,7 @@ Which readings MCL uses, and how much it trusts them (`ChassisConfig::mclConfig`
 - **Particles** off the field (past 65.2") or over `maxDistFromOdom` (14") from odometry can't be the robot. If no particle explains anything, the filter starts again around odometry (`collapseSpread`, 4").
 - **Cost:** each beam is only tested against the map pieces it can reach from where the particles are. One update of the template's route takes 0.09 ms at the median and 0.25 ms at worst on a desktop PC; 1239E's 2048-particle filter took 3.3-6.5 ms on the Brain. `chassis.mcl().stats()` reports the real update time (median, p95, max), the real period, N_eff, resamples and re-seeds: check them on your Brain (the template prints them to the terminal when driver control starts). The task always sleeps at least `minPauseMs` (15) between updates, so it can't starve odometry and the motions.
 - `chassis.mcl().setSyncing(false)` stops it pulling odometry (say, while pushing another robot), and the filter keeps running.
+- **Random numbers:** the filter seeds itself from the hardware, so no two runs draw the same particles. `mclConfig.seed` (any number but 0) makes it draw the same ones every time, for a test that must repeat. In the simulator the run's seed does that.
 
 **Calibrating distance sensors.** V5 distance sensors can read a few percent off, each its own way. Measure each sensor at three or more distances with a tape measure (a fit against MCL's own position is circular), then fit and enter it; MCL and RCL both use it:
 
@@ -323,6 +327,7 @@ How the controls behave:
 - **Recal:** recalibrates the IMU, which takes about 2 s. It needs the chassis passed to `enableDryRun()`.
 - **`runSelected()`:** does nothing until an alliance is chosen, unless Skills mode is on. The status line reminds you.
 - **`onSelectionChanged(callback)`:** runs your callback after every change.
+- **From code:** `select(index)` or `select("Left side")`, `setAlliance(Alliance::RED)` and `setSkills(true)` choose what the buttons choose, from any task; the screen and the preview follow. `select()` returns false if there is no such routine. Use them for a default, or a jumper on a three-wire port. In the simulator, where nobody can tap the screen, the run chooses ([sim/](sim/README.md#settings)).
 
 To preview, the selector calls your routine in **dry-run mode** from a background task. It does this at start-up and whenever the routine, color or mode changes, since a routine may read `getAlliance()` or `isSkills()` to mirror its path.
 - **Simulated, not executed:** its drive motions run against a simulated robot, and `setPose()` and `getPose()` act on the simulated pose.
@@ -357,6 +362,7 @@ The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a
 | [autons.cpp](src/robot/autons.cpp) | The left and right 5-pin AWP routes, `startLocalization()` and `startAutonomous()` |
 | [field_image.c](src/robot/field_image.c) | The Override field picture behind the path preview |
 | [main.cpp](src/main.cpp) | The PROS lifecycle: the 5.5 W motors' gearing, calibration, the selector with its preview, autonomous and driver control |
+| [sim/](sim/README.md), [.vexsim/](.vexsim) | The robot and the 2026-27 field for the vexsim simulator, benchmarks of single motions, and the saved runs and sweeps of the routes |
 
 The mechanism functions do nothing during a selector preview, and the routes' waits are skipped there. A preview therefore takes milliseconds and moves only the simulated drivetrain.
 
@@ -427,6 +433,7 @@ FBLib/
 │   ├── Auton_Selector/
 │   │   ├── GUI.hpp               ← AutonSelector
 │   │   └── Path_Selector.hpp     ← PathPreview
+│   ├── Simulator.hpp             ← the library in the vexsim simulator: reports, settings per run
 │   └── Util/
 │       ├── Util.hpp              ← Pose, angle and unit helpers, Field constants
 │       ├── pid.hpp               ← PID controller, PIDOptions
@@ -435,6 +442,7 @@ FBLib/
 ├── include/robot/, src/robot/    ← competition template: config, mechanisms, driver, autons
 ├── src/FBLib/                    ← implementations, same layout as include/FBLib
 ├── src/main.cpp                  ← competition template: PROS lifecycle
+├── sim/, .vexsim/                ← for the vexsim simulator: robot, field, benchmarks, saved runs and sweeps
 └── tests/                        ← host tests: PROS stand-ins, simulated drivetrain, test cases
 ```
 
@@ -463,6 +471,25 @@ pros upload        # upload to the V5 Brain
 
 The Makefile builds an application (`IS_LIBRARY:=0`). To build a reusable library template instead, set `IS_LIBRARY:=1` and `LIBNAME:=FBLib`.
 
+## Simulating with vexsim
+
+[vexsim](https://github.com/jiazegao/vexsim) builds this project for a PC, unchanged, and runs it on a simulated robot that slides, lags and reads its sensors late, on the season's field. From this folder:
+
+```bash
+vexsim run sim/robot.yaml --program . --field sim/field.yaml --start 62,6.5,0 \
+    --env "FBLIB_AUTON=Left 5 pin AWP" --headless    # one run of a route: each motion against the truth
+vexsim sweep Routes                                 # both routes, 8 runs each
+vexsim sweep "Left: angular gains"                  # the left route with the turning gains varied
+vexsim bench sim/scenarios/turn_90.yaml --seeds 30  # one turn, 7 sets of gains, 30 trials each
+vexsim ui                                           # the same in a browser, with the field drawn
+```
+
+- **Each motion against the truth:** a run lists every motion with its `MotionExit`, how far the robot really was from the target, and how far FBLib thought it was.
+- **No rebuild to try a value:** gains, exit conditions, MCL's constants and the benchmark motions' parameters are settings of the run (`--env FBLIB_LATERAL_KP=12`).
+- **Nothing on the robot:** [Simulator.cpp](src/FBLib/Simulator.cpp) is the only file that knows about the simulator, and in a robot build its functions do nothing.
+
+[sim/README.md](sim/README.md) has the set-up, every setting, and what the first runs showed. How it differs from the tests below: they check the library's logic in milliseconds on an ideal drivetrain that can't slide sideways; vexsim says what the code does on a model of the real robot, over many runs.
+
 ## Tests
 
 The tests run on your computer, not the brain. They need `make` and g++ or clang++ with C++20; no PROS toolchain.
@@ -476,7 +503,7 @@ make -C tests SAN=thread               # with ThreadSanitizer
 
 They compile the library's own sources against stand-ins for the PROS API ([tests/fakepros](tests/fakepros)):
 - **Tasks** are real threads, so ThreadSanitizer sees real races.
-- **Time** is virtual and only moves forward when every task is waiting. A 15 s routine takes milliseconds and, MCL's random particles aside, runs the same way every time.
+- **Time** is virtual and only moves forward when every task is waiting. A 15 s routine takes milliseconds and, MCL's random particles aside (unless a test sets `mclConfig.seed`), runs the same way every time.
 - **A simulated drivetrain** ([tests/sim](tests/sim)) moves the fake motors, IMU and tracking wheels. Each side follows its voltage with a 0.1 s lag after 1 V of friction, and the motors and IMU report every 10 ms, like the real ones. `brake()` applies the brake mode (BRAKE and HOLD stop much faster than COAST); 0 V coasts, as PROS documents, unless `DriveSpec::zeroVoltsBrakes` says otherwise. A drive can mix in 5.5 W motors.
 - **A simulated field**, where a test asks for one: walls that stop the robot (its wheels stall), and V5 distance sensors that read the walls, the season's field elements at their height, and other objects. Readings follow what 1239E measured on the real sensor: confidence only beyond 200 mm, about 1% noise, a new reading every 36 ms, short readings off a wall met far off square, and an optional bias per sensor. Each describes the robot 4 ms before its refresh, which puts it 16-18 ms behind the odometry MCL compares it with (an estimated 15-20 ms on a robot). The simulated sensor is simpler than the real one: nothing past 2000 mm (a real one returns unreliable readings out to about 2600 mm), no misreadings unless a test puts an object in the beam, confidence that doesn't fall with distance, and every sensor refreshing at once. So the tests show that MCL behaves like 1239E's filter; they can't rank its constants.
 
@@ -490,9 +517,11 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | [test_mcl.cpp](tests/test_mcl.cpp) | MCL: fresh motion noise; culled ray casts match the whole map; field groups; correcting odometry from wall readings, with a robot in one beam; the wall-angle gate and near cuts; re-seeding when odometry leaves every particle; sensor lag compensation while driving; sensor calibration |
 | [test_rcl.cpp](tests/test_rcl.cpp) | One-off wall resets; readings with an obstacle in the way; the `minDelta`/`maxDelta` gate; the estimate between fixes; the sync rate; accumulation |
 | [test_sim.cpp](tests/test_sim.cpp) | The simulation's distance sensors and walls |
+| [test_goals.cpp](tests/test_goals.cpp) | Every motion names its target (`Motion::goal()`); a seed makes MCL repeat |
+| [simulator/test_simulator.cpp](tests/simulator/test_simulator.cpp) | The library as the vexsim simulator builds it (Simulator.cpp with `VEXSIM` defined, against a stand-in that records the calls): settings from the run, the pose and each motion reported, nothing reported by a preview, a benchmark's task run with FBLib's motion, the run's seed, MCL left off |
 | [template/test_template.cpp](tests/template/test_template.cpp) | The template's routes: as path previews, and on the simulated field with the six-bar robot, its sensors and MCL, set down 1.5" off its start on both axes. At 15 s odometry must be within 1" of the truth (0.2-0.6"; 1.2-1.8" with MCL's correction off), and the robot must settle within 1.5" of its target |
 
-GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display, and the simulation is idealized: passing tests don't replace tuning on the robot.
+GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display (vexsim builds and runs both against a stand-in screen that draws nothing), and the simulation is idealized: passing tests don't replace tuning on the robot.
 
 ## Design decisions
 
