@@ -397,6 +397,7 @@ void MclTracking::setPose(const Pose& pose, float spread) {
     // initialized particles on the next predict().
     mOdom.consumeDelta();
     initParticlesAround(pose, spread < 0.0f ? mConfig.resampleJitter : spread);
+    mSetPoseCount++;
 }
 
 void MclTracking::uniformReset() {
@@ -469,6 +470,8 @@ void MclTracking::predictUnlocked(float dtMs) {
     mStepX = (dVertPure * c - dHorizPure * s) * moveScale;
     mStepY = (dVertPure * s + dHorizPure * c) * moveScale;
     mStepTheta = dTheta;
+    mStepVert = dVertPure;
+    mStepHoriz = dHorizPure;
     mRawEstimate.theta = heading;
 
     const bool hasHorizWheel = mOdom.hasHorizontalTracking();
@@ -528,6 +531,11 @@ void MclTracking::updateWeightsUnlocked(float dtMs) {
     const float estX = mRawEstimate.x + mStepX;
     const float estY = mRawEstimate.y + mStepY;
     const float cosMaxWallAngle = std::cos(degToRad(mConfig.maxWallAngle));
+
+    const bool logging = mLog.isOpen();
+    mLogUpdate.sensorCount = 0;
+    const float logCos = std::cos(mRawEstimate.theta);
+    const float logSin = std::sin(mRawEstimate.theta);
 
     Beam beams[SENSOR_COUNT];
     int used[SENSOR_COUNT];
@@ -601,6 +609,20 @@ void MclTracking::updateWeightsUnlocked(float dtMs) {
         if (status == SensorStatus::Used) {
             mValidSensors[i] = true;
             used[usedCount++] = i;
+        }
+        if (logging && mLogUpdate.sensorCount < MclLogUpdate::MAX_SENSORS) {
+            // As 1239E's logs have a sensor: where the estimate before this
+            // update puts it, at this update's heading (MclLog.hpp)
+            static constexpr float CODES[] = {2, 0, 1, 2, 2, 3, 4, 5};  // SensorStatus, as theirs
+            MclLogUpdate::Sensor& line = mLogUpdate.sensors[mLogUpdate.sensorCount++];
+            line.mm = static_cast<float>(mm);
+            line.x = mRawEstimate.x + mount.x * logCos - mount.y * logSin;
+            line.y = mRawEstimate.y + mount.x * logSin + mount.y * logCos;
+            line.angle = mRawEstimate.theta + mount.theta;
+            line.confidence = static_cast<float>(conf);
+            line.size = static_cast<float>(sensor->get_object_size());
+            line.velocity = static_cast<float>(sensor->get_object_velocity());
+            line.status = CODES[static_cast<int>(status)];
         }
     }
     mSensorsUsed = usedCount;
@@ -800,7 +822,9 @@ Pose MclTracking::update() {
 
     float nEff = 0.0f;
     mLastSyncProp = 0.0f;
-    if (normalizeUnlocked(nEff)) {
+    bool resampled = false;
+    const bool held = normalizeUnlocked(nEff);
+    if (held) {
         const Pose estimate = estimateUnlocked().first;
         // Resample when the weight has gathered on few particles: always below
         // the critical threshold, otherwise only after moving a little and not
@@ -812,11 +836,13 @@ Pose MclTracking::update() {
             resampleUnlocked();
             mLastResamplePose = estimate;
             mResamples++;
+            resampled = true;
         }
         mRawEstimate = {estimate.x, estimate.y, mRawEstimate.theta};
         if (mConfig.autoSync) syncUnlocked();
     }
     mLastNEff = nEff;
+    if (mLog.isOpen()) logUpdateUnlocked(dtMs, resampled, !held, nEff, startUs);
 
     static constexpr int REGEN_COUNT = 3;  // pairs of fresh noise values
     for (int i = 0; i < REGEN_COUNT; i++) regenerateNoise();
@@ -833,6 +859,93 @@ void MclTracking::recordTiming(std::uint32_t computeUs, std::uint32_t periodUs) 
         mPeriodUs[mPeriodCount % TIMING_WINDOW] = periodUs;
         mPeriodCount++;
     }
+}
+
+// ============================================================================
+// Logging
+// ============================================================================
+
+bool MclTracking::startLog(const std::string& path) {
+    return startLog(path, LogOptions{});
+}
+
+bool MclTracking::startLog(const std::string& path, const LogOptions& options) {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    mLogOptions = options;
+    mLogOptions.particles = std::clamp(options.particles, 0, MclLogUpdate::MAX_PARTICLES);
+    mLogVertIn = 0.0f;
+    mLogHorizIn = 0.0f;
+    mLogUpdate = MclLogUpdate{};
+    return mLog.open(path);
+}
+
+void MclTracking::stopLog() {
+    // (not under mMutex: closing waits for the log's task, and an update in
+    // progress may still queue its entry, which close() writes)
+    mLog.close();
+}
+
+std::string MclTracking::logPath() const {
+    return mLog.isOpen() ? mLog.path() : std::string();
+}
+
+void MclTracking::logUpdateUnlocked(float dtMs, bool resampled, bool collapsed, float nEff, std::uint64_t startUs) {
+    MclLogUpdate& u = mLogUpdate;
+    const auto& particles = *mParticles;
+    const int n = mConfig.particleCount;
+    u.particleCount = std::min(mLogOptions.particles, n);
+    for (int k = 0; k < u.particleCount; k++) {
+        const Particle& p = particles[static_cast<std::size_t>(k) * n / u.particleCount];
+        u.particles[k][0] = p.x;
+        u.particles[k][1] = p.y;
+    }
+    u.time = mLog.elapsedSeconds();
+    u.x = mRawEstimate.x;
+    u.y = mRawEstimate.y;
+    u.theta = mRawEstimate.theta;
+
+    const float dtSec = std::max(dtMs, 1.0f) / 1000.0f;
+    const Pose odom = mOdom.getPose();  // after this update's sync
+    const auto [stdX, stdY] = spreadUnlocked();
+    const float degPerInch = 360.0f / (PI * std::max(mLogOptions.wheelDiameter, 0.1f));
+    mLogVertIn += mStepVert;
+    mLogHorizIn += mStepHoriz;
+    auto mask = [this](int first, int count, bool whenPresent) {
+        std::uint32_t bits = 0;
+        if (first < 0) return bits;
+        for (int k = 0; k < std::min(count, 24); k++) {
+            if (present(first + k) == whenPresent) bits |= 1u << k;
+        }
+        return bits;
+    };
+
+    float* s = u.stats;
+    s[MclLogUpdate::STD_X] = stdX;
+    s[MclLogUpdate::STD_Y] = stdY;
+    s[MclLogUpdate::CHASSIS_X] = odom.x;
+    s[MclLogUpdate::CHASSIS_Y] = odom.y;
+    s[MclLogUpdate::CHASSIS_THETA] = stdRadToVexDeg(odom.theta);
+    s[MclLogUpdate::SPEED_X] = mStepX / dtSec;
+    s[MclLogUpdate::SPEED_Y] = mStepY / dtSec;
+    s[MclLogUpdate::SPEED_THETA] = radToDeg(mStepTheta) / dtSec;
+    s[MclLogUpdate::D_VERT] = mStepVert;
+    s[MclLogUpdate::D_HORIZ] = -mStepHoriz;  // to the right, as 1239E's
+    s[MclLogUpdate::D_THETA] = mStepTheta;
+    s[MclLogUpdate::VERTICAL_DEG] = mLogVertIn * degPerInch;
+    s[MclLogUpdate::HORIZONTAL_DEG] = -mLogHorizIn * degPerInch;
+    s[MclLogUpdate::IMU_THETA] = mRawEstimate.theta;
+    s[MclLogUpdate::ESS] = collapsed ? std::numeric_limits<float>::quiet_NaN() : nEff;
+    s[MclLogUpdate::RESAMPLED] = resampled ? 1.0f : 0.0f;
+    s[MclLogUpdate::COLLAPSED] = collapsed ? 1.0f : 0.0f;
+    s[MclLogUpdate::VALID_PARTICLES] = static_cast<float>(mValidParticles);
+    s[MclLogUpdate::SYNC] = mLastSyncProp;
+    s[MclLogUpdate::PINS_OFF] = static_cast<float>(mask(mLogOptions.absentGroup, mLogOptions.absentCount, false));
+    s[MclLogUpdate::BASES_SCORED] =
+        static_cast<float>(mask(mLogOptions.presentGroup, mLogOptions.presentCount, true));
+    s[MclLogUpdate::SET_POSE_COUNT] = static_cast<float>(mSetPoseCount);
+    s[MclLogUpdate::MARKER] = static_cast<float>(mLogMarker.load());
+    s[MclLogUpdate::COMPUTE_MS] = static_cast<float>(pros::micros() - startUs) / 1000.0f;
+    mLog.add(u);
 }
 
 // ============================================================================
@@ -966,6 +1079,10 @@ void MclTracking::setDrift(float verticalDrift, float horizontalDrift) {
 
 std::pair<float, float> MclTracking::spread() const {
     std::lock_guard<pros::Mutex> lock(mMutex);
+    return spreadUnlocked();
+}
+
+std::pair<float, float> MclTracking::spreadUnlocked() const {
     const auto& particles = *mParticles;
     const int n = mConfig.particleCount;
     double sumX = 0.0, sumY = 0.0;

@@ -4,12 +4,14 @@
 #include <atomic>
 #include <cstdint>
 #include <random>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "pros/distance.hpp"
 #include "pros/rtos.hpp"
 
+#include "FBLib/Tracking/MclLog.hpp"
 #include "FBLib/Tracking/Odom_Tracking.hpp"
 #include "FBLib/Util/FastTrig.hpp"
 #include "FBLib/Util/Util.hpp"
@@ -323,6 +325,39 @@ public:
     void setDrift(float verticalDrift, float horizontalDrift);
 
     // ========================================================================
+    // Logging
+    // ========================================================================
+
+    /// What a log holds besides the updates themselves
+    struct LogOptions {
+        int particles = 1;       // particles logged each update (1239E's logs: 1), evenly
+                                 //   spaced through the set; up to MclLogUpdate::MAX_PARTICLES
+        // The log's two bit masks, as 1239E's logs have them: the pins and
+        // cups taken off the field, and the alliance bases scored on
+        int absentGroup = -1;    // "pins off": bit k is set while field group
+        int absentCount = 0;     //   absentGroup + k is absent (up to 24 bits)
+        int presentGroup = -1;   // "bases scored": bit k is set while field group
+        int presentCount = 0;    //   presentGroup + k is present
+        float wheelDiameter = 2.75f;  // inches: the travel is logged as a tracking wheel's degrees
+    };
+
+    /// Log every update to a file, in the format of team 1239E's MCL logs
+    /// (MclLog.hpp), which their visualizer and the vexsim simulator read.
+    /// "/usd/..." is the SD card; MclLog::nextPath() gives the next numbered
+    /// name there. False if the file can't be opened (no card). The MCL task
+    /// only queues each update: a task of the log's own does the writing.
+    bool startLog(const std::string& path, const LogOptions& options);
+    bool startLog(const std::string& path);
+    void stopLog();
+    bool isLogging() const { return mLog.isOpen(); }
+    /// The file being written; empty when not logging
+    std::string logPath() const;
+
+    /// A number of your choosing, in every update's stats from now on: to
+    /// find a moment of the routine in the log
+    void setLogMarker(int marker) { mLogMarker = marker; }
+
+    // ========================================================================
     // Accessors
     // ========================================================================
 
@@ -426,6 +461,9 @@ private:
     /// Normalize the weights; false (after re-seeding) if they collapsed
     bool normalizeUnlocked(float& nEff);
     void syncUnlocked();
+    std::pair<float, float> spreadUnlocked() const;
+    /// Finish this update's entry in the log and queue it
+    void logUpdateUnlocked(float dtMs, bool resampled, bool collapsed, float nEff, std::uint64_t startUs);
     void recordTiming(std::uint32_t computeUs, std::uint32_t periodUs);
 
     void run();
@@ -480,6 +518,7 @@ private:
 
     // The last motion step, for the sensor lag (field frame)
     float mStepX{0.0f}, mStepY{0.0f}, mStepTheta{0.0f};
+    float mStepVert{0.0f}, mStepHoriz{0.0f};  // the same step in the robot's frame (left +)
     float mLatestSpeed{0.0f};  // inches/second
 
     // Estimate and filter state
@@ -501,10 +540,20 @@ private:
     int mTimingCount{0};
     int mPeriodCount{0};
 
+    // The log (startLog): the update being put together, and what it counts
+    LogOptions mLogOptions;
+    MclLogUpdate mLogUpdate;
+    float mLogVertIn{0.0f}, mLogHorizIn{0.0f};  // travel since the log began
+    std::uint32_t mSetPoseCount{0};
+    std::atomic<int> mLogMarker{0};
+
     // Guards everything above: the MCL task and user tasks (setPose, sensor
     // and obstacle changes) touch it concurrently. Lock order: this mutex,
     // then OdomTracking's.
     mutable pros::Mutex mMutex;
+
+    // Its queue has a lock of its own; opened and closed under mMutex
+    MclLog mLog;
 
     // Background task. mRunning is written by stopTracking() (caller task)
     // and read by run() (worker task).
