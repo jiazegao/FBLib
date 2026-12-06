@@ -5,7 +5,7 @@ A C++ robotics library for VEX V5RC, built on the PROS kernel. It provides:
 - **Localization:** odometry (IMU + tracking wheels or drive encoders), Monte Carlo localization (MCL) and wall-distance localization (RCL) with V5 distance sensors.
 - **Motion control:** move a distance, move to a point, turn to a heading or point, swing turns, arcs, boomerang curves to a pose, and RAMSETE path following, all with blocking or async calls.
 - **Autonomous selector:** an LVGL touchscreen menu that previews each routine's path on the brain screen by simulating it.
-- **Simulation:** the project runs as it is in the [vexsim](https://github.com/jiazegao/vexsim) simulator, which lists each motion against where the robot really was and sweeps gains and settings over many runs without a rebuild ([sim/](sim/README.md)).
+- **Simulation:** the project runs as it is in the [vexsim](https://github.com/jiazegao/vexsim) simulator, which lists each motion against where the robot really was, sweeps gains and settings over many runs without a rebuild, and draws routes on the field that it exports as routines for the selector ([sim/](sim/README.md)).
 
 **Target:** VEX V5 Brain, PROS kernel 4.2.2 · **Language:** C++20 or newer (the PROS template builds with gnu++26) · **Namespace:** `FBLIB`
 
@@ -364,6 +364,7 @@ The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a
 | [field_image.c](src/robot/field_image.c) | The Override field picture behind the path preview |
 | [main.cpp](src/main.cpp) | The PROS lifecycle: the 5.5 W motors' gearing, calibration, the selector with its preview, autonomous and driver control |
 | [sim/](sim/README.md), [.vexsim/](.vexsim) | The robot and the 2026-27 field for the vexsim simulator, benchmarks of single motions, and the saved runs and sweeps of the routes |
+| [routes/](routes), [vexsim_autons.cpp](src/vexsim_autons.cpp) | Routes drawn in vexsim's autonomous maker (a sample), and the routines it exports them as for the selector: none, until `vexsim route export .` |
 
 The mechanism functions do nothing during a selector preview, and the routes' waits are skipped there. A preview therefore takes milliseconds and moves only the simulated drivetrain.
 
@@ -445,6 +446,7 @@ FBLib/
 ├── src/FBLib/                    ← implementations, same layout as include/FBLib
 ├── src/main.cpp                  ← competition template: PROS lifecycle
 ├── sim/, .vexsim/                ← for the vexsim simulator: robot, field, benchmarks, saved runs and sweeps
+├── routes/                       ← routes drawn in vexsim's autonomous maker
 └── tests/                        ← host tests: PROS stand-ins, simulated drivetrain, test cases
 ```
 
@@ -485,11 +487,14 @@ vexsim sweep "Left: angular gains"                  # the left route with the tu
 vexsim bench sim/scenarios/turn_90.yaml --seeds 30  # one turn, 7 sets of gains, 30 trials each
 vexsim sweep "MCL: sensor lag"                      # MCL's constants, ranked by how well it localizes
 vexsim sweep --runs "Replay an MCL log" --follow ~/logs/mcl_log*.1239e   # your robot's logs, replayed
+vexsim route run routes/left_2_pin.yaml             # a route of the autonomous maker, step by step
+vexsim route export .                               # its routes as routines for the selector
 vexsim ui                                           # the same in a browser, with the field drawn
 ```
 
 - **Each motion against the truth:** a run lists every motion with its `MotionExit`, how far the robot really was from the target, and how far FBLib thought it was.
 - **No rebuild to try a value:** gains, exit conditions, MCL's constants and the benchmark motions' parameters are settings of the run (`--env FBLIB_LATERAL_KP=12`).
+- **Routes drawn on the field:** the autonomous maker runs a route of FBLib's motions as you change it, with FBLib's own dry run as its plan, and exports it as a routine.
 - **Nothing on the robot:** [Simulator.cpp](src/FBLib/Simulator.cpp) is the only file that knows about the simulator, and in a robot build its functions do nothing.
 
 [sim/README.md](sim/README.md) has the set-up, every setting, and what the first runs showed. How it differs from the tests below: they check the library's logic in milliseconds on an ideal drivetrain that can't slide sideways; vexsim says what the code does on a model of the real robot, over many runs.
@@ -526,7 +531,7 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | [simulator/test_simulator.cpp](tests/simulator/test_simulator.cpp) | The library as the vexsim simulator builds it (Simulator.cpp with `VEXSIM` defined, against a stand-in that records the calls): settings from the run, the pose and each motion reported, nothing reported by a preview, a benchmark's task run with FBLib's motion, the run's seed, MCL left off |
 | [template/test_template.cpp](tests/template/test_template.cpp) | The template's routes: as path previews, and on the simulated field with the six-bar robot, its sensors and MCL, set down 1.5" off its start on both axes. At 15 s odometry must be within 1" of the truth (0.2-0.6"; 1.2-1.8" with MCL's correction off), and the robot must settle within 1.5" of its target |
 
-GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display (vexsim builds and runs both against a stand-in screen that draws nothing), and the simulation is idealized: passing tests don't replace tuning on the robot.
+GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan, and runs the template in the vexsim simulator ([sim/check.py](sim/check.py)). They don't cover the selector and path preview, which need the brain's display (vexsim builds and runs both against a stand-in screen that draws nothing), and the simulation is idealized: passing tests don't replace tuning on the robot.
 
 ## Design decisions
 
