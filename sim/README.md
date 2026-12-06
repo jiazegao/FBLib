@@ -73,6 +73,9 @@ The template's routes keep 1239E's LemLib timeline, so most motions are cut off 
 
 **In the app.** `vexsim ui` in this folder opens vexsim's browser app. Its run bar has "Left 5 pin AWP", "Right 5 pin AWP" and "Driver control" ([.vexsim/launch.yaml](../.vexsim/launch.yaml)). It draws the field, the robot where it really is and where FBLib thinks it is, the distance sensors' beams, and plots of anything the run records. A finished run can be scrubbed back and forth. The app's Sweeps page has the sweeps below, and its Bench page the four benchmarks.
 
+- **Motions**, under the field, is the table above as the run makes it. In a finished run, a motion's number takes the playhead to the moment that motion ended.
+- **Settings**, in the run bar, is a form of every [setting](#settings) once the project has run: the routine and the alliance to pick, and each gain and constant with the value the code has for it. What you fill in is that run's; a box left empty keeps the code's value. The library tells vexsim which settings it reads, so the form follows the code.
+
 ## Routes over many runs: sweeps
 
 A sweep runs saved runs once per seed, and per value of the settings it varies. Each trial puts the robot down a little off its start (here 0.5 in and 1° standard deviation), as a hand does.
@@ -97,7 +100,7 @@ Left 5 pin AWP, on: 8 trials
    18  moveToPoint (47.5, -23.5)                        15.47  1.02 / 1.60 / 1.61 in           1.00 in       stopped 4, settled 4
 ```
 
-The result is kept in `.vexsim/sweeps/` (`result.json`, `trials.csv`, and `steps.csv` with every motion of every trial), and the app's Sweeps page lists it.
+The result is kept in `.vexsim/sweeps/` (`result.json`, `trials.csv`, and `steps.csv` with every motion of every trial). The app's Sweeps page shows it: the variations ranked, each one's autonomous time and perimeter check, and every motion over the trials with the variations side by side. Its *Vary* box offers the settings by name, each with the code's value.
 
 ## One motion over many trials: benchmarks
 
@@ -135,7 +138,7 @@ steps:
   - {wait: 300}
 ```
 
-[routes/left_2_pin.yaml](../routes/left_2_pin.yaml) is a sample: the second pin of the left side.
+[routes/left_2_pin.yaml](../routes/left_2_pin.yaml) is a sample: the second pin of the left side, then a path on toward the third.
 
 ```bash
 vexsim ui                                    # in the list: the route's "…", then Edit
@@ -143,7 +146,7 @@ vexsim route run routes/left_2_pin.yaml      # the same run, in a terminal
 vexsim route export .                        # every route as a routine, for the selector
 ```
 
-**In the app,** the steps are on the left and the field on the right. *Add a step* finds a motion, a pause or a function by any part of its name. A field tool (*Move to a point*, *Boomerang to a pose*, *Arc to a point*, *Turn to face a point*) adds that step where you click. The selected step's target drags.
+**In the app,** the steps are on the left and the field on the right. *Add a step* finds a motion, a pause or a function by any part of its name. A field tool (*Move to a point*, *Boomerang to a pose*, *Arc to a point*, *RAMSETE path*, *Turn to face a point*) adds that step where you click. The selected step's target drags, and so do a path's points.
 
 **Each change runs the route twice:**
 
@@ -161,10 +164,13 @@ A step whose dry run already ends `Stopped`, `Stalled` or on its timeout is mark
 | `swing_to_heading: degrees` | `swingToHeading` | the same as a turn, and `locked_side: left` or `right` |
 | `move_arc: [x, y, radius]` | `moveArc` | `forwards`, `max_speed`, `min_speed`, `tolerance` |
 | `move_boomerang: [x, y, degrees]` | `moveBoomerang` | `forwards`, `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lead`, `lead_decay` |
+| `move_ramsete: [[x, y], ...]` | `moveRAMSETE` | `b_bar`, `zeta`, `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lookahead`, `velocity_profile`, `max_accel`, and `end_heading` for the path |
 | `wait: ms`, `wait_until: inches`, `wait_until_done` | `pros::delay`, `waitUntilDist`, `waitUntilSettled` | |
 | `call: robot::closeClaw` | the function, with `args` by parameter name | |
 
-Every motion takes a `timeout` (ms). It waits until it's done unless it says `async: true`, as FBLib's calls do. `moveRAMSETE` isn't a step yet.
+Every motion takes a `timeout` (ms). It waits until it's done unless it says `async: true`, as FBLib's calls do.
+
+**A path** names the points it goes through. `moveRAMSETE` takes poses, so vexsim writes the path out: a smooth curve from where the step before is planned to end, setting off the way the robot is planned to face there, bending through each point, with a pose about every half inch. It ends the way its last stretch goes, or facing `end_heading`. The run follows those poses, the dry run plans with them, and the export writes them above the routine as a `std::vector<FBLIB::Pose>`. Move an earlier step and the path moves with it: export again.
 
 **A step can call** any function a header in `functions` declares that returns `void` and takes numbers, `bool`s or values of an enum. Two of the template's are there for routes:
 
@@ -224,6 +230,8 @@ A replay follows the *estimate* the log recorded: where the robot's own localiza
 
 In a simulated run these take the place of the values in `ChassisConfig` and the motions' parameters. Give one as an environment variable, `FBLIB_` and the name in capitals (`--env FBLIB_LATERAL_KP=12`, a sweep's `vary:`), or under its own name in a benchmark controller's `options`. On the robot they don't exist: the code's values are used.
 
+In the app they are a form: the run bar's *Settings*, once the project has run there. Each box shows the value the code has (`lateral_kp` 10, `angular_kp` 171.9), and the routine is a list of the selector's. `vexsim run ... --headless --settings FILE` writes the same list as JSON.
+
 | Setting | In place of |
 |---|---|
 | `auton`, `alliance`, `skills` | the selector's buttons: a routine's name or its number from 1; `red`, `blue` or `none`; `on` or `off`. With an `auton` and no `alliance`, the alliance is red |
@@ -244,6 +252,7 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 - **Reports its pose** every odometry update. vexsim draws it beside the true pose and measures the difference.
 - **Reports each motion:** its target when it starts (`Motion::goal()`), and its `MotionExit` when it ends. A custom motion that doesn't override `goal()` is listed by its timing alone.
 - **Takes the run's settings** when the `Chassis` is constructed.
+- **Tells vexsim which settings it reads,** each with the value the code has for it and the heading it goes under, and for the routine the names the selector has registered. That is what the app's *Settings* form is made from. A setting is told the first time it is read (`simulator::number()`, `flag()`, `text()`, `choice()`), so read the ones a run can give as the program starts.
 - **Lets the run choose the routine** (`AutonSelector::select()`, also usable on the robot).
 - **Runs a route in the routine's place:** `AutonSelector::runSelected()` asks the simulator for the run's route first (`simulator::runRoute()`), so a route drives where its exported routine will, after everything `autonomous()` does first.
 - **Finishes its first preview before `initialize()` returns.** A simulated autonomous starts the moment `initialize()` returns, where a field leaves the robot disabled for a while. Without the wait, a routine's first motion queued behind the preview's simulated ones.
@@ -305,12 +314,30 @@ Two things in these results look like the library's, not the robot's, and are wo
 
 ## What the maker's first routes showed
 
-Two routes, the sample and one with every motion. Simulation, not the robot.
+The sample, a route with every motion, and paths for `moveRAMSETE`. Simulation, not the robot.
 
-- **The sample runs to its last target:** 6.7 to 7.4 s on three seeds, ending 0.6 to 0.8" from the alliance base at (47, 23.5).
+- **The sample runs to the end of its path:** 8.8 to 10.2 s on six seeds. It scores 0.4 to 0.9" from the alliance base at (47, 23.5), and its path ends 0.9 to 1.4" from (38, 38): settled in five runs, on its timeout in the sixth.
 - **A backwards `moveToPoint` turns much further than its dry run:** the first step, 23" backwards from the start, ends facing 172 to 198° where the dry run ends it at 113°, and 1.9 to 3.5" from its target: on its 2 s timeout in two runs of three, `Stopped` in the third.
 - **Some targets don't work on an ideal drive either:** `moveBoomerang` from (47, 22) facing 68° to (38, 38) facing 0°, lead 0.4, ends `Stalled` 6.6" to the side of its target in FBLib's own dry run. The maker marks such a step before anything is simulated.
-- **An exported routine drives as its route did:** with ideal sensors, each of eight motions ended within 0.11" of where the route's run ended it, and the same way.
+- **An exported routine drives as its route did:** with ideal sensors, each of eight motions ended within 0.11" of where the route's run ended it, and the same way. Along a path the two stay within an inch of each other; how `moveRAMSETE` ends once it is by the path's end can differ (`Stopped` in one, `Stalled` in the other).
+
+**Paths** (`moveRAMSETE` on the simulated robot, three or four seeds a row; the dry run settles on every one):
+
+| Path and settings | Ends | Off its end |
+|---|---|---|
+| 57" through two points, the defaults | `Stalled` after 3.1 s, facing 35° where the path ends at 236° | 2.3" |
+| the same, `max_speed` 90 | `Stalled` after 3.6 s, facing 53 to 57° | 3.1 to 3.3" |
+| the same, `max_speed` 90, `max_accel` 50 | `Stalled` after 4.0 s, facing 52 to 61° | 1.5" |
+| the same, `max_speed` 90, `max_accel` 50, `b_bar` 4 | `Settled` in one run, `Stalled` in two, facing 234° | 0.9 to 1.0" |
+| the same, `max_accel` 40 | `Settled` in 4.7 s, facing 234° | 2.1" |
+| the same, `max_speed` 60 | on its 5 s timeout | 5.0 to 5.3" |
+| the sample's 18" path, `max_accel` 60, `b_bar` 4 | `Stopped` after 2.7 s, facing 351° where the path ends at 347° | 1.0 to 1.5" |
+| the same with `tolerance` 2, `heading_tolerance` 5 | `Settled` in 2.1 to 2.3 s | 0.9 to 1.4" |
+| the sample's path at `max_speed` 80 | `Stalled` after 1 s, without having moved | 16.5" |
+
+- **`max_accel` 100, the default, is more than this robot stops with.** At `max_speed` 90 it reaches the path's end at about 38 in/s, overshoots by 5", and the stall exit ends the motion while it turns back: hence the headings. With `max_accel` 40 to 50 it ends about 2" off or less.
+- **A path at `max_speed` 80 doesn't start from rest.** Its first command is a tenth of its top speed (8 of 127, about 0.75 V), which doesn't move the simulated robot. The profile follows the distance covered, so the command never rises, and the stall exit ends the motion a second later. `min_speed` 25 gets it moving but makes the motion chained: it ends `Passed`, 3 to 6" beyond the end.
+- **The settle doesn't get inside 1" and 2° here.** It ends about an inch and 4° from the path's end, `Stopped`. With `tolerance` 2 and `heading_tolerance` 5 the same end is `Settled`, half a second sooner.
 
 ## Checked on every push
 
@@ -319,8 +346,9 @@ Two routes, the sample and one with every motion. Simulation, not the robot.
 | It runs | A push fails if |
 |---|---|
 | both routes, twice each | a run doesn't finish, FBLib's position is 2.5" off on average or 12" off at any moment, or the robot ends autonomous touching the perimeter |
-| the sample route | a step doesn't end, the robot ends 3" from its last target, or a motion of the dry run doesn't settle |
-| the sample route exported into a copy of the project | the copy doesn't build, or the routine doesn't make the route's motions |
+| the sample route | a step doesn't end, the robot ends 3" from the end of its path, or a motion of the dry run doesn't settle |
+| the sample route exported into a copy of the project | the copy doesn't build, the path isn't written out as poses, or the routine doesn't make the route's motions |
+| a run that writes its settings (`--settings`) | the library doesn't tell vexsim its settings: the routines the selector has, a gain with the code's value |
 | a benchmark of one turn | it doesn't run |
 
 The limits are wide: they catch a change that breaks a route, not one that makes it a little worse. vexsim's own CI runs its tests of FBLib against this branch's head too.

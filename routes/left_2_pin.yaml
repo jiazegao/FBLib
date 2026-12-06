@@ -1,7 +1,8 @@
 # A route made in vexsim's autonomous maker (github.com/jiazegao/vexsim), as a sample of
-# one: the second pin of the left side, with FBLib's own motions. Numbers are inches and
-# degrees clockwise from +y, as FBLib's calls take them. sim/README.md says how to run it,
-# draw another, and export them as routines for the selector.
+# one: the second pin of the left side, then a path on toward the third, with FBLib's own
+# motions. Numbers are inches and degrees clockwise from +y, as FBLib's calls take them.
+# sim/README.md says how to run it, draw another, and export them as routines for the
+# selector.
 version: 1
 name: Left 2 pin
 library: fblib
@@ -21,3 +22,7 @@ steps:
   - {turn_to_heading: 240, timeout: 800}
   - {move_to_point: [47, 23.5], timeout: 2500, forwards: false, max_speed: 60}
   - {call: robot::setAllianceBaseScored, args: {index: 2, scored: true}}
+  # On toward the third pin: a path through (40, 29) to (38, 38), for moveRAMSETE. The
+  # simulated robot needs a gentler stop than moveRAMSETE's own (max_accel), harder steering
+  # (b_bar) and tolerances it can meet to settle on the path's end: sim/README.md has why.
+  - {move_ramsete: [[40, 29], [38, 38]], timeout: 2500, max_accel: 60, b_bar: 4, tolerance: 2, heading_tolerance: 5}

@@ -9,10 +9,12 @@ the template as it is and checks, on the simulated robot and field of sim/:
     position is within 2.5 in of the truth on average and never 12 in from it, and the
     robot ends autonomous clear of the field perimeter;
   - the sample route of vexsim's autonomous maker (routes/left_2_pin.yaml): it runs to its
-    last step and ends within 3 in of its last target, and FBLib's own dry run of it (the
-    maker's plan) settles on every target;
+    last step, a path for moveRAMSETE, and ends within 3 in of the path's end, and FBLib's
+    own dry run of it (the maker's plan) settles on every target;
   - that route exported as a routine into a copy of the project: the copy builds, the
     selector lists the routine under the route's name, and it makes the route's motions;
+  - the settings the library tells vexsim it reads (the app's Settings form): the routines
+    the selector has registered, and the gains with the values the code has for them;
   - a benchmark of a single motion (sim/scenarios/turn_90.yaml).
 
 The numbers are the simulator's, not the robot's: the limits are wide enough that only a
@@ -33,8 +35,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = "routes/left_2_pin.yaml"
 SAMPLE_NAME = "Left 2 pin"
 SAMPLE_START = "57,6.75,0"  # the route's start (57, 6.75, 90), as vexsim's --start has headings
-SAMPLE_MOTIONS = ["moveToPoint", "turnToPoint", "moveToPoint", "turnToHeading", "moveToPoint"]
-LAST_TARGET = (47.0, 23.5)
+SAMPLE_MOTIONS = [
+    "moveToPoint", "turnToPoint", "moveToPoint", "turnToHeading", "moveToPoint", "moveRAMSETE",
+]  # fmt: skip
+LAST_TARGET = (38.0, 38.0)  # where its path ends
 
 problems: list[str] = []
 
@@ -103,6 +107,10 @@ def exported(scratch: Path) -> None:
     vexsim("route", "export", ".", cwd=copy)
     source = (copy / "src" / "vexsim_autons.cpp").read_text(encoding="utf-8")
     expect(f'registerAuton("{SAMPLE_NAME}"' in source, "the export registers the routine under its route's name")
+    expect(
+        "std::vector<FBLIB::Pose> left_2_pin_path_12 = {" in source and "moveRAMSETE(left_2_pin_path_12, " in source,
+        "the export writes the route's path out as the poses moveRAMSETE follows",
+    )
     motions = scratch / "motions.json"
     vexsim(
         "run", "sim/robot.yaml", "--program", ".", "--field", "sim/field.yaml", "--start", SAMPLE_START,
@@ -113,12 +121,35 @@ def exported(scratch: Path) -> None:
     expect(made == SAMPLE_MOTIONS, f"the exported routine makes the route's motions ({', '.join(made) or 'none'})")
 
 
+def settings(scratch: Path) -> None:
+    """What the library tells vexsim of the settings it reads, as a run writes them."""
+    written = scratch / "settings.json"
+    vexsim(
+        "run", "sim/robot.yaml", "--program", ".", "--field", "sim/field.yaml", "--start", "62,6.5,0",
+        "--env", "FBLIB_AUTON=Left 5 pin AWP", "--env", "FBLIB_LATERAL_KP=14", "--headless", "--seconds", "3",
+        "--settings", str(written),
+    )  # fmt: skip
+    said = {s["name"]: s for s in read_json(written.read_text())["settings"]} if written.is_file() else {}
+    expect(len(said) >= 40, f"the library tells vexsim the settings it reads ({len(said)})")
+    routines = said.get("FBLIB_AUTON", {}).get("choices", [])
+    expect(
+        routines[:2] == ["Left 5 pin AWP", "Right 5 pin AWP"],
+        f"with the routines the selector has registered ({', '.join(routines) or 'none'})",
+    )
+    kp = said.get("FBLIB_LATERAL_KP", {})
+    expect(
+        kp.get("kind") == "number" and kp.get("value") not in (None, "", "14") and kp.get("group") == "Lateral PID",
+        f"and a gain with the value the code has for it, not the run's (lateral_kp: {kp.get('value')})",
+    )
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as folder:
         scratch = Path(folder)
         routes(scratch / "routes")
         sample_route()
         exported(scratch)
+        settings(scratch)
         vexsim("bench", "sim/scenarios/turn_90.yaml", "--seeds", "4", "--out", str(scratch / "turn_90"))
     if problems:
         print(f"\n{len(problems)} problem(s):")
