@@ -25,6 +25,9 @@
 //     exit conditions, MCL), so a sweep changes them without a rebuild;
 //   - lets the run pick the selector's routine and alliance, since nobody can
 //     tap the simulated screen (AutonSelector, GUI.hpp);
+//   - runs a route from vexsim's autonomous maker in place of the selected
+//     routine (runRoute() below), so a route can be driven before it is
+//     exported as a routine;
 //   - seeds MCL's random numbers from the run's seed, so a run repeats.
 //
 // An MCL log (MclTracking::startLog) is written in a simulated run as on the
@@ -93,6 +96,22 @@ void motionEnded(const MotionResult& result);
 /// simulated distance sensors see what the real ones would. The simulated
 /// mechanisms pick nothing up themselves.
 void setElement(const std::string& name, bool present);
+
+// ---- vexsim's autonomous maker ----------------------------------------------
+
+/// vexsim's autonomous maker runs a route (FBLib's motions, pauses and the
+/// robot's own functions, one step after another) before it exports it as a
+/// routine. This runs the route the run has, where the routine would run, and
+/// returns true once it is over; it returns false at once in a run without a
+/// route (always, on the robot). AutonSelector::runSelected() calls it, so a
+/// program with a selector needs nothing more. One without calls it where it
+/// would call its routine:
+///
+///     void autonomous() {
+///         if (simulator::runRoute()) return;
+///         myRoutine();
+///     }
+bool runRoute();
 
 // ---- vexsim's benchmark ----------------------------------------------------
 

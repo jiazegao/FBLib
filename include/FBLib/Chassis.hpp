@@ -321,6 +321,12 @@ public:
     /// or accuracy.
     std::vector<MotionResult> recentResults() const;
 
+    /// The id of the motion issued most recently, by any task, previews
+    /// included (0: none yet). Ids count up in the order motions are issued
+    /// (MotionResult::id), so the ids after one reading and up to the next
+    /// are the motions issued in between: what one part of a routine started.
+    std::uint32_t lastMotionId() const;
+
     // ========================================================================
     // Finishing autonomous off the field perimeter
     // ========================================================================

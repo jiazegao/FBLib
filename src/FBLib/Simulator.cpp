@@ -187,6 +187,14 @@ void setElement(const std::string& name, bool present) {
     vexsim::set_element(name, present);
 }
 
+bool runRoute() {
+#ifdef VEXSIM_ROUTES
+    return vexsim::run_route();
+#else
+    return false;  // (a vexsim from before it ran a route where the robot's code says)
+#endif
+}
+
 bool runBenchmark(Chassis& chassis) {
     vexsim::Task& task = vexsim::benchmark_task();
     if (!task) return false;
@@ -313,6 +321,10 @@ void motionStarted(std::uint32_t, const MotionGoal&) {}
 void motionEnded(const MotionResult&) {}
 
 void setElement(const std::string&, bool) {}
+
+bool runRoute() {
+    return false;
+}
 
 bool runBenchmark(Chassis&) {
     return false;

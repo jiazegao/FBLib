@@ -145,6 +145,25 @@ TEST(Queue_StallEndsMotionWithoutTimeout) {
     CHECK_LT(took, 1300u);
 }
 
+// The ids between two readings of lastMotionId() are the motions issued in
+// between, whether or not they have run yet
+TEST(Queue_LastMotionIdCountsTheMotionsIssued) {
+    TestRobot r;
+    CHECK_EQ(r.chassis.lastMotionId(), 0u);
+    const MotionResult first = r.chassis.turnToHeading(90.0f, 1000);
+    CHECK_EQ(first.id, 1u);
+    CHECK_EQ(r.chassis.lastMotionId(), 1u);
+    const std::uint32_t before = r.chassis.lastMotionId();
+    const MotionResult second = r.chassis.moveToPoint(0.0f, 30.0f, 0, {}, true);  // running
+    const MotionResult third = r.chassis.turnToHeading(0.0f, 1000, {}, true);     // queued behind it
+    CHECK_EQ(second.id, before + 1);
+    CHECK_EQ(third.id, before + 2);
+    CHECK_EQ(r.chassis.lastMotionId(), before + 2);
+    CHECK(!r.chassis.isSettled());
+    r.chassis.waitUntilSettled();
+    CHECK_EQ(r.chassis.lastResult().id, before + 2);
+}
+
 TEST(DryRun_PreviewLeavesRobotAlone) {
     TestRobot r;
     const Pose before = r.world.pose();

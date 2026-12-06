@@ -284,3 +284,21 @@ TEST(Simulator_ARunCanLeaveMclOff) {
     pros::delay(200);
     CHECK_EQ(r.chassis.mcl().stats().updates, 0u);
 }
+
+// A run's route (vexsim's autonomous maker) runs where the code asks, in the
+// routine's place; a run without one says so at once
+TEST(Simulator_ARunsRouteRunsWhereTheCodeAsks) {
+    vexsim::test::forget();
+    CHECK(!simulator::runRoute());
+    static int ran = 0;
+    ran = 0;
+    {
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        calls().route = [] { ran++; };
+    }
+    CHECK(simulator::runRoute());
+    CHECK_EQ(ran, 1);
+    CHECK_EQ(calls().routeRuns, 1);
+    vexsim::test::forget();
+    CHECK(!simulator::runRoute());
+}

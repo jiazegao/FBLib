@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#define VEXSIM_ROUTES 1  // (as vexsim's own header says it runs routes)
+
 namespace vexsim {
 
 struct Task {
@@ -61,6 +63,8 @@ struct Calls {
     std::vector<Started> started;
     std::vector<Ended> ended;
     std::vector<std::pair<std::string, bool>> elements;
+    void (*route)() = nullptr;  // the route the run has, if a test gives it one
+    int routeRuns = 0;
 };
 
 inline Calls& calls() {
@@ -75,6 +79,8 @@ inline void forget() {
     made.started.clear();
     made.ended.clear();
     made.elements.clear();
+    made.route = nullptr;
+    made.routeRuns = 0;
 }
 
 }  // namespace test
@@ -110,6 +116,20 @@ inline void motion_ended(int id, const std::string& result, MotionEnd end = Moti
     test::Calls& made = test::calls();
     std::lock_guard<std::mutex> lock(made.mutex);
     made.ended.push_back({id, result, end});
+}
+
+/// The route of the run, run where the robot's code asks: false without one
+inline bool run_route() {
+    void (*route)() = nullptr;
+    {
+        test::Calls& made = test::calls();
+        std::lock_guard<std::mutex> lock(made.mutex);
+        route = made.route;
+        if (route != nullptr) made.routeRuns++;
+    }
+    if (route == nullptr) return false;
+    route();
+    return true;
 }
 
 }  // namespace vexsim

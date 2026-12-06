@@ -795,6 +795,10 @@ void Chassis::waitUntilSettled() {
     }
 }
 
+std::uint32_t Chassis::lastMotionId() const {
+    return mMotionSeqCounter.load();
+}
+
 MotionResult Chassis::lastResult() const {
     const bool simulate = previewing();
     std::lock_guard<pros::Mutex> lock(mResultsMutex);

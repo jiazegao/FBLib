@@ -87,7 +87,9 @@ public:
     void setSkills(bool skills);
 
     /// Run the selected autonomous. In Match mode nothing runs until an
-    /// alliance color is chosen; Skills mode needs no color.
+    /// alliance color is chosen; Skills mode needs no color. (In the vexsim
+    /// simulator, a run with a route from its autonomous maker runs the route
+    /// instead: see simulator::runRoute().)
     void runSelected();
 
     /// Run the selected function directly — no alliance/skills gating.
@@ -97,7 +99,9 @@ public:
     /// Preview the selected routine on `preview` whenever the selection
     /// changes (a dry run in the preview task), starting now, and enable the
     /// Recal button. Previews wait while the robot is enabled under
-    /// competition control and while a real motion is running.
+    /// competition control and while a real motion is running. (In the
+    /// vexsim simulator this returns once the first preview is over, since a
+    /// simulated autonomous starts the moment initialize() returns.)
     void enableDryRun(Chassis& chassis, PathPreview& preview);
 
     /// Callback fired on the display task after every selection change, and
@@ -149,6 +153,7 @@ private:
     std::atomic<PathPreview*> mPreview{nullptr};
     std::atomic<pros::Task*> mPreviewTask{nullptr};
     std::atomic<uint32_t> mPreviewRequest{0};  // bumped on every selection change
+    std::atomic<uint32_t> mPreviewDone{0};     // the newest request whose dry run is over
     std::atomic<bool> mRecalRequested{false};
     std::atomic<Status> mStatus{Status::IDLE};
 

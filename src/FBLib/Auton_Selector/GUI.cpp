@@ -213,6 +213,9 @@ void AutonSelector::printRoutines() const {
 }
 
 void AutonSelector::runSelected() {
+    // In the vexsim simulator, a route from its autonomous maker runs in the
+    // routine's place (nothing on the robot: see FBLib/Simulator.hpp)
+    if (simulator::runRoute()) return;
     applyRunSelection();  // (a simulated run's choice, if init() came before the routines)
     // Match mode: an alliance must be chosen (Skills mode needs none)
     if (!mSkillsMode.load() && mAlliance.load() == Alliance::NONE) {
@@ -251,6 +254,18 @@ void AutonSelector::enableDryRun(Chassis& chassis, PathPreview& preview) {
                                       TASK_STACK_DEPTH_DEFAULT, "FBLib preview");
     }
     requestPreview();  // preview the current selection now
+
+    // On a field the robot sits disabled after initialize(), and the preview
+    // is long over when autonomous starts. A simulated run starts autonomous
+    // the moment initialize() returns, so there the first preview is waited
+    // for (up to a second): otherwise a routine's first motion would queue
+    // behind the preview's simulated ones, as it never does in a match.
+    if (simulator::active()) {
+        const uint32_t start = pros::millis();
+        while (mPreviewDone.load() != mPreviewRequest.load() && pros::millis() - start < 1000) {
+            pros::delay(2);
+        }
+    }
 }
 
 // ============================================================================
@@ -300,6 +315,7 @@ void AutonSelector::previewLoop() {
         std::vector<Pose> path;
         if (mCount.load() > 0) path = runDryRun(*chassis);
         previewed = request;
+        mPreviewDone = request;
         if (mPreviewRequest.load() != request) continue;  // selection changed meanwhile: run again
 
         PathPreview* preview = mPreview.load();
