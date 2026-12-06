@@ -1,0 +1,103 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "FBLib/Util/Util.hpp"
+
+// ============================================================================
+// Simulator — FBLib in the vexsim simulator (github.com/jiazegao/vexsim)
+// ============================================================================
+//
+// vexsim builds a PROS project for a PC and runs it against a simulated robot
+// on a simulated field. It defines VEXSIM for that build. On the robot none
+// of this does anything: every function returns at once, a setting is always
+// its fallback, and the library behaves exactly as without this file.
+//
+// In a simulated run the library, by itself:
+//   - reports the chassis's pose, so vexsim shows FBLib's estimate beside
+//     where the robot really is, and measures the difference;
+//   - reports each motion's target and how it ended, so vexsim can say how
+//     far the robot really was from the target, apart from how far FBLib
+//     thought it was (`vexsim run --headless` lists them, `vexsim sweep`
+//     sums them up over many runs);
+//   - takes settings from the run in place of ChassisConfig's values (gains,
+//     exit conditions, MCL), so a sweep changes them without a rebuild;
+//   - lets the run pick the selector's routine and alliance, since nobody can
+//     tap the simulated screen (AutonSelector, GUI.hpp);
+//   - seeds MCL's random numbers from the run's seed, so a run repeats.
+//
+// A setting comes from an environment variable, FBLIB_ and its name in
+// capitals (`vexsim run ... --env FBLIB_LATERAL_KP=12`, a sweep's `vary:`),
+// or, in a vexsim benchmark, from the controller's options under its own name
+// (`options: {lateral_kp: 12}`). sim/README.md lists them all.
+// ============================================================================
+
+namespace FBLIB {
+
+struct ChassisConfig;
+struct MotionGoal;
+struct MotionResult;
+class Chassis;
+
+namespace simulator {
+
+/// Whether this build runs in the simulator
+bool active();
+
+/// Whether the run gives the setting `name` ("lateral_kp")
+bool has(const char* name);
+
+/// The setting as a number; `fallback` when the run doesn't give it (always,
+/// on the robot) or gives something that isn't a number
+float number(const char* name, float fallback);
+
+/// The setting as on or off: 1, true, on, yes or 0, false, off, no
+bool flag(const char* name, bool fallback);
+
+/// The setting as text
+std::string text(const char* name, const std::string& fallback = "");
+
+/// `config` with the run's settings in place of its values. Chassis does this
+/// with the config it is given: there is no need to call it.
+ChassisConfig configured(const ChassisConfig& config);
+
+/// The run's seed for random numbers, so a simulated run repeats exactly
+/// (0: none, as on the robot)
+std::uint32_t seed();
+
+// ---- Reports to the simulator (Chassis makes them) -------------------------
+
+/// The pose the robot's odometry has
+void reportPose(const Pose& pose);
+
+/// A motion started, with what it aims for. `id` is its MotionResult::id.
+void motionStarted(std::uint32_t id, const MotionGoal& goal);
+
+/// It ended, this way
+void motionEnded(const MotionResult& result);
+
+/// A field element the routine took away or put back (a pin picked up, a
+/// base scored on): the simulated field's element of this name leaves the
+/// field or returns to it, if the field's file lets it change, so the
+/// simulated distance sensors see what the real ones would. The simulated
+/// mechanisms pick nothing up themselves.
+void setElement(const std::string& name, bool present);
+
+// ---- vexsim's benchmark ----------------------------------------------------
+
+/// `vexsim bench` gives a robot program one task at a time: a point or a pose
+/// to drive to, a heading to turn to, a distance, a path. This runs it with
+/// FBLib's motion for it, from the start pose the benchmark gives, and returns
+/// true; the motion's parameters are settings too (max_speed, lead, b_bar, ...).
+/// It returns false at once when the run isn't a benchmark: call it first in
+/// autonomous().
+///
+///     void autonomous() {
+///         if (simulator::runBenchmark(chassis)) return;
+///         selector.runSelected();
+///     }
+bool runBenchmark(Chassis& chassis);
+
+}  // namespace simulator
+}  // namespace FBLIB

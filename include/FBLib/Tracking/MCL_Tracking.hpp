@@ -76,6 +76,10 @@ public:
         float maxResampleSpeed = 40.0f;      // inches/second
         float resampleJitter = 0.75f;        // inches (standard deviation) added to each
                                              //   resampled particle; also setPose()'s spread
+        std::uint32_t seed = 0;              // for the filter's random numbers. 0: a new one each
+                                             //   time, from the hardware (in the simulator, from
+                                             //   the run's seed, so a run repeats exactly); any
+                                             //   other number gives the same numbers every time
         float collapseSpread = 4.0f;         // inches: when no particle explains anything
                                              //   (every weight ~0), re-seed around odometry
         float particleBound = 65.2f;         // the robot's centre can't be nearer a wall than

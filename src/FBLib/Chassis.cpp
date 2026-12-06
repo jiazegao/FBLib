@@ -5,6 +5,7 @@
 #include <limits>
 #include <mutex>
 
+#include "FBLib/Simulator.hpp"
 #include "pros/motors.hpp"
 
 namespace FBLIB {
@@ -202,8 +203,11 @@ PIDOptions withLegacyOptions(PIDOptions options, float windupRange, bool flipRes
 }
 }  // namespace
 
+Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors, const ChassisConfig& config)
+    : Chassis(drivetrain, sensors, simulator::configured(config), Configured{}) {}
+
 Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
-                 const ChassisConfig& config)
+                 const ChassisConfig& config, Configured)
     : mDrivetrain(drivetrain),
       mConfig(config),
       mOdom(sensors),
@@ -280,6 +284,7 @@ Chassis::~Chassis() {
 void Chassis::runOdomTask() {
     while (!mOdomTaskShouldStop) {
         mOdom.update();
+        simulator::reportPose(mOdom.getPose());  // (nothing on the robot)
         pros::delay(10);
     }
 }
@@ -570,6 +575,7 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
     MotionContext ctx{mLateralPID, mAngularPID, mDrivetrain.trackWidth, mDrivetrain.maxSpeedInPerSec(),
                       exits.nearFactor};
     req.motion->start(simulate ? simulatedPose() : mOdom.getPose(), ctx);
+    if (!simulate) simulator::motionStarted(req.seq, req.motion->goal());  // (nothing on the robot)
 
     MotionResult result;
     result.id = req.seq;
@@ -699,6 +705,7 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
     }
 
     if (!simulate) {
+        simulator::motionEnded(result);  // (nothing on the robot)
         if (result.exit != MotionExit::Passed) {
             // Hold where it ended, using the brake mode (0 V would ignore it)
             mDrivetrain.brake();

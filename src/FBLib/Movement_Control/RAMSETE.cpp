@@ -65,6 +65,19 @@ int lookaheadIndex(const std::vector<Pose>& path, const Pose& pose,
 RamseteMotion::RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params)
     : mPath(path), mParams(params) {}
 
+MotionGoal RamseteMotion::goal() const {
+    MotionGoal goal;
+    goal.name = "moveRAMSETE";
+    if (!mPath.empty()) {  // the path's last pose, with its heading
+        goal.x = mPath.back().x;
+        goal.y = mPath.back().y;
+        goal.theta = mPath.back().theta;
+    }
+    goal.tolerance = mParams.targetTolerance;
+    goal.headingTolerance = mParams.headingTolerance;
+    return goal;
+}
+
 void RamseteMotion::start(const Pose& pose, const MotionContext& ctx) {
     const size_t n = mPath.size();
     mCumLen.assign(n, 0.0f);

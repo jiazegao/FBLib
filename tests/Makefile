@@ -42,16 +42,23 @@ LIB_OBJS := $(call objs,$(LIB_SRCS))
 HARNESS_OBJS := $(call objs,$(HARNESS_SRCS))
 TEST_OBJS := $(call objs,$(TEST_SRCS))
 TEMPLATE_OBJS := $(call objs,$(TEMPLATE_SRCS))
+# The library in the vexsim simulator: Simulator.cpp built as vexsim builds it
+# (-DVEXSIM, against fakepros/vexsim/sim.hpp), and the rest as it is. Only
+# that file knows the difference.
+SIMULATOR_SRC := $(ROOT)/src/FBLib/Simulator.cpp
+SIMULATOR_OBJS := $(filter-out $(call objs,$(SIMULATOR_SRC)),$(LIB_OBJS)) $(BUILD)/obj/vexsim/Simulator.o \
+                  $(call objs,simulator/test_simulator.cpp)
 
 .PHONY: all test build sanitizers clean
 
 all: test
 
-build: $(BUILD)/fblib_tests $(BUILD)/template_tests
+build: $(BUILD)/fblib_tests $(BUILD)/template_tests $(BUILD)/simulator_tests
 
 test: build
 	$(BUILD)/fblib_tests $(ARGS)
 	$(BUILD)/template_tests $(ARGS)
+	$(BUILD)/simulator_tests $(ARGS)
 
 sanitizers:
 	$(MAKE) test SAN=
@@ -63,6 +70,13 @@ $(BUILD)/fblib_tests: $(LIB_OBJS) $(HARNESS_OBJS) $(TEST_OBJS)
 
 $(BUILD)/template_tests: $(LIB_OBJS) $(HARNESS_OBJS) $(TEMPLATE_OBJS)
 	$(CXX) $^ $(LDFLAGS) -o $@
+
+$(BUILD)/simulator_tests: $(SIMULATOR_OBJS) $(HARNESS_OBJS)
+	$(CXX) $^ $(LDFLAGS) -o $@
+
+$(BUILD)/obj/vexsim/Simulator.o: $(SIMULATOR_SRC)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) -DVEXSIM=1 $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/obj/root/%.o: $(ROOT)/%.cpp
 	@mkdir -p $(dir $@)

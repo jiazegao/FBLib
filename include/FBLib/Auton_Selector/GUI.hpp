@@ -70,6 +70,22 @@ public:
     bool isSkills() const { return mSkillsMode.load(); }
     int count() const { return mCount.load(); }
 
+    /// Choose from code what the screen's buttons choose: the routine, by its
+    /// position (0 = the first registered) or its name, the alliance color,
+    /// and Match or Skills mode. The screen follows, and the preview is drawn
+    /// again. select() returns false, changing nothing, if there is no such
+    /// routine. Safe to call from any task.
+    ///
+    /// In the vexsim simulator, where nobody can tap the screen, a run's
+    /// settings choose (see Simulator.hpp): `auton` is a routine's name or its
+    /// number from 1, `alliance` is red, blue or none, `skills` is on or off.
+    /// With an `auton` and no `alliance`, the alliance is red, so that
+    /// runSelected() runs it.
+    bool select(int index);
+    bool select(const std::string& name);
+    void setAlliance(Alliance alliance);
+    void setSkills(bool skills);
+
     /// Run the selected autonomous. In Match mode nothing runs until an
     /// alliance color is chosen; Skills mode needs no color.
     void runSelected();
@@ -98,6 +114,12 @@ private:
     static void recalibrateCb(lv_event_t* e);
     static void timerCb(lv_timer_t* timer);
 
+    /// A choice made from code: the display task redraws, the preview reruns
+    void changedFromCode();
+    /// The simulated run's choice of routine, alliance and mode, once
+    void applyRunSelection();
+    void printRoutines() const;
+
     // Display task
     void selectionChanged();
     void refresh();
@@ -120,6 +142,7 @@ private:
     PathPreviewCallback mPathPreviewCallback;
     std::atomic<bool> mCallbackPending{false};
     std::atomic<bool> mLabelsDirty{false};
+    std::atomic<bool> mRunSelectionApplied{false};
 
     // Dry-run wiring (set by enableDryRun)
     std::atomic<Chassis*> mChassis{nullptr};

@@ -98,9 +98,29 @@ struct MotionResult {
     bool reached() const;
 };
 
+/// What a motion aims for, for reports and logs: its name and its target.
+/// Filled in by each motion (Motion::goal()); a field left NaN is one the
+/// motion doesn't have (a turn has no position to reach).
+struct MotionGoal {
+    const char* name{"motion"};
+    float x{std::numeric_limits<float>::quiet_NaN()};  // where it should end (inches)
+    float y{std::numeric_limits<float>::quiet_NaN()};
+    float theta{std::numeric_limits<float>::quiet_NaN()};  // the heading to end at
+                             // (standard-math radians); with `facing`, how far
+                             // counter-clockwise of the point to face
+    bool facing{false};      // it should end facing (x, y), not there
+    float tolerance{std::numeric_limits<float>::quiet_NaN()};         // inches
+    float headingTolerance{std::numeric_limits<float>::quiet_NaN()};  // degrees
+};
+
 class Motion {
 public:
     virtual ~Motion() = default;
+
+    /// What this motion aims for. Valid once start() has run: a motion
+    /// defined relative to where the robot is (moveDistance) fixes its target
+    /// there. The default says only "motion".
+    virtual MotionGoal goal() const;
 
     /// Called once, immediately before the first update(), with the pose at
     /// that moment. Motions that are defined relative to where the robot is

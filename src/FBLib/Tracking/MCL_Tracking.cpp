@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <mutex>
 
+#include "FBLib/Simulator.hpp"
 #include "FBLib/Util/FastTrig.hpp"
 
 namespace FBLIB {
@@ -279,6 +281,16 @@ void MclTracking::regenerateNoise() {
 // Constructor / Destructor
 // ============================================================================
 
+namespace {
+/// The seed for a filter's random numbers: its config's, else the simulated
+/// run's, else one from the hardware
+std::uint32_t seedFor(const MclTracking::Config& config) {
+    if (config.seed != 0) return config.seed;
+    const std::uint32_t run = simulator::seed();
+    return run != 0 ? run : static_cast<std::uint32_t>(std::random_device{}());
+}
+}  // namespace
+
 MclTracking::MclTracking(OdomTracking& odom,
                          std::array<pros::Distance*, SENSOR_COUNT> distanceSensors,
                          const Pose& startPose,
@@ -286,7 +298,7 @@ MclTracking::MclTracking(OdomTracking& odom,
     : mConfig(config),
       mOdom(odom),
       mDistanceSensors(distanceSensors),
-      mGen(std::random_device{}()),
+      mGen(seedFor(config)),
       mDist(0.0f, 1.0f) {
     mConfig.particleCount = std::clamp(mConfig.particleCount, 1, PARTICLE_MAX);
 
@@ -310,6 +322,12 @@ MclTracking::~MclTracking() {
 // ============================================================================
 
 void MclTracking::startTracking() {
+    // A simulated run can leave MCL off (the setting mcl), to compare a route
+    // with and without it
+    if (!simulator::flag("mcl", true)) {
+        std::printf("FBLib: MCL is off for this run (the setting mcl)\n");
+        return;
+    }
     if (mTask == nullptr) {
         {
             std::lock_guard<pros::Mutex> lock(mMutex);

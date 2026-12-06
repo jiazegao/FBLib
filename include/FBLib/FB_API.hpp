@@ -41,6 +41,9 @@
 // — Chassis (coordination: queue, tasks, timeouts, dry-run) —
 #include "FBLib/Chassis.hpp"
 
+// — The vexsim simulator's hooks (nothing on the robot) —
+#include "FBLib/Simulator.hpp"
+
 // — Auton Selector —
 #include "FBLib/Auton_Selector/GUI.hpp"
 #include "FBLib/Auton_Selector/Path_Selector.hpp"

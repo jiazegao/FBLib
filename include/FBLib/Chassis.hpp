@@ -212,6 +212,8 @@ public:
     // Construction
     // ========================================================================
 
+    /// In the vexsim simulator, a run's settings take the place of `config`'s
+    /// values (see Simulator.hpp); on the robot it is used as it is.
     Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
             const ChassisConfig& config = {});
 
@@ -411,6 +413,10 @@ public:
     void resetDryRunPath();
 
 private:
+    /// The public constructor's work, with the config as it will be used
+    struct Configured {};
+    Chassis(Drivetrain& drivetrain, const OdomSensors& sensors, const ChassisConfig& config, Configured);
+
     // ========================================================================
     // Motion task
     // ========================================================================

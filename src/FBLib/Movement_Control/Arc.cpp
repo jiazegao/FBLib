@@ -110,6 +110,15 @@ void ArcMotion::start(const Pose& pose, const MotionContext& ctx) {
     mPrevAngle = startAngle;
 }
 
+MotionGoal ArcMotion::goal() const {
+    MotionGoal goal;
+    goal.name = "moveArc";
+    goal.x = mTargetX;
+    goal.y = mTargetY;
+    goal.tolerance = mParams.targetTolerance;
+    return goal;
+}
+
 MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     if (mAlreadyThere) {
         MotionOutput out;
