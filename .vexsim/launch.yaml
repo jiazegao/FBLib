@@ -23,3 +23,32 @@ configurations:
     field: sim/field.yaml
     mode: driver
     start: [62, 6.5, 0]
+
+  # A real robot's MCL log, replayed through this code (vexsim run --follow LOG, vexsim sweep
+  # --follow LOGS, or pick a log in the app): a virtual driver drives the simulated robot
+  # along the logged path with the sticks, and MCL starts where the log does.
+  - name: Replay an MCL log
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    mode: driver
+    follow: {curve: [15, 20, 1.05]}
+    env: {FBLIB_LOCALIZE: 'on'}
+
+  # The same for a log of one of the routes, with that route's exclusion lines (the beams
+  # MCL ignores on that side of the field), as the route itself sets them
+  - name: Replay a left route's MCL log
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    mode: driver
+    follow: {curve: [15, 20, 1.05]}
+    env: {FBLIB_LOCALIZE: left}
+
+  - name: Replay a right route's MCL log
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    mode: driver
+    follow: {curve: [15, 20, 1.05]}
+    env: {FBLIB_LOCALIZE: right}

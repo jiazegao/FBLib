@@ -46,3 +46,50 @@ sweeps:
     seeds: 6
     placement_sd: [0.5, 0.5, 1]
     max_seconds: 30
+
+  # MCL's constants, ranked by how far FBLib's position is from the truth (`vexsim sweep`
+  # prints the ranking). Replay your own robot's logs with the same settings:
+  #   vexsim sweep "MCL: sensor lag" --runs "Replay an MCL log" --follow /path/to/mcl_log*.1239e
+  - name: 'MCL: sensor lag'
+    description: 'How old MCL takes a reading to be (the template: 20 ms), on both routes'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL_SENSOR_LAG_MS: [0, 10, 20, 30, 40]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'MCL: particles'
+    description: 'How many particles (the template: 2048). Computing time is free in the simulator: check it on the Brain'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL_PARTICLES: [128, 256, 512, 1024, 2048]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'MCL: readings the map does not explain'
+    description: 'What a reading nothing on the map explains costs a particle (faultTolerance; the template: 0.2)'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL_FAULT_TOLERANCE: [0.05, 0.1, 0.2, 0.4, 0.8]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'MCL: how hard it pulls odometry'
+    description: 'The share of the gap odometry is pulled each update while driving (the template: 0.35)'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL_SYNC_PROP_DRIVING: [0.1, 0.2, 0.35, 0.5, 0.8]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30

@@ -283,6 +283,7 @@ Which readings MCL uses, and how much it trusts them (`ChassisConfig::mclConfig`
 - **Particles** off the field (past 65.2") or over `maxDistFromOdom` (14") from odometry can't be the robot. If no particle explains anything, the filter starts again around odometry (`collapseSpread`, 4").
 - **Cost:** each beam is only tested against the map pieces it can reach from where the particles are. One update of the template's route takes 0.09 ms at the median and 0.25 ms at worst on a desktop PC; 1239E's 2048-particle filter took 3.3-6.5 ms on the Brain. `chassis.mcl().stats()` reports the real update time (median, p95, max), the real period, N_eff, resamples and re-seeds: check them on your Brain (the template prints them to the terminal when driver control starts). The task always sleeps at least `minPauseMs` (15) between updates, so it can't starve odometry and the motions.
 - `chassis.mcl().setSyncing(false)` stops it pulling odometry (say, while pushing another robot), and the filter keeps running.
+- **A log of every update:** `chassis.mcl().startLog(MclLog::nextPath(), options)` writes each update to the SD card: every sensor's reading, confidence, object size and whether it was used, the estimate, and the filter's state (N_eff, resamples, the motion it applied). The format and the numbering (`mcl_log<N>.1239e`) are team 1239E's, so their visualizer reads FBLib's logs, and so does the [vexsim simulator](#simulating-with-vexsim): it plays a log beside a simulated run, replays its path, and `vexsim mcl-stats` scores the sensors and the filter from it. A task of the log's own does the writing, so an update only queues its entry. With no card in, `nextPath()` is empty: log nothing. `setLogMarker(n)` puts a number of yours in every update from then on, to find a moment of the routine ([MclLog.hpp](include/FBLib/Tracking/MclLog.hpp) has the format).
 - **Random numbers:** the filter seeds itself from the hardware, so no two runs draw the same particles. `mclConfig.seed` (any number but 0) makes it draw the same ones every time, for a test that must repeat. In the simulator the run's seed does that.
 
 **Calibrating distance sensors.** V5 distance sensors can read a few percent off, each its own way. Measure each sensor at three or more distances with a tape measure (a fit against MCL's own position is circular), then fit and enter it; MCL and RCL both use it:
@@ -359,7 +360,7 @@ The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a
 | [config.hpp](include/robot/config.hpp) | Ports, sensor mounts and calibration, gains, drive curves, MCL/RCL settings and the season's field data: the field map (with the alliance bases and pins as field groups), the starts, and the MCL obstacles for each side's routes |
 | [mechanisms.cpp](src/robot/mechanisms.cpp) | Front intake, claw (homing, `clawListen`), lift (PID hold with a software hard stop, stall-detecting reset) and wedge, run by one task |
 | [driver.cpp](src/robot/driver.cpp) | Tank drive and the button map documented in [driver.hpp](include/robot/driver.hpp) |
-| [autons.cpp](src/robot/autons.cpp) | The left and right 5-pin AWP routes, `startLocalization()` and `startAutonomous()` |
+| [autons.cpp](src/robot/autons.cpp) | The left and right 5-pin AWP routes, `startLocalization()` (which also starts MCL's log, if `LOG_MCL` in config.hpp says so and a card is in) and `startAutonomous()` |
 | [field_image.c](src/robot/field_image.c) | The Override field picture behind the path preview |
 | [main.cpp](src/main.cpp) | The PROS lifecycle: the 5.5 W motors' gearing, calibration, the selector with its preview, autonomous and driver control |
 | [sim/](sim/README.md), [.vexsim/](.vexsim) | The robot and the 2026-27 field for the vexsim simulator, benchmarks of single motions, and the saved runs and sweeps of the routes |
@@ -429,6 +430,7 @@ FBLib/
 │   ├── Tracking/
 │   │   ├── Odom_Tracking.hpp     ← TrackingWheel, OdomSensors, OdomTracking
 │   │   ├── MCL_Tracking.hpp      ← Monte Carlo localization
+│   │   ├── MclLog.hpp            ← its log of every update, in 1239E's format
 │   │   └── RCL_Tracking.hpp      ← wall-distance localization
 │   ├── Auton_Selector/
 │   │   ├── GUI.hpp               ← AutonSelector
@@ -481,6 +483,8 @@ vexsim run sim/robot.yaml --program . --field sim/field.yaml --start 62,6.5,0 \
 vexsim sweep Routes                                 # both routes, 8 runs each
 vexsim sweep "Left: angular gains"                  # the left route with the turning gains varied
 vexsim bench sim/scenarios/turn_90.yaml --seeds 30  # one turn, 7 sets of gains, 30 trials each
+vexsim sweep "MCL: sensor lag"                      # MCL's constants, ranked by how well it localizes
+vexsim sweep --runs "Replay an MCL log" --follow ~/logs/mcl_log*.1239e   # your robot's logs, replayed
 vexsim ui                                           # the same in a browser, with the field drawn
 ```
 
@@ -515,6 +519,7 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | [test_ramsete.cpp](tests/test_ramsete.cpp) | RAMSETE gain scaling, no speed bias from the lookahead, offset correction, settling at the end (including a sideways jump in the estimate late in the path), chaining |
 | [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits (a chained motion never brakes below `minSpeed`); progress restarting for a new phase; `MotionResult` and the result logs |
 | [test_mcl.cpp](tests/test_mcl.cpp) | MCL: fresh motion noise; culled ray casts match the whole map; field groups; correcting odometry from wall readings, with a robot in one beam; the wall-angle gate and near cuts; re-seeding when odometry leaves every particle; sensor lag compensation while driving; sensor calibration |
+| [test_mcllog.cpp](tests/test_mcllog.cpp) | MCL's log: the format (1239E's, line by line), how its files are numbered, and what an update holds: none lost, the travel adding up to the drive, the field's groups and the marker as they stood |
 | [test_rcl.cpp](tests/test_rcl.cpp) | One-off wall resets; readings with an obstacle in the way; the `minDelta`/`maxDelta` gate; the estimate between fixes; the sync rate; accumulation |
 | [test_sim.cpp](tests/test_sim.cpp) | The simulation's distance sensors and walls |
 | [test_goals.cpp](tests/test_goals.cpp) | Every motion names its target (`Motion::goal()`); a seed makes MCL repeat |

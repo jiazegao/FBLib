@@ -18,7 +18,8 @@ void initLocalization();
 /// `wallSensor` faces (a DistanceSlot, or -1 for none; see
 /// Chassis::resetFromSensor), then start MCL with `mclObstacles`
 /// (leftAutonObstacles or rightAutonObstacles from config.hpp: beams crossing
-/// them are ignored). In a preview only the pose is set.
+/// them are ignored), logging to the SD card if LOG_MCL says so and a card
+/// is in. In a preview only the pose is set.
 void startLocalization(const FBLIB::Pose& start,
                        const std::vector<FBLIB::MclTracking::LineObstacle>* mclObstacles,
                        int wallSensor);

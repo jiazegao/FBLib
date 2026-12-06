@@ -14,6 +14,8 @@
 #include "main.h"
 
 #include <cstdio>
+#include <string>
+#include <vector>
 
 #include "FBLib/FB_API.hpp"
 #include "robot/autons.hpp"
@@ -77,6 +79,20 @@ void opcontrol() {
                     static_cast<unsigned long>(mcl.collapses));
     }
     startDriverControl();
+    // In the vexsim simulator, a real robot's log can be replayed through
+    // this code: a virtual driver drives the simulated robot along the logged
+    // path with the sticks (`vexsim run --follow LOG`), and with the setting
+    // `localize` MCL starts where the log does, as if a route had started it:
+    // `left` or `right` with that route's exclusion lines (a log of that
+    // route), `on` with none. (Nothing on the robot: see FBLib/Simulator.hpp.)
+    Pose replayStart;
+    const std::string localize = simulator::text("localize", "off");
+    if (localize != "off" && simulator::startPose(replayStart)) {
+        const std::vector<MclTracking::LineObstacle>* lines = nullptr;
+        if (localize == "left") lines = &leftAutonObstacles;
+        if (localize == "right") lines = &rightAutonObstacles;
+        startLocalization(replayStart, lines, -1);
+    }
     while (true) {
         driverControlStep();
         pros::delay(20);

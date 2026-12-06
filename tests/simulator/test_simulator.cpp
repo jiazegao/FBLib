@@ -254,6 +254,20 @@ TEST(Simulator_TheRunsSeedAndTheFieldsElements) {
         CHECK_EQ(a.x, b.x);
         CHECK_EQ(a.y, b.y);
     }
+    // where the run put the robot down: x, y and degrees clockwise from +Y
+    Pose start{1.0f, 2.0f, 3.0f};
+    CHECK(!simulator::startPose(start));
+    CHECK_EQ(start.x, 1.0f);  // (left as it was)
+    {
+        Setting where("VEXSIM_START", "62,6.5,90");
+        REQUIRE(simulator::startPose(start));
+        CHECK_NEAR(start.x, 62.0f, 1e-4f);
+        CHECK_NEAR(start.y, 6.5f, 1e-4f);
+        CHECK_NEAR(start.theta, 0.0f, 1e-4f);  // facing +X
+        Setting broken("VEXSIM_START", "here");
+        CHECK(!simulator::startPose(start));
+    }
+
     vexsim::test::forget();
     simulator::setElement("pin or cup 3", false);
     std::lock_guard<std::mutex> lock(calls().mutex);

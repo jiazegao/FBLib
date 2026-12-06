@@ -97,6 +97,17 @@ void startLocalization(const Pose& start, const std::vector<MclTracking::LineObs
     // Also re-centres MCL's particles and the RCL estimate on the result
     if (wallSensor >= 0) chassis.resetFromSensor(wallSensor);
     chassis.mcl().setObstacles(mclObstacles);
+    if (LOG_MCL && !chassis.mcl().isLogging()) {
+        // One log a run, from the first start. With no card in, nextPath() is
+        // empty and nothing is logged.
+        const std::string path = MclLog::nextPath();
+        MclTracking::LogOptions options;
+        options.absentGroup = PIN_GROUP;  // the log's "pins off" and "bases scored" masks
+        options.absentCount = 12;
+        options.presentGroup = ALLIANCE_BASE_GROUP;
+        options.presentCount = 4;
+        if (!path.empty()) chassis.mcl().startLog(path, options);
+    }
     chassis.mcl().startTracking();
 }
 

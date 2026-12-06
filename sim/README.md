@@ -10,6 +10,8 @@ FBLib's own tests ([tests/](../tests)) check the library's logic on an ideal dri
 | know how a route does over many runs, with the robot put down a little differently each time | `vexsim sweep Routes` | 35 s for 16 runs |
 | try gains or MCL settings on a route without a rebuild | `vexsim sweep "Left: angular gains"` | 2 min for 54 runs |
 | tune one motion: a turn, a drive, a curve to a pose, a path | `vexsim bench sim/scenarios/turn_90.yaml` | 20 s for 240 trials |
+| rank MCL's constants by how well it localizes | `vexsim sweep "MCL: sensor lag"` | 2 min for 60 runs |
+| replay your robot's MCL logs through the filter | `vexsim sweep --runs "Replay an MCL log" --follow LOGS` | 1 min for 24 replays |
 
 (Times are on a 4-core PC, after the first build, which takes about 10 s.)
 
@@ -116,6 +118,53 @@ vexsim bench sim/scenarios/s_curve.yaml --seeds 30
 
 A benchmark scores the true pose, not FBLib's: success within the task's tolerance, the final error, the time, the localization error, and how the motion ended. It writes `report.html` with the charts, and `vexsim bench compare A B` compares two results seed by seed. To try other values, copy a controller line in the scenario and change its `options`.
 
+## Localization
+
+FBLib's own tests show that MCL behaves like 1239E's filter; they can't rank its constants, because their sensor is too simple. vexsim's distance sensors are fitted to the team's SD-card logs: readings arrive late, a wall met at a glancing angle reads short, the lift gets in front of a sensor. Here the constants can be ranked, and your robot's own logs replayed through the filter.
+
+**MCL's log.** The template logs every MCL update to the SD card (`LOG_MCL` in [config.hpp](../include/robot/config.hpp)), and a simulated run has a card when it is given a folder for one:
+
+```bash
+vexsim run sim/robot.yaml --program . --field sim/field.yaml --start 62,6.5,0 \
+    --env "FBLIB_AUTON=Left 5 pin AWP" --headless --sd card
+vexsim mcl-stats card/mcl_log1.1239e
+```
+
+`mcl-stats` scores a log, a real robot's or a simulated one's, by the measures 1239E's MCL review used. For the sensors: how often they see nothing, their confidence, the sample period. For the filter: the readings used each update, how many of them the map can't explain, N_eff, resamples, and how far each sensor's readings trail the tracking wheel. The app plays a log on the field, update by update.
+
+**Rank a constant on the routes.** The sweeps named "MCL: ..." vary one constant on both routes and end with the values ranked by how far FBLib's position was from the truth:
+
+```bash
+vexsim sweep "MCL: sensor lag"
+```
+```
+ranked by how far the code's position was from the truth, each over 12 trials (2 runs):
+   #  FBLIB_MCL_SENSOR_LAG_MS  on average  at the end   at worst  lost (over 6 in off)
+   1  20                          1.05 in     0.68 in    5.74 in  0 of 12
+   2  40                          1.07 in     0.57 in    5.73 in  0 of 12
+   3  30                          1.09 in     0.65 in    7.24 in  1 of 12
+   4  10                          1.22 in     1.15 in    6.76 in  2 of 12
+   5  0                           1.28 in     1.12 in    6.43 in  2 of 12
+```
+
+Any setting in the table below can be ranked the same way: `--vary FBLIB_MCL_NEAR_SIGMA=0.5,0.8,1.2` on a saved sweep or with `--runs`.
+
+**Replay your robot's logs.** `--follow` drives the simulated robot along the path a log recorded, through this program's driver control, and the setting `localize` starts MCL where the log starts. The simulated robot goes where the real one went, with simulated sensors, and vexsim knows where it truly is:
+
+```bash
+vexsim run sim/robot.yaml --program . --field sim/field.yaml --mode driver --curve 15,20,1.05 \
+    --follow ~/logs/mcl_log162.1239e --env FBLIB_LOCALIZE=left --headless --sd card
+vexsim sweep --runs "Replay a left route's MCL log" --follow ~/logs/mcl_log16*.1239e \
+    --vary FBLIB_MCL_SENSOR_LAG_MS=0,10,20,30,40 --seeds 2
+```
+
+- **`localize`** is `left` or `right` for a log of that route (MCL ignores the beams that cross that route's exclusion lines, as the route sets them), and `on` for any other log.
+- **`--curve 15,20,1.05`** is the template's drive curve, which the virtual driver inverts to hold the sticks. The saved runs "Replay ..." have it.
+- **The sweep** replays every log with every value, and ranks the values over all the logs.
+- **With `--sd`,** the replay writes FBLib's own log of the same drive, to score with `mcl-stats` beside the robot's.
+
+A replay follows the *estimate* the log recorded: where the robot's own localization was wrong, the replay drives the wrong path too. And the simulated field has only what its file has: no other robots, unless the field file adds them.
+
 ## Settings
 
 In a simulated run these take the place of the values in `ChassisConfig` and the motions' parameters. Give one as an environment variable, `FBLIB_` and the name in capitals (`--env FBLIB_LATERAL_KP=12`, a sweep's `vary:`), or under its own name in a benchmark controller's `options`. On the robot they don't exist: the code's values are used.
@@ -129,6 +178,7 @@ In a simulated run these take the place of the values in `ChassisConfig` and the
 | `settle_ms`, `near_factor`, `near_ms`, `stop_speed`, `stop_turn_speed`, `speed_window_ms` | `exits` |
 | `stall_timeout_ms` | `stallTimeoutMs` |
 | `mcl` | `off`: `startTracking()` doesn't start MCL, so the route runs on odometry and its wall resets |
+| `localize` | the template starts MCL when driver control starts, where the run put the robot down: `left` or `right` with that route's exclusion lines, `on` with none. For a [replay of a log](#localization), which runs in driver control |
 | `mcl_particles`, `mcl_resample_threshold`, `mcl_critical_resample_threshold`, `mcl_resample_jitter`, `mcl_max_dist_from_odom`, `mcl_tracking_wheel_variance`, `mcl_ime_variance`, `mcl_confidence_threshold`, `mcl_near_sigma`, `mcl_far_sigma_fraction`, `mcl_sensor_count_scaling`, `mcl_fault_tolerance`, `mcl_long_reading_tolerance`, `mcl_max_wall_angle`, `mcl_sensor_lag_ms`, `mcl_sync_prop_driving`, `mcl_sync_prop_idle`, `mcl_seed` | the fields of `mclConfig` |
 | `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lead`, `lead_decay`, `b_bar`, `zeta`, `lookahead`, `max_accel`, `hold` | a benchmark's motion: its parameters, and the brake mode (`hold` on or off) |
 
@@ -141,6 +191,7 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 - **Takes the run's settings** when the `Chassis` is constructed.
 - **Lets the run choose the routine** (`AutonSelector::select()`, also usable on the robot).
 - **Seeds MCL from the run's seed** (`MclTracking::Config::seed`), so a run repeats.
+- **Logs MCL as on the robot:** to the SD card, which a run has when it is given a folder for one (`--sd FOLDER`).
 - **Tells the field what the routine changed.** The simulated claw picks nothing up. So `setPinTaken()` and `setAllianceBaseScored()` in [autons.cpp](../src/robot/autons.cpp) also call `simulator::setElement()`, and the simulated field's element of that name leaves or returns, as it does in MCL's own map. The simulated distance sensors then see what the real ones would.
 
 ## The files here
@@ -150,7 +201,7 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 | [robot.yaml](robot.yaml) | 1239E's six-bar robot as vexsim models it: the drive with its two 5.5 W motors, the mass, the tracking wheel, the six distance sensors with the errors the team's SD-card logs show. A copy of vexsim's `examples/robots/1239e_six_bar_as_logged.yaml`; its header says from which commit |
 | [field.yaml](field.yaml) | The 2026-27 field: walls, bases, and the pins and scored bases a routine can take away or add |
 | [scenarios/](scenarios) | The four benchmarks |
-| [../.vexsim/launch.yaml](../.vexsim/launch.yaml), [sweeps.yaml](../.vexsim/sweeps.yaml) | The saved runs and sweeps, for the commands above and the app |
+| [../.vexsim/launch.yaml](../.vexsim/launch.yaml), [sweeps.yaml](../.vexsim/sweeps.yaml) | The saved runs (the two routes, driver control, and the replay of a log) and sweeps (routes, gains, MCL's constants), for the commands above and the app |
 
 **For your own robot,** describe it in a `robot.yaml` of your own (vexsim's README, section 4): ports as in your code, mass, wheels, gearing and where the sensors sit. A model nobody measured still shows whether a route's logic works; for numbers worth tuning against, vexsim's calibration guide fits the model to a session of tests on your field.
 
@@ -160,10 +211,19 @@ These are simulation results on vexsim's model of the six-bar robot (6 December 
 
 **Routes** (8 runs each, the robot put down 0.5" and 1° off):
 - **Both routes run out of time on their last drive.** It starts at about 14.1 s and needs until 15.4-15.5 s; left to finish, it ends 1.0" from its target on both (1.6" at worst).
-- **Left, under field control** (`--mode match`): `autonomous()` returns at 14.94 s and the drive is cut 5.7" from its target on average (3.0-10.6"), still at 20 in/s. vexsim starts driver control when `autonomous()` returns, 60 ms before a field would disable the robot, so on a field it gets about an inch closer.
+- **Left, under field control** (`--mode match`): `autonomous()` returns at 14.94 s, the drive goes on, and at 15 s it is cut 4.6" from its target on average (1.8-9.6"), still at 20 in/s.
 - **Right, under field control:** `autonomous()` is still running at 15 s (it would return at 15.19 s), and the drive is cut 3.8" from its target on average (0.1-9.0").
 - **The perimeter:** the robot is 12.6" or more from the walls when autonomous ends.
 - **MCL is what keeps the routes on target.** With it, FBLib's position is 0.9-1.1" off on average. With `mcl` off it is 6-8" off in every run, and the last drive "settles" 3.6" (left) and 8.3" (right) from its target while FBLib believes it is 0.6-0.8" away. Most of that error is there within 3 s, after the opening swing and the first fast drive: a robot sliding sideways is what one forward tracking wheel can't see.
+
+**Localization** (the routes: 12 runs per value; replays: the nine logs of 1239E's robot from 12/3, twice each, with the left route's exclusion lines):
+- **FBLib's filter in the simulator is scored like the team's on the robot.** By `mcl-stats`, over the nine real logs and over FBLib's logs of their replays: readings used per update 2.48 and 2.42; of those, off the map 32% and 26%; N_eff 765 and 694; resamples 6.2 and 7.5 a second; the estimate's jitter 0.24" and 0.25"; no collapse in either.
+- **Sensor lag:** 20 ms does best on the routes (1.05" off on average, never lost) and on the replays (0.96"); 0 ms does worst on both (1.28", lost in 2 of 12; on the replays 1.07"). 1239E found 20-25 ms on the robot.
+- **Particles:** on the routes 2048 is never lost; 1024 is lost in 1 run of 12, 512 in 3, 256 in 5 and 128 in 6. On the replays 2048 is 0.96" off on average and lost at some point in 3 of 18; 512 is 1.21" and 7; 128 is 1.40" and 6. Computing time is free in the simulator, so this says what fewer particles cost, not what the Brain can afford.
+- **Readings the map doesn't explain** (`faultTolerance`): 0.1 to 0.8 all work (1.04-1.13"); at 0.05 the filter is lost in 6 runs of 12.
+- **How hard MCL pulls odometry** (`syncPropDriving`): 0.1 to 0.8 are within noise of each other (1.03-1.13"); the template's 0.35 is never lost.
+- **MCL on the replays:** with it 0.96" off on average; without it 3.59", lost in 6 of 18.
+- **Where a replay loses the robot** (over 6" off at some point): nearly always in two of the nine logs, one of which runs 87 s, far past the route, where the left route's exclusion lines leave MCL few beams. Replay such a log with `localize` `on`.
 
 **Gains on the left route** (6 runs per value; the last drive's true distance to its target):
 - **Angular:** the template's kP 171.9, kD 11.17 gives 1.2" (1.6" at worst). kP 240 gives 0.7-0.9" with kD 8, 11.17 or 16. kP 120 gives 3-8". On the single turn below kD 16 does worst, so kP 240 with kD 8 to 11.17 is what both agree on.

@@ -27,6 +27,10 @@
 //     tap the simulated screen (AutonSelector, GUI.hpp);
 //   - seeds MCL's random numbers from the run's seed, so a run repeats.
 //
+// An MCL log (MclTracking::startLog) is written in a simulated run as on the
+// robot: to the SD card, which a run has when it is given a folder for one
+// (`vexsim run --sd FOLDER`).
+//
 // A setting comes from an environment variable, FBLIB_ and its name in
 // capitals (`vexsim run ... --env FBLIB_LATERAL_KP=12`, a sweep's `vary:`),
 // or, in a vexsim benchmark, from the controller's options under its own name
@@ -65,6 +69,12 @@ ChassisConfig configured(const ChassisConfig& config);
 /// The run's seed for random numbers, so a simulated run repeats exactly
 /// (0: none, as on the robot)
 std::uint32_t seed();
+
+/// Where the run put the robot down (`vexsim run --start`, or where the log
+/// it follows starts), for code that has to be told: localization started in
+/// driver control, to replay a real robot's log through it. False on the
+/// robot, and in a run that doesn't say.
+bool startPose(Pose& pose);
 
 // ---- Reports to the simulator (Chassis makes them) -------------------------
 

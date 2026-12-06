@@ -148,6 +148,15 @@ std::uint32_t seed() {
     return mixed == 0 ? 1 : mixed;  // (0 means "none")
 }
 
+bool startPose(Pose& pose) {
+    // "x,y,theta" as vexsim gives poses to robot code: inches, and degrees clockwise from +Y
+    const char* given = std::getenv("VEXSIM_START");
+    float x = 0.0f, y = 0.0f, theta = 0.0f;
+    if (given == nullptr || std::sscanf(given, "%f,%f,%f", &x, &y, &theta) != 3) return false;
+    pose = {x, y, vexToStdRad(theta)};
+    return true;
+}
+
 void reportPose(const Pose& pose) {
     vexsim::report_pose(pose.x, pose.y, stdRadToVexDeg(pose.theta));
 }
@@ -291,6 +300,10 @@ ChassisConfig configured(const ChassisConfig& config) {
 
 std::uint32_t seed() {
     return 0;
+}
+
+bool startPose(Pose&) {
+    return false;
 }
 
 void reportPose(const Pose&) {}

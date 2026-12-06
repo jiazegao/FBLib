@@ -168,6 +168,11 @@ inline FBLIB::Chassis chassis(drivetrain, odomSensors, chassisConfig);
 // the alliance bases only block the beams once something is scored on them,
 // and pins and cups are taken off the field. See autons.hpp's
 // setAllianceBaseScored() and setPinTaken().
+// MCL writes a log of every update to the SD card, when one is in: a new
+// numbered file each time the program starts localizing (mcl_log<N>.1239e,
+// the format and the numbering of 1239E's logs; see FBLib/Tracking/MclLog.hpp)
+constexpr bool LOG_MCL = true;
+
 constexpr int ALLIANCE_BASE_GROUP = 0;  // + 0-3: (-47, -23.5), (-23.5, -47), (47, 23.5), (23.5, 47)
 constexpr int PIN_GROUP = 4;            // + 0-11, see makeFieldMap() below
 
