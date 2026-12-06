@@ -39,8 +39,14 @@ struct RAMSETEParams {
     float lookaheadDist{2.0f};         // reference point this far ahead along the path (inches);
                                        // long lookaheads cut corners and override the speed profile
     bool useVelocityProfile{true};     // profile v_d for accel/decel along path
-    float maxAccel{100.0f};            // in/s², used when useVelocityProfile (a 450 rpm
-                                       // drive manages 150+; lower it if wheels slip)
+    float maxAccel{100.0f};            // in/s², used when useVelocityProfile: how fast the
+                                       // speed rises and falls along the path, and how hard
+                                       // it may corner (a 450 rpm drive manages 150+ in a
+                                       // straight line; lower it if wheels slip, or if the
+                                       // robot runs wide in bends)
+    float settlePush{100.0f};          // motor units per second: how fast the output grows
+                                       // while the robot is at rest short of where it should
+                                       // be, in the settle or on the path (see below); 0 = never
 };
 
 // ============================================================================
@@ -52,15 +58,49 @@ struct RAMSETEParams {
 // length ahead of the robot's progress, which only ever moves forward; the
 // speed comes from a profile along the path (maxSpeed, maxAccel).
 //
+// The start: the profile rises with the distance covered and with the time
+// since the start, whichever asks for more. By distance alone a robot that
+// its first command doesn't move (a tenth of the top speed is under many
+// drives' static friction) would never be asked for more.
+//
+// Bends: the profile is no faster than a sideways acceleration of maxAccel
+// allows (speed^2 x curvature), and it slows down for a bend ahead of it.
+//
+// The stop: on the way to the end of the path the forward command is never
+// more than the lateral PID's for the distance left, so the robot slows down
+// as it does in every other motion, with the gains tuned for that. The
+// profile's fall alone is a plan the drive follows late (it is commanded
+// open-loop, and a drive lags its command by about a tenth of a second:
+// 10 in/s at maxAccel 100), and with no profile nothing slowed it down
+// before the end. (Not with minSpeed > 0, which doesn't stop, nor with no
+// lateral gains.)
+//
+// Sitting still short of the end (its command there is under the drive's
+// static friction: a low top speed's edge speed, a brake that asks for
+// little), the forward command grows by settlePush a second until it moves.
+//
 // Within lookaheadDist of the end (or once past it) the motion stops
 // tracking and settles on the final pose, then ends like any other motion
-// (see ExitConditions). If the end point is off to the side of the heading
-// by more than targetTolerance (e.g. a localization fix moved the pose late
-// in the path), it first turns in place to face the point (or to back onto
-// it, once past it) and drives there; then it drives what is left along its
-// heading and turns to the final theta, aiming again whenever it is out of
-// tolerance to the side. With minSpeed > 0 it is chained instead and ends
-// on reaching or passing the end, without stopping.
+// (see ExitConditions). It drives what is left along its heading and turns
+// to the final theta. If, once it has come to rest, the end point is off to
+// the side of the heading by more than targetTolerance (e.g. a localization
+// fix moved the pose late in the path), it turns in place to face the point
+// (or to back onto it, once past it), drives there, and turns to the final
+// theta again. It only aims at rest, and only drives once that turn has come
+// to rest: turning on the spot while still rolling swings the robot round
+// the point instead of onto it, and driving off mid-turn takes the turn's
+// damping away. With minSpeed > 0 it is chained instead and ends on reaching
+// or passing the end, without stopping.
+//
+// The last inch and the last degrees: there a P output is smaller than the
+// drive's static friction, and the robot would sit outside its tolerance
+// until the motion ended Stopped. So while it is at rest there (as
+// ExitConditions measures it, which a creep of a few degrees a second is
+// too), the output on that axis grows by settlePush a second, whatever the
+// gains are, until the robot moves; inside the tolerance, or across the
+// target, it starts over. It gives up at half of maxSpeed (a robot that
+// doesn't move then is held), and the motion ends Stopped or Stalled as
+// before.
 // ============================================================================
 
 class RamseteMotion : public Motion {
@@ -75,6 +115,9 @@ private:
     /// Arc length from path[0] to the robot's projection near path[mClosest].
     float progressAlongPath(const Pose& pose) const;
 
+    /// The most the path's bends allow `progress` inches along it, in/s
+    float bendSpeedAt(float progress) const;
+
     /// The settle on the final pose (see above)
     enum class SettlePhase {
         Aim,    // turning in place to face the end point
@@ -85,9 +128,19 @@ private:
                         float endHeadingError);
     void startAim(float along, const MotionContext& ctx);
 
+    /// The push on one axis (see above)
+    struct Push {
+        float output{0.0f};   // motor units, >= 0: added toward the target
+        float waited{0.0f};   // seconds the robot has been at rest, out of tolerance
+        float sign{0.0f};     // which side of the target the error is on
+    };
+    float push(Push& state, float error, float tolerance, bool atRest, float dt);
+    float trackPush(bool atRest, float dt);
+
     std::vector<Pose> mPath;
     RAMSETEParams mParams;
     std::vector<float> mCumLen;   // arc length from path[0] to path[i]
+    std::vector<float> mBendSpeed;  // the most the bends allow at path[i], in/s (empty: no limit)
     float mTotalLen{0.0f};
     float mCruise{0.0f};          // peak speed, in/s
     float mEndTangent{0.0f};      // direction of travel at the endpoint
@@ -98,6 +151,10 @@ private:
     bool mSettleBackwards{false}; // Aim/Drive: backing onto the end point
     float mSettleHeading{0.0f};   // Drive: the heading it was aimed with
     bool mRestartProgress{false}; // a settle phase began: tell Chassis (MotionOutput)
+    float mRisen{0.0f};           // the speed the profile's rise has reached by the clock, in/s
+    Push mTrackPush;              // the push along the path, while tracking
+    Push mDrivePush;              // the settle's pushes along the heading
+    Push mTurnPush;               //   and about it
 };
 
 }  // namespace FBLIB

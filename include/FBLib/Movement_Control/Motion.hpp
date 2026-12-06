@@ -34,6 +34,9 @@ struct MotionContext {
     float trackWidth;         // inches, left-to-right wheel spacing
     float maxSpeedInPerSec;   // drivetrain top linear speed, inches/second
     float nearFactor{3.0f};   // "near" the target = within this many tolerances (ExitConditions)
+    bool atRest{true};        // the robot is stopped, as ExitConditions measures it (slower than
+                              // stopSpeed and stopTurnSpeed over speedWindowMs); Chassis updates
+                              // it every tick. True where nothing measures it.
 };
 
 /// How close the robot is to a motion's target, reported every tick. Chassis

@@ -606,6 +606,12 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
 
         // Odometry freshness comes from the background odometry task.
         Pose pose = simulate ? simulatedPose() : mOdom.getPose();
+        window.add(elapsedMs, pose);
+        float speed = 0.0f;
+        float turnSpeed = 0.0f;
+        const bool measured = window.speeds(windowMs, speed, turnSpeed);
+        const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
+        ctx.atRest = stopped;
         MotionOutput out = req.motion->update(pose, dt, ctx);
         if (out.restartProgress) {
             // A new phase: progress counts from here, not against the old phase's best
@@ -630,10 +636,6 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
             }
         }
 
-        window.add(elapsedMs, pose);
-        float speed = 0.0f;
-        float turnSpeed = 0.0f;
-        const bool measured = window.speeds(windowMs, speed, turnSpeed);
         result.distanceError = out.distanceError;
         result.headingError = out.headingError;
         result.durationMs = elapsedMs;
@@ -647,7 +649,6 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
 
         // Settle exits (see ExitConditions). Chained motions end themselves
         // through out.done before they get here.
-        const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
         if (stopped && out.proximity == Proximity::InTolerance) {
             if (settledSinceMs < 0.0f) settledSinceMs = elapsedMs;
             if (elapsedMs - settledSinceMs >= exits.settleMs) {
