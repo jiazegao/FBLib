@@ -1,0 +1,23 @@
+# A route made in vexsim's autonomous maker (github.com/jiazegao/vexsim), as a sample of
+# one: the second pin of the left side, with FBLib's own motions. Numbers are inches and
+# degrees clockwise from +y, as FBLib's calls take them. sim/README.md says how to run it,
+# draw another, and export them as routines for the selector.
+version: 1
+name: Left 2 pin
+library: fblib
+robot: ../sim/robot.yaml   # relative to this file
+field: ../sim/field.yaml
+start: [57, 6.75, 90]   # chassis.setPose({x, y, vexToStdRad(theta)})
+functions: [include/robot/autons.hpp, include/robot/mechanisms.hpp]   # headers whose functions steps can call
+steps:
+  - {call: robot::startLocalizationHere, args: {lines: LEFT, wallSensor: 0}}
+  - {move_to_point: [35, 14], timeout: 2000, forwards: false}
+  - {turn_to_point: [23.5, 23.5], timeout: 1000, offset: 180}
+  - {call: robot::openClaw, args: {degrees: 150, velocity: 127}}
+  - {move_to_point: [23.5, 23.5], timeout: 1200, forwards: false, max_speed: 50}
+  - {call: robot::setPinTaken, args: {index: 3, taken: true}}
+  - {call: robot::liftTo, args: {height: SECOND_STACK}}
+  - {wait: 300}
+  - {turn_to_heading: 240, timeout: 800}
+  - {move_to_point: [47, 23.5], timeout: 2500, forwards: false, max_speed: 60}
+  - {call: robot::setAllianceBaseScored, args: {index: 2, scored: true}}

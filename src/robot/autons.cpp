@@ -111,6 +111,13 @@ void startLocalization(const Pose& start, const std::vector<MclTracking::LineObs
     chassis.mcl().startTracking();
 }
 
+void startLocalizationHere(RouteLines lines, int wallSensor) {
+    const std::vector<MclTracking::LineObstacle>* obstacles = nullptr;
+    if (lines == RouteLines::LEFT) obstacles = &leftAutonObstacles;
+    if (lines == RouteLines::RIGHT) obstacles = &rightAutonObstacles;
+    startLocalization(chassis.getPose(), obstacles, wallSensor);
+}
+
 // (Each also tells the vexsim simulator's field, where the route runs there:
 // sim/field.yaml names its elements this way. Nothing on the robot.)
 

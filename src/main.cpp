@@ -23,6 +23,11 @@
 #include "robot/driver.hpp"
 #include "robot/field_image.h"
 #include "robot/mechanisms.hpp"
+#if __has_include("vexsim_autons.hpp")
+// Routes drawn in vexsim's autonomous maker (routes/*.yaml), once it has
+// exported them as routines (`vexsim route export .`, or Export in the maker)
+#include "vexsim_autons.hpp"
+#endif
 
 using namespace FBLIB;
 using namespace robot;
@@ -47,6 +52,9 @@ void initialize() {
 
     selector.registerAuton("Left 5 pin AWP", left5pinAWP);
     selector.registerAuton("Right 5 pin AWP", right5pinAWP);
+#if __has_include("vexsim_autons.hpp")
+    vexsim_routes::registerRoutes(selector);  // each under its route's name
+#endif
     selector.init();
     preview.init(&robot_field_image);
     selector.enableDryRun(chassis, preview);

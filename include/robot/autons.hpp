@@ -24,6 +24,14 @@ void startLocalization(const FBLIB::Pose& start,
                        const std::vector<FBLIB::MclTracking::LineObstacle>* mclObstacles,
                        int wallSensor);
 
+/// For a route made in vexsim's autonomous maker, whose steps can only call
+/// functions that take plain values: startLocalization() from the pose the
+/// chassis already has (the route sets its start first), with one of the
+/// routes' sets of exclusion lines, and the wall sensor to correct from (a
+/// DistanceSlot, or -1 for none).
+enum class RouteLines { NONE, LEFT, RIGHT };
+void startLocalizationHere(RouteLines lines = RouteLines::NONE, int wallSensor = -1);
+
 /// Call at the start of autonomous(), before the route: the autonomous clock,
 /// brakes on hold, the lift holding its target, the claw's starting position,
 /// the field's movable elements back where they start, and the win-point
