@@ -285,6 +285,16 @@ public:
     /// Follow a path of poses using RAMSETE
     MotionResult moveRAMSETE(const std::vector<Pose>& path, float timeout = 0, const RAMSETEParams& params = {}, bool async = false);
 
+    /// Drive through `points` (their x and y) along a smooth path, using
+    /// RAMSETE. The path is made when the motion starts, from where the robot
+    /// is then and the way it faces (pathThrough(), RAMSETE.hpp): after a
+    /// motion that left it an inch off, it starts where the robot is, and
+    /// there is no list of poses to keep in step with the motions before it.
+    ///   chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4});
+    ///   chassis.moveThrough({{24, 60}, {48, 48}}, 3000, {}, {.endHeading = 180});
+    MotionResult moveThrough(const std::vector<Pose>& points, float timeout = 0, const RAMSETEParams& params = {},
+                             const PathParams& path = {}, bool async = false);
+
     /// Swing turn using one side of the drive
     /// @param thetaDeg  target heading in VEX degrees (0–360, clockwise positive)
     MotionResult swingToHeading(float thetaDeg, SwingSide side, float timeout = 0, const SwingParams& params = {}, bool async = false);

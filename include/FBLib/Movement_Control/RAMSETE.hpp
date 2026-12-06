@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <vector>
 
 #include "FBLib/Movement_Control/Motion.hpp"
@@ -17,6 +18,29 @@ int closestPathIndex(const std::vector<Pose>& path, const Pose& pose);
 /// Find the lookahead point index on a path (first point beyond lookaheadDist)
 int lookaheadIndex(const std::vector<Pose>& path, const Pose& pose,
                    float lookaheadDist);
+
+// ============================================================================
+// A path through points
+// ============================================================================
+
+/// Defined where the library has pathThrough() and Chassis::moveThrough(),
+/// for code that also builds with an FBLib from before it had them
+#define FBLIB_MOVE_THROUGH 1
+
+/// How pathThrough() shapes its path
+struct PathParams {
+    float endHeading{std::numeric_limits<float>::quiet_NaN()};  // VEX degrees: the heading the
+                             // path ends at. NaN = the way its last stretch goes
+    float spacing{0.5f};     // inches between the path's poses
+};
+
+/// A smooth path for moveRAMSETE from `start` through `points` (their x and
+/// y; a point's theta isn't used). It sets off the way `start` faces, bends
+/// through each point as a Catmull-Rom curve does, and ends the way its last
+/// stretch goes or at params.endHeading. A pose about every params.spacing
+/// inches, each with the direction of travel there. With no point to go to
+/// (none, or all of them where it starts) it is `start` alone.
+std::vector<Pose> pathThrough(const Pose& start, const std::vector<Pose>& points, const PathParams& params = {});
 
 // ============================================================================
 // Parameter structs
@@ -107,6 +131,11 @@ class RamseteMotion : public Motion {
 public:
     RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params);
 
+    /// Through `points`, along the path pathThrough() makes from the pose the
+    /// robot has when the motion starts: wherever the motion before left it,
+    /// facing whichever way (Chassis::moveThrough).
+    RamseteMotion(const std::vector<Pose>& points, const PathParams& path, const RAMSETEParams& params);
+
     void start(const Pose& pose, const MotionContext& ctx) override;
     MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) override;
     MotionGoal goal() const override;
@@ -139,6 +168,9 @@ private:
 
     std::vector<Pose> mPath;
     RAMSETEParams mParams;
+    bool mThrough{false};         // the path is made at the start, through mPoints
+    std::vector<Pose> mPoints;
+    PathParams mPathParams;
     std::vector<float> mCumLen;   // arc length from path[0] to path[i]
     std::vector<float> mBendSpeed;  // the most the bends allow at path[i], in/s (empty: no limit)
     float mTotalLen{0.0f};

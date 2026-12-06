@@ -449,6 +449,11 @@ MotionResult Chassis::moveRAMSETE(const std::vector<Pose>& path, float timeout, 
     return enqueueMotion(std::make_unique<RamseteMotion>(path, params), timeout, async);
 }
 
+MotionResult Chassis::moveThrough(const std::vector<Pose>& points, float timeout, const RAMSETEParams& params,
+                                  const PathParams& path, bool async) {
+    return enqueueMotion(std::make_unique<RamseteMotion>(points, path, params), timeout, async);
+}
+
 MotionResult Chassis::swingToHeading(float thetaDeg, SwingSide side, float timeout, const SwingParams& params, bool async) {
     return enqueueMotion(std::make_unique<SwingMotion>(vexToStdRad(thetaDeg), side, params), timeout, async);
 }

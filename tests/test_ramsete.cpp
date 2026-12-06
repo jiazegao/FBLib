@@ -1,3 +1,4 @@
+// A path through points (pathThrough, Chassis::moveThrough), and
 // RAMSETE: the gain scaled by track width, no speed bias from the lookahead,
 // and on the simulated robot: correcting an offset start, settling at the end
 // of the path, and chaining; leaving the start whatever the top speed,
@@ -452,4 +453,107 @@ TEST(Ramsete_SettlesInsideItsTolerancesAgainstStaticFriction) {
             }
         }
     }
+}
+
+// ============================================================================
+// A path through points
+// ============================================================================
+
+// The path is the one vexsim's autonomous maker draws through the same points
+// (its trajectory.py), so a route drives what its plan shows: these poses are
+// that file's, for the same start and points.
+TEST(PathThrough_IsTheCurveVexsimDraws) {
+    struct Expected {
+        std::size_t index;
+        float x, y, theta;
+    };
+    const auto path = pathThrough({0.0f, 0.0f, 0.0f}, {{24.0f, 12.0f}, {48.0f, 0.0f}});
+    CHECK_EQ(path.size(), static_cast<std::size_t>(110));
+    for (const Expected& e : {Expected{0, 0.0f, 0.0f, 0.0f}, Expected{1, 0.4995f, 0.0125f, 0.04956f},
+                              Expected{20, 9.1502f, 3.6106f, 0.61016f}, Expected{50, 21.686f, 11.6798f, 0.26279f},
+                              Expected{80, 35.7166f, 7.6761f, -0.55417f}, Expected{109, 48.0f, 0.0f, -0.46365f}}) {
+        CHECK_NEAR(path[e.index].x, e.x, 0.002f);
+        CHECK_NEAR(path[e.index].y, e.y, 0.002f);
+        CHECK_NEAR(path[e.index].theta, e.theta, 0.0005f);
+    }
+    // ending at a heading: 180 in VEX degrees is straight down the field, -pi/2
+    PathParams turned;
+    turned.endHeading = 180.0f;
+    const auto bent = pathThrough({0.0f, 0.0f, 0.0f}, {{24.0f, 12.0f}, {48.0f, 0.0f}}, turned);
+    CHECK_EQ(bent.size(), static_cast<std::size_t>(114));
+    CHECK_NEAR(bent[60].x, 26.6508f, 0.002f);
+    CHECK_NEAR(bent[60].y, 11.9031f, 0.002f);
+    CHECK_NEAR(bent.back().theta, -HALF_PI, 0.0005f);
+    // from a pose facing -x (VEX 270), as a route's step after a drive that way
+    const auto left = pathThrough({47.0f, 23.5f, PI}, {{40.0f, 29.0f}, {38.0f, 38.0f}});
+    CHECK_EQ(left.size(), static_cast<std::size_t>(38));
+    CHECK_NEAR(left[10].x, 42.6145f, 0.002f);
+    CHECK_NEAR(left[10].y, 25.6588f, 0.002f);
+    CHECK_NEAR(angleDiffRad(left[10].theta, wrapRad(-3.9138f)), 0.0f, 0.0005f);
+    CHECK_NEAR(angleDiffRad(left.back().theta, wrapRad(-4.4937f)), 0.0f, 0.0005f);
+}
+
+TEST(PathThrough_StartsAtTheStartAndGoesThroughEveryPoint) {
+    const Pose start{-10.0f, 5.0f, 2.0f};
+    const std::vector<Pose> points{{-20.0f, 20.0f}, {0.0f, 30.0f}, {12.0f, 18.0f}};
+    PathParams params;
+    params.spacing = 1.0f;
+    const auto path = pathThrough(start, points, params);
+    CHECK_NEAR(path.front().x, start.x, 1e-4f);
+    CHECK_NEAR(path.front().y, start.y, 1e-4f);
+    CHECK_NEAR(path.front().theta, start.theta, 1e-4f);  // it sets off the way the start faces
+    CHECK_NEAR(path.back().x, 12.0f, 1e-3f);
+    CHECK_NEAR(path.back().y, 18.0f, 1e-3f);
+    for (const Pose& point : points) CHECK_LT(crossTrack(path, point), 0.1f);  // (of the poses' polyline)
+    for (std::size_t i = 1; i < path.size(); i++) {
+        const float step = std::hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+        CHECK_GT(step, 0.9f);  // evenly spaced along the curve (a chord is a little shorter than its arc)
+        CHECK_LT(step, 1.05f);
+        // each pose's theta is the way the path goes there (a chord of a bend points a little behind it)
+        const float along = std::atan2(path[i].y - path[i - 1].y, path[i].x - path[i - 1].x);
+        CHECK_LT(std::fabs(angleDiffRad(along, path[i].theta)), 0.25f);
+    }
+    // nowhere to go: the start alone, which moveRAMSETE ends on at once
+    CHECK_EQ(pathThrough(start, {}).size(), static_cast<std::size_t>(1));
+    CHECK_EQ(pathThrough(start, {{start.x, start.y}}).size(), static_cast<std::size_t>(1));
+}
+
+// moveThrough makes its path when the motion starts, from the pose the robot
+// has then: here after a drive it was queued behind, which leaves the robot
+// somewhere no list of poses written beforehand would start.
+TEST(MoveThrough_StartsItsPathWhereTheRobotIs) {
+    const std::vector<Pose> points{{30.0f, -4.0f}, {48.0f, 4.0f}};
+    RobotOptions o;
+    o.start = {0.0f, 0.0f, 0.0f};
+    TestRobot r(o);
+    const std::uint32_t first = r.chassis.moveToPoint(12.0f, -6.0f, 3000, {}, true).id;
+    const std::uint32_t second = r.chassis.moveThrough(points, 6000, {}, {}, true).id;
+    CHECK_EQ(second, first + 1);
+    while (r.chassis.lastResult().id != first) pros::delay(10);
+    const Pose from = r.chassis.getPose();  // where the drive left it
+    const auto expected = pathThrough(from, points);
+    // (a path written out when the call was made would start 13 in back, and pass clear of here)
+    const float offAnEarlierPath = crossTrack(pathThrough(o.start, points), r.world.pose());
+    float setOff = 0.0f;  // how far off its path it was as it set off (the first 50 ms)
+    float worst = 0.0f;
+    for (int tick = 0; r.chassis.lastResult().id != second; tick++) {
+        const float off = crossTrack(expected, r.world.pose());
+        worst = std::max(worst, off);
+        if (tick < 5) setOff = std::max(setOff, off);
+        pros::delay(10);
+    }
+    const MotionResult result = r.chassis.lastResult();
+    fbtest::note(fbtest::format("from (%.1f, %.1f) facing %.0f deg: %s, %.2f in / %.1f deg off; %.2f in off its path as it set "
+                                "off, %.2f in at worst (a path from the call's pose: %.1f in)",
+                                from.x, from.y, radToDeg(from.theta), toString(result.exit), result.distanceError,
+                                result.headingError, setOff, worst, offAnEarlierPath));
+    CHECK_GT(std::hypot(from.x, from.y), 8.0f);  // (it wasn't at the start any more)
+    CHECK_GT(offAnEarlierPath, 2.5f);
+    CHECK_LT(setOff, 0.25f);  // its path starts where it is
+    CHECK_LT(worst, 3.0f);
+    CHECK(result.exit == MotionExit::Settled);
+    pros::delay(500);
+    CHECK_LT(r.trueDistanceTo(48.0f, 4.0f), 1.0f);
+    // it ends the way the last stretch goes: from (30, -4) to (48, 4)
+    CHECK_LT(r.trueHeadingErrorDeg(stdRadToVexDeg(std::atan2(8.0f, 18.0f))), 3.0f);
 }

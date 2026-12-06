@@ -42,6 +42,103 @@ int lookaheadIndex(const std::vector<Pose>& path, const Pose& pose,
 }
 
 // ============================================================================
+// A path through points
+// ============================================================================
+//
+// A cubic Hermite spline through the start and the points. The tangent at the
+// start is along the start's heading, as long as the way to the first point;
+// at a point between two others it is half the way from the one before to the
+// one after (Catmull-Rom); at the end it is the last stretch, or along the end
+// heading and as long as that stretch. The curve is sampled every quarter inch
+// or closer, then walked at an even spacing.
+//
+// It is the path vexsim's autonomous maker draws for a step through the same
+// points (vexsim/algorithms/control/trajectory.py), so a route drives what
+// its plan shows.
+
+std::vector<Pose> pathThrough(const Pose& start, const std::vector<Pose>& points, const PathParams& params) {
+    struct Point {
+        double x, y;
+    };
+    struct Sample {
+        double s, x, y, heading;
+    };
+    constexpr double STEP = 0.25;  // inches between the curve's samples, at most
+    auto apart = [](const Point& a, const Point& b) { return std::hypot(b.x - a.x, b.y - a.y); };
+
+    std::vector<Point> q{{start.x, start.y}};
+    for (const Pose& p : points) {
+        const Point next{p.x, p.y};
+        if (apart(q.back(), next) > 1e-6) q.push_back(next);
+    }
+    if (q.size() < 2) return {start};
+
+    const std::size_t last = q.size() - 1;
+    const double travel = start.theta;
+    std::vector<Point> tangent;
+    tangent.reserve(q.size());
+    const double first = apart(q[0], q[1]);
+    tangent.push_back({std::cos(travel) * first, std::sin(travel) * first});
+    for (std::size_t i = 1; i < last; i++) {
+        tangent.push_back({(q[i + 1].x - q[i - 1].x) / 2.0, (q[i + 1].y - q[i - 1].y) / 2.0});
+    }
+    if (std::isnan(params.endHeading)) {
+        tangent.push_back({q[last].x - q[last - 1].x, q[last].y - q[last - 1].y});
+    } else {
+        const double end = vexToStdRad(params.endHeading);
+        const double stretch = apart(q[last - 1], q[last]);
+        tangent.push_back({std::cos(end) * stretch, std::sin(end) * stretch});
+    }
+
+    std::vector<Sample> curve;
+    double s = 0.0;
+    double previous = travel;
+    for (std::size_t i = 0; i < last; i++) {
+        const Point& p0 = q[i];
+        const Point& p1 = q[i + 1];
+        const Point& m0 = tangent[i];
+        const Point& m1 = tangent[i + 1];
+        const int count = std::max(4, static_cast<int>(std::ceil(apart(p0, p1) / STEP)));
+        for (int k = (i == 0 ? 0 : 1); k <= count; k++) {
+            const double u = static_cast<double>(k) / count;
+            const double u2 = u * u;
+            const double u3 = u2 * u;
+            const double h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+            const double d00 = 6 * u2 - 6 * u, d10 = 3 * u2 - 4 * u + 1, d01 = -6 * u2 + 6 * u, d11 = 3 * u2 - 2 * u;
+            const double px = h00 * p0.x + h10 * m0.x + h01 * p1.x + h11 * m1.x;
+            const double py = h00 * p0.y + h10 * m0.y + h01 * p1.y + h11 * m1.y;
+            const double dx = d00 * p0.x + d10 * m0.x + d01 * p1.x + d11 * m1.x;
+            const double dy = d00 * p0.y + d10 * m0.y + d01 * p1.y + d11 * m1.y;
+            double heading = previous;
+            if (std::hypot(dx, dy) > 1e-12) {  // (unwound: it doesn't jump at +-pi)
+                heading = previous + std::remainder(std::atan2(dy, dx) - previous, 2.0 * static_cast<double>(PI));
+            }
+            if (!curve.empty()) s += std::hypot(px - curve.back().x, py - curve.back().y);
+            curve.push_back({s, px, py, heading});
+            previous = heading;
+        }
+    }
+
+    const double total = curve.back().s;
+    const double spacing = std::max(static_cast<double>(params.spacing), 0.05);
+    const int count = total > 1e-9 ? std::max(1, static_cast<int>(std::lround(total / spacing))) : 0;
+    std::vector<Pose> path;
+    path.reserve(static_cast<std::size_t>(count) + 1);
+    std::size_t j = 1;
+    for (int k = 0; k <= count; k++) {
+        const double at = count > 0 ? total * k / count : 0.0;
+        while (j + 1 < curve.size() && curve[j].s < at) j++;
+        const Sample& a = curve[j - 1];
+        const Sample& b = curve[j];
+        const double span = b.s - a.s;
+        const double f = span > 1e-12 ? std::clamp((at - a.s) / span, 0.0, 1.0) : 0.0;
+        path.push_back({static_cast<float>(a.x + f * (b.x - a.x)), static_cast<float>(a.y + f * (b.y - a.y)),
+                        wrapRad(static_cast<float>(a.heading + f * (b.heading - a.heading)))});
+    }
+    return path;
+}
+
+// ============================================================================
 // RamseteMotion
 // ============================================================================
 //
@@ -64,9 +161,12 @@ int lookaheadIndex(const std::vector<Pose>& path, const Pose& pose,
 RamseteMotion::RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params)
     : mPath(path), mParams(params) {}
 
+RamseteMotion::RamseteMotion(const std::vector<Pose>& points, const PathParams& path, const RAMSETEParams& params)
+    : mParams(params), mThrough(true), mPoints(points), mPathParams(path) {}
+
 MotionGoal RamseteMotion::goal() const {
     MotionGoal goal;
-    goal.name = "moveRAMSETE";
+    goal.name = mThrough ? "moveThrough" : "moveRAMSETE";
     if (!mPath.empty()) {  // the path's last pose, with its heading
         goal.x = mPath.back().x;
         goal.y = mPath.back().y;
@@ -78,6 +178,7 @@ MotionGoal RamseteMotion::goal() const {
 }
 
 void RamseteMotion::start(const Pose& pose, const MotionContext& ctx) {
+    if (mThrough) mPath = pathThrough(pose, mPoints, mPathParams);  // from where the robot is now
     const size_t n = mPath.size();
     mCumLen.assign(n, 0.0f);
     for (size_t i = 1; i < n; ++i) {
