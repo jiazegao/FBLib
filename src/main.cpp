@@ -58,6 +58,9 @@ void disabled() {}
 void competition_initialize() {}
 
 void autonomous() {
+    // In the vexsim simulator, a benchmark gives the robot one motion to make
+    // in place of a routine (nothing on the robot: see FBLib/Simulator.hpp)
+    if (simulator::runBenchmark(chassis)) return;
     startAutonomous();
     selector.runSelected();
 }

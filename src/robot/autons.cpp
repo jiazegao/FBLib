@@ -1,6 +1,7 @@
 #include "robot/autons.hpp"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "pros/rtos.hpp"
@@ -99,12 +100,19 @@ void startLocalization(const Pose& start, const std::vector<MclTracking::LineObs
     chassis.mcl().startTracking();
 }
 
+// (Each also tells the vexsim simulator's field, where the route runs there:
+// sim/field.yaml names its elements this way. Nothing on the robot.)
+
 void setAllianceBaseScored(int index, bool scored) {
-    if (!chassis.isDryRun()) chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
+    if (chassis.isDryRun()) return;
+    chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
+    simulator::setElement("scored alliance base " + std::to_string(index), scored);
 }
 
 void setPinTaken(int index, bool taken) {
-    if (!chassis.isDryRun()) chassis.mcl().setFieldGroup(PIN_GROUP + index, !taken);
+    if (chassis.isDryRun()) return;
+    chassis.mcl().setFieldGroup(PIN_GROUP + index, !taken);
+    simulator::setElement("pin or cup " + std::to_string(index), !taken);
 }
 
 void startAutonomous() {

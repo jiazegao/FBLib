@@ -1,0 +1,165 @@
+# The robot this template is for: team 1239E's six-bar robot, with its drive and its distance
+# sensors as the team's logs show them, as the vexsim simulator models it
+# (https://github.com/jiazegao/vexsim).
+# Copied from vexsim's examples/robots/1239e_six_bar_as_logged.yaml (its commit 1d14dbd). The
+# notes below are that file's, and the "PLAN.md", "docs/" and other files they name are
+# vexsim's. Copy it again when vexsim's model of this robot changes. sim/README.md says how
+# it is used.
+#
+# Team 1239E's six-bar robot (1239e_six_bar.yaml) with its distance sensors as the team's
+# SD-card logs show them (PLAN.md section 21, phase 25), one item at a time. Everything else
+# is 1239e_six_bar.yaml's, and a test keeps it so: change the robot there, then here.
+#
+# 25.1, readings that don't come from the field:
+# - occlusion: the share of each sensor's samples in episodes in which something that isn't
+#   on the field stands in front of it, a second or so each, reading 0.15 to 0.95 of the way
+#   to what the sensor would have seen (the team's MCL review's reference world, which it
+#   calibrated on logs 99-169).
+# - The lift in front of the front sensor. On the team's logs it reads 127-147 mm (143 on
+#   12/3) at an object size of 10-12 and confidence 8-17 (11 on 12/3), for 28-35% of the
+#   first 15 s of the 11/30 left5pin runs. How high the lift is then isn't logged: from 180
+#   degrees up, the simulated L_5P's lift is up for that share of its 15 s (assumed).
+# - Not the claw in front of the back sensor: its readings (2-112 mm, a second at most, on
+#   3-10% of ticks) follow no claw position the logs or the routine show, and the team's code
+#   ignores the back sensor under 200 mm.
+#
+# 25.2, glancing walls read short, as the review calibrated them on logs 99-169: at 35-45 and
+# 45-50 degrees off square, the chance a sensor reads a wall short, 0.5 to 0.95 of the way
+# (glancing_short: the side sensors fail earliest); past 50 degrees a wall reads 0.90 of its
+# distance and past 60, 0.72 (sensor.distance.grazing_50 and _60, below); and far (past 1.5 m)
+# and past 45 degrees it reads nothing 80% of the time (glancing_miss: 58-93% in vexsim's
+# comparison with the first robot's logs, docs/1239e_real_vs_sim.md).
+#
+# 25.3, timing: each sensor takes a sample every 36 ms, give or take 1 ms each time, at its
+# own phase (the logs: a new sample every 35.5 ms), and the tracking wheel's value changes
+# every 20 ms (sensor.rotation.period_ms), as the logs show it: each 30 ms tick's travel is 20
+# or 40 ms of motion. A sample shows the scene 19 ms before it's there to read, which puts the
+# readings about 22 ms behind the wheel (the logs: 22.3 ms, vexsim mcl-stats' delay, all but
+# the side sensors; L_5P on eight seeds, 24.5 +/- 3.1). The review's 4 ms counted a wheel with
+# no delay.
+#
+# 25.4, confidence: drawn from the logs' table by the distance and how far the reading is off
+# it (a wrong reading gets less confidence, but not always), 10 at 200 mm or less. Not the
+# review's gross errors per confidence bucket (sensor.distance.gross_errors: table): here,
+# with the field not yet the map's (25.6), they put 45% of MCL's readings off its map, where
+# the logs have 19-26% (39% without them).
+#
+# 25.5, the beam: a cone, whose strongest return is what it reads, so a pin near the axis
+# wins over the wall behind it, as in the logs (sensor.distance.beam: cone, with the cone
+# fitted to how often they read a pin by its angle off the axis). A wall reads along the
+# axis: how glancing walls read is 25.2's.
+#
+# 25.7, object size: as the logs give it, by the reading's confidence (no size on 1% of
+# confidence-63 readings, on 51% at 10-19), its distance and angle, the target's reflectivity
+# (the field as logged has the elements') and the sensor's size_gain: the front sensor's sizes
+# run 15% over, the back's 11% under, on the same walls.
+#
+# 25.8, the drive: 9 kg (assumed 7) and the omni rollers' sideways friction at 0.5 (0.2), fitted
+# to the routines' open-loop opening in the team's logs 1001 and 1018 (left -16, right -127 for
+# a second): the real robot turns 17, 54, 99 and 124 degrees by 0.25, 0.5, 0.75 and 1 s, this
+# one 17, 52, 91 and 128 (the robot as 1239e_six_bar.yaml has it: 43, 109, 175, 232). The real
+# one stops backing after 0.75 s, likely against the alliance base it scores on, which the
+# field lets the robot drive over.
+#
+# 25.9, bias and noise: each sensor reads (1 + scale) times the distance plus offset_in, as
+# the logs' fits on bare walls say (the packet, 4.3: reading = a + b d; the left sensor's of
+# 11/30, the later of its two), and its white noise is only 1.5 mm, or 0.3% past 0.5 m. The
+# left and right fits are in question: parked at the start, the real sensors read 103 and 64
+# mm more than these give, and pairs of sensors facing opposite walls mostly make the field
+# 143-145 in across, not 140.4 (PLAN.md section 21; a test on the robot, T10, settles it).
+#
+version: 1
+name: 1239E six-bar, sensors as logged
+
+body:
+  mass_kg: 9.0                  # fitted (25.8: above; 1239e_six_bar.yaml assumes 7)
+  footprint_in: [14, 14.5]      # assumed; must contain the sensors at y +/-6.76, x -5.83
+  cg_in: [0, 0, 5]              # assumed
+  battery: v5_default
+
+drivetrain:
+  type: differential
+  # lemlib::Drivetrain(&leftMotors, &rightMotors, 11.4135 in track width, 2.75 in wheels,
+  # 450 rpm, horizontal drift 2: LemLib's value for all omni wheels). Three wheels a side
+  # and their 4.5 in spacing are assumed.
+  wheels:
+    - {name: lf, pos_in: [ 4.5,  5.70675], type: omni, diameter_in: 2.75}
+    - {name: lm, pos_in: [ 0.0,  5.70675], type: omni, diameter_in: 2.75}
+    - {name: lb, pos_in: [-4.5,  5.70675], type: omni, diameter_in: 2.75}
+    - {name: rf, pos_in: [ 4.5, -5.70675], type: omni, diameter_in: 2.75}
+    - {name: rm, pos_in: [ 0.0, -5.70675], type: omni, diameter_in: 2.75}
+    - {name: rb, pos_in: [-4.5, -5.70675], type: omni, diameter_in: 2.75}
+  gearing:
+    # leftMotors({-15, -14, -13}) and rightMotors({8, 7, 10}), blue, 450 rpm at the wheels:
+    # 36:48. The first motor a side (15 and 8) is a 5.5 W motor: initialize() sets it green
+    # ("Override gearset for 5.5 motors": set_gearing(green, 0), index 0), and every motor
+    # the code makes green is a 5.5 W one (the team; its README's "the third, 13 and 10" is
+    # wrong). Geared 2.25:1 up from its 200 rpm, to the same 450 (assumed to match).
+    left:  {motors: [-15, -14, -13], cartridge: blue, ratio: "36:48", wheels: [lf, lm, lb],
+            motors_5_5w: [-15]}
+    right: {motors: [8, 7, 10],      cartridge: blue, ratio: "36:48", wheels: [rf, rm, rb],
+            motors_5_5w: [8]}
+
+mechanisms:
+  # liftMotors({-19, 20}), blue, 12:84 (LIFT_GEAR_RATIO: 7 motor degrees per lift degree).
+  # Motor 20 is plugged in for skills only (the team's README), so this is the match robot,
+  # with motor 19 alone: for skills, add 20 to motors. The lift starts at the bottom, its
+  # hard stop; LIFT_HEIGHTS reach 4900 motor degrees (700 here) and the code says the top
+  # is 5000 ("max = 5000 motor deg"). Load, inertia and friction are assumed.
+  lift: {motors: [-19], cartridge: blue, ratio: "12:84", inertia_kgm2: 0.0025,
+         load_torque_nm: 0.5, friction_nm: 0.05, range_deg: [0, 714]}
+  # The claw's two motors are 5.5 W ones: the code declares them green, and every motor the
+  # team's code declares green or red is a 5.5 W motor (the team). The match robot's motors
+  # come to 88 W, the motor rule's limit: the drive's 55, the lift's 19 and the intake's 17
+  # at 11 W each, and the claw's two at 5.5.
+  # clawGrippersMotor(18), in motor degrees from closed: hardResetClaw() drives it
+  # shut against its stop and calls that 0, and autonomous() assumes it starts at 13 (so
+  # the stop is at -13 here). It opens to 200 (openClaw(200)); the open stop is assumed.
+  claw: {motors: [18], cartridge: 5.5w, inertia_kgm2: 0.0005, friction_nm: 0.05,
+         range_deg: [-13, 207]}
+  claw_rollers: {motors: [-16], cartridge: 5.5w, inertia_kgm2: 0.0001, friction_nm: 0.02}
+  front_intake: {motors: [17], cartridge: blue, inertia_kgm2: 0.0002, friction_nm: 0.02}
+
+sensors:
+  # ScaledIMU imu(6, 360.0, 354.343): the code multiplies the IMU's rotation by 360/354.343,
+  # as this IMU reads 354.343 degrees for a full turn: a scale error of -1.5714%.
+  - {type: imu, port: 6, pos_in: [0, 0], scale_error: -0.015714}
+  # pros::Rotation vertRotation(-9): a 2.75 in vertical tracking wheel on the center line
+  # (lemlib::TrackingWheel(&vertRotation, 2.75, 0)). The code reverses it. A vertical
+  # wheel reads the same anywhere along the center line; mid-robot is assumed.
+  - type: rotation
+    port: 9
+    reversed: true
+    tracking_wheel: {pos_in: [0, 0], heading_deg: 0, diameter_in: 2.75}
+  # Distance sensors: DISTANCE_COLLECTION's ports, RclSensor(h, v, a) and MCL's
+  # sensor_mounts for where they point, and the heights in configs.hpp's notes on them.
+  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front
+     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23], size_gain: 1.15, scale: 0.026, offset_in: -0.65,
+     occluders: [{when: {lift: [180, 714]}, mm: 140, size: [10, 12], confidence: 11}]}
+  - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004,  # back
+     occlusion: {share: 0.06}, glancing_short: [0.00, 0.25], size_gain: 0.89, scale: 0.019, offset_in: -0.37}
+  - {type: distance, port: 3,  pos_in: [ 0.289449,  6.759719], heading_deg: 90,   height_in: 2.077872,  # left
+     occlusion: {share: 0.40}, glancing_short: [0.26, 0.48], scale: -0.069, offset_in: 1.42}
+  - {type: distance, port: 5,  pos_in: [ 0.289449, -6.759720], heading_deg: -90,  height_in: 2.077872,  # right
+     occlusion: {share: 0.05}, glancing_short: [0.50, 0.64], scale: -0.018, offset_in: 0.45}
+  - {type: distance, port: 4,  pos_in: [-5.833577,  6.104867], heading_deg: 135,  height_in: 5.525,     # back left
+     occlusion: {share: 0.12}, glancing_short: [0.10, 0.00], scale: 0.005, offset_in: 0.16}
+  - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
+     occlusion: {share: 0.15}, glancing_short: [0.00, 0.00], scale: -0.011, offset_in: 0.10}
+
+overrides:  # (phases 25.2 to 25.9: above)
+  sensor.distance.grazing_50: 0.90
+  sensor.distance.grazing_60: 0.72
+  sensor.distance.glancing_miss: 0.8
+  sensor.distance.period_ms: 36
+  sensor.distance.period_jitter_ms: 1
+  sensor.distance.phase: random
+  sensor.distance.latency_ms: 19
+  sensor.rotation.period_ms: 20
+  sensor.distance.confidence: table
+  sensor.distance.beam: cone
+  sensor.distance.object_size: model
+  wheel.omni.lateral_mu: 0.5
+  sensor.distance.short_noise_mm: 1.5
+  sensor.distance.long_noise_fraction: 0.003
+  sensor.distance.noise_floor_mm: 1.5

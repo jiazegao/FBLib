@@ -1,0 +1,25 @@
+# Run configurations for `vexsim ui`: pick one in the run bar to fill it in.
+# Each takes what `vexsim run` does; paths are relative to the folder vexsim ui opened.
+# The app rewrites this file when you save from it (comments here aren't kept).
+version: 1
+configurations:
+  - name: Left 5 pin AWP
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    start: [62, 6.5, 0]
+    env: {FBLIB_AUTON: Left 5 pin AWP}
+
+  - name: Right 5 pin AWP
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    start: [6.5, 62, 90]
+    env: {FBLIB_AUTON: Right 5 pin AWP}
+
+  - name: Driver control
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    mode: driver
+    start: [62, 6.5, 0]
