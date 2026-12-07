@@ -46,6 +46,10 @@ std::vector<Pose> pathThrough(const Pose& start, const std::vector<Pose>& points
 // Parameter structs
 // ============================================================================
 
+/// Defined where RAMSETEParams has approachDist, for code that also builds
+/// with an FBLib from before it had it
+#define FBLIB_RAMSETE_APPROACH 1
+
 struct RAMSETEParams {
     // How hard the robot steers back onto the path. The gain on a sideways
     // error is b = bBar / trackWidth^2 (rad^2/in^2), so bBar is dimensionless
@@ -64,13 +68,17 @@ struct RAMSETEParams {
                                        // long lookaheads cut corners and override the speed profile
     bool useVelocityProfile{true};     // profile v_d for accel/decel along path
     float maxAccel{100.0f};            // in/s², used when useVelocityProfile: how fast the
-                                       // speed rises and falls along the path, and how hard
-                                       // it may corner (a 450 rpm drive manages 150+ in a
-                                       // straight line; lower it if wheels slip, or if the
-                                       // robot runs wide in bends)
+                                       // speed rises and falls along the path; a bend is
+                                       // taken at half of it sideways (a 450 rpm drive
+                                       // manages 150+ in a straight line; lower it if wheels
+                                       // slip, or if the robot runs wide in bends)
     float settlePush{100.0f};          // motor units per second: how fast the output grows
                                        // while the robot is at rest short of where it should
                                        // be, in the settle or on the path (see below); 0 = never
+    float approachDist{12.0f};         // inches: the last stretch of the path, steered with the
+                                       // angular PID at the path ahead (see below). A path
+                                       // shorter than it is steered that way from its start;
+                                       // 0 = RAMSETE's steering to the end
 };
 
 // ============================================================================
@@ -87,8 +95,11 @@ struct RAMSETEParams {
 // its first command doesn't move (a tenth of the top speed is under many
 // drives' static friction) would never be asked for more.
 //
-// Bends: the profile is no faster than a sideways acceleration of maxAccel
-// allows (speed^2 x curvature), and it slows down for a bend ahead of it.
+// Bends: the profile is no faster than a sideways acceleration of half of
+// maxAccel allows (speed^2 x curvature), and it slows down for a bend ahead
+// of it. Half: a drive that turns as it goes has less left to hold its speed
+// with, and a robot that enters a bend faster than it can turn runs wide and
+// slips, which its odometry then can't see.
 //
 // The stop: on the way to the end of the path the forward command is never
 // more than the lateral PID's for the distance left, so the robot slows down
@@ -102,6 +113,23 @@ struct RAMSETEParams {
 // Sitting still short of the end (its command there is under the drive's
 // static friction: a low top speed's edge speed, a brake that asks for
 // little), the forward command grows by settlePush a second until it moves.
+//
+// The approach: over the last approachDist inches the robot steers with the
+// angular PID at the point of the path a little ahead of it (twice
+// lookaheadDist, or 0.3 s of travel if that is more), and at the end point
+// itself once that point passes it. RAMSETE's corrections fade with the
+// speed: slowing for the end, they come to less than it takes to turn a real
+// drive at all, a sideways error is left where it was, and the robot arrives
+// beside the end, which only a turn, a drive and a turn back can then put
+// right. The angular PID is the gain the robot's turns are tuned with, at
+// any speed. So the position comes first: the robot arrives on the end
+// point, and what is left is a turn to the end heading. That turn starts as
+// the settle does, lookaheadDist before the end, while the robot still
+// rolls: the angular PID is not reset there, so its derivative answers the
+// change of target with a short push that way. From rest a turn of a few
+// degrees takes several times the output, and waits for settlePush. (No
+// approach with minSpeed > 0, which hands over at speed, nor with no
+// lateral gains.)
 //
 // Within lookaheadDist of the end (or once past it) the motion stops
 // tracking and settles on the final pose, then ends like any other motion
@@ -185,6 +213,7 @@ private:
     bool mRestartProgress{false}; // a settle phase began: tell Chassis (MotionOutput)
     float mRisen{0.0f};           // the speed the profile's rise has reached by the clock, in/s
     Push mTrackPush;              // the push along the path, while tracking
+    bool mApproaching{false};     // the last stretch: steered with the angular PID
     Push mDrivePush;              // the settle's pushes along the heading
     Push mTurnPush;               //   and about it
 };

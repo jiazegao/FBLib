@@ -158,6 +158,14 @@ std::vector<Pose> pathThrough(const Pose& start, const std::vector<Pose>& points
 // host simulation it left 2 of a 3" offset uncorrected after 24".
 // ============================================================================
 
+namespace {
+/// A bend: the share of maxAccel the path's speed may ask for sideways
+constexpr float BEND_SHARE = 0.5f;
+/// The approach: it steers at the path this many seconds of travel ahead (at
+/// least twice lookaheadDist)
+constexpr float APPROACH_AIM_S = 0.3f;
+}  // namespace
+
 RamseteMotion::RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params)
     : mPath(path), mParams(params) {}
 
@@ -189,9 +197,9 @@ void RamseteMotion::start(const Pose& pose, const MotionContext& ctx) {
     mClosest = std::max(closestPathIndex(mPath, pose), 0);
 
     // The bends (see the header): at each point no faster than a sideways
-    // acceleration of maxAccel allows on the path's curvature there, then
-    // no faster than the robot can slow down to that from the point before,
-    // and speed up from it to the point after.
+    // acceleration of BEND_SHARE of maxAccel allows on the path's curvature
+    // there, then no faster than the robot can slow down to that from the
+    // point before, and speed up from it to the point after.
     mBendSpeed.clear();
     if (mParams.useVelocityProfile && mParams.maxAccel > 0.0f && n >= 3) {
         const float accel = mParams.maxAccel;
@@ -201,7 +209,7 @@ void RamseteMotion::start(const Pose& pose, const MotionContext& ctx) {
             const float span = mCumLen[i + 1] - mCumLen[i - 1];
             if (span < 1e-3f) continue;
             const float curvature = std::fabs(angleDiffRad(mPath[i - 1].theta, mPath[i + 1].theta)) / span;
-            if (curvature > 1e-6f) mBendSpeed[i] = clamp(std::sqrt(accel / curvature), floor, mCruise);
+            if (curvature > 1e-6f) mBendSpeed[i] = clamp(std::sqrt(BEND_SHARE * accel / curvature), floor, mCruise);
         }
         for (size_t i = n - 1; i-- > 0;) {
             const float reach = std::sqrt(mBendSpeed[i + 1] * mBendSpeed[i + 1] + 2.0f * accel * (mCumLen[i + 1] - mCumLen[i]));
@@ -219,6 +227,7 @@ void RamseteMotion::start(const Pose& pose, const MotionContext& ctx) {
     mB = mParams.b > 0.0f ? mParams.b * (INCH_TO_METER * INCH_TO_METER)
                           : std::max(mParams.bBar, 0.0f) / (width * width);
     mSettling = false;
+    mApproaching = false;
     mRisen = 0.0f;
     mTrackPush = {};
     mDrivePush = {};
@@ -319,6 +328,10 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
         mSettling = true;
         mRestartProgress = true;  // the settle counts turning, which tracking didn't
         mPhase = SettlePhase::Turn;  // (it aims, if it has to, once it is at rest: settle())
+        // (The angular PID goes on from the approach as it is, on purpose: its
+        // derivative answers the change of target, from the way to the end
+        // point to the end heading, with a short push that way, and the turn
+        // starts while the robot still rolls. See the header.)
     }
 
     if (mSettling) {
@@ -371,6 +384,37 @@ MotionOutput RamseteMotion::update(const Pose& pose, float dt, const MotionConte
         if (segDist > 1e-3f) {
             w_d = v_d * angleDiffRad(prev.theta, next.theta) / segDist;
         }
+    }
+
+    // — The approach (see the header): over the last stretch, steer with the
+    //   angular PID at the path a little ahead, and at the end itself once
+    //   that is past it. The speed is the profile's and the brake's, less
+    //   while the robot points away from where it is going. —
+    if (stops && mParams.approachDist > 0.0f && mTotalLen - progress <= mParams.approachDist) {
+        if (!mApproaching) {
+            mApproaching = true;
+            ctx.angularPID.reset();
+        }
+        const float at = progress + std::max(2.0f * mParams.lookaheadDist, v_d * APPROACH_AIM_S);
+        float aimX = end.x;
+        float aimY = end.y;
+        if (at < mTotalLen) {
+            int i = mClosest;
+            while (i + 1 < n - 1 && mCumLen[i + 1] < at) ++i;
+            const float span = mCumLen[i + 1] - mCumLen[i];
+            const float f = span > 1e-6f ? clamp((at - mCumLen[i]) / span, 0.0f, 1.0f) : 0.0f;
+            aimX = mPath[i].x + f * (mPath[i + 1].x - mPath[i].x);
+            aimY = mPath[i].y + f * (mPath[i + 1].y - mPath[i].y);
+        }
+        const float aimError = angleDiffRad(pose.theta, std::atan2(aimY - pose.y, aimX - pose.x));
+        float lateral = std::min(v_d * toMotor * std::max(std::cos(aimError), 0.0f), brake);
+        lateral += trackPush(ctx.atRest, dt);  // (sitting still short of the end)
+        const float angular = clamp(ctx.angularPID.update(aimError, dt), -mParams.maxSpeed, mParams.maxSpeed);
+        MotionOutput approach = mixDrive(lateral, angular, mParams.maxSpeed);
+        approach.distanceError = out.distanceError;
+        approach.headingError = out.headingError;
+        approach.remaining = std::max(mTotalLen - progress, 0.0f) + (mClosest == n - 1 ? distToEnd : 0.0f);
+        return approach;
     }
 
     // — Pose error in the robot frame. The reference sits ahead of the

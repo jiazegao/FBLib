@@ -330,14 +330,18 @@ TEST(Ramsete_SlowsDownForTheEndAndDoesntRunPastIt) {
         const char* name;
         std::vector<Pose> path;
         RAMSETEParams params;
+        float past;  // inches past the end, at most (with room for the simulated robot's
+                     // scheduling, which differs a little from one run to the next)
     };
     RAMSETEParams noProfile;
     noProfile.useVelocityProfile = false;
     const Case cases[] = {
-        {"48 in straight", straightPath(48.0f), {}},
-        {"48 in straight, no profile", straightPath(48.0f), noProfile},
-        {"12 in straight", straightPath(12.0f), {}},
-        {"the S", sCurve(), {}},
+        {"48 in straight", straightPath(48.0f), {}, 0.5f},
+        {"48 in straight, no profile", straightPath(48.0f), noProfile, 1.25f},
+        {"12 in straight", straightPath(12.0f), {}, 0.5f},
+        // (it comes off its last bend steering at the end point: 0.4 to 0.55 in past it
+        // with the template's gains, which stop a straight drive that far past too)
+        {"the S", sCurve(), {}, 0.75f},
     };
     for (bool soft : {false, true}) {
         for (const Case& c : cases) {
@@ -348,21 +352,19 @@ TEST(Ramsete_SlowsDownForTheEndAndDoesntRunPastIt) {
                                         "%.2f in from the end",
                                         soft ? "the template's" : "tuned", c.name, run.speedNearEnd, run.pastEnd,
                                         toString(run.result.exit), run.result.durationMs, run.endDistance));
-            // (the limits leave room for the simulated robot's scheduling, which
-            // differs a little from one run to the next)
             const bool profiled = c.params.useVelocityProfile;
             CHECK(run.result.exit == MotionExit::Settled);
             CHECK_LT(run.speedNearEnd, profiled ? 27.0f : 45.0f);  // (flat out is 76.6)
-            CHECK_LT(run.pastEnd, profiled ? 0.5f : 1.25f);
+            CHECK_LT(run.pastEnd, c.past);
             CHECK_LT(run.endDistance, 1.25f);
         }
     }
 }
 
-// A bend: the profile is no faster than a sideways acceleration of maxAccel
-// allows, and slows down before it. The drive follows that fall late too
-// (about maxAccel x its 0.1 s behind), so it is still over the limit in the
-// turn, but far under the flat-out speed it takes it at with no profile.
+// A bend: the profile is no faster than a sideways acceleration of half of
+// maxAccel allows, and slows down before it. The drive follows that fall late
+// too (about maxAccel x its 0.1 s behind), so it is still over the limit in
+// the turn, but far under the flat-out speed it takes it at with no profile.
 TEST(Ramsete_SlowsDownForABend) {
     const float radius = 6.0f;
     const auto path = corner(radius);
@@ -384,14 +386,14 @@ TEST(Ramsete_SlowsDownForABend) {
             pros::delay(10);
         }
         const MotionResult result = r.chassis.lastResult();
-        fbtest::note(fbtest::format("%s: %.1f in/s in the turn (maxAccel allows %.1f), %.2f in off the path at worst, %s",
-                                    profiled ? "profiled" : "no profile", inBend, std::sqrt(params.maxAccel * radius),
+        fbtest::note(fbtest::format("%s: %.1f in/s in the turn (half of maxAccel allows %.1f), %.2f in off the path at worst, %s",
+                                    profiled ? "profiled" : "no profile", inBend, std::sqrt(0.5f * params.maxAccel * radius),
                                     worst, toString(result.exit)));
         CHECK(result.exit == MotionExit::Settled);
         speeds[profiled ? 0 : 1] = inBend;
         offPath[profiled ? 0 : 1] = worst;
     }
-    CHECK_LT(speeds[0], std::sqrt(100.0f * radius) + 15.0f);  // the limit, and the drive's lag
+    CHECK_LT(speeds[0], std::sqrt(0.5f * 100.0f * radius) + 15.0f);  // the limit, and the drive's lag
     CHECK_GT(speeds[1], speeds[0] + 15.0f);
     CHECK_LT(offPath[0], offPath[1]);
 }
@@ -425,6 +427,67 @@ TEST(Ramsete_AimsAtTheEndOnlyAtRest) {
     CHECK_LT(res.distanceError, 1.0f);
     CHECK_GT(speedWhenItTurned, -0.5f);  // (it did turn to it)
     CHECK_LT(speedWhenItTurned, 8.0f);   // (the stop speed; it used to turn at once, at 20 in/s)
+}
+
+// The approach. RAMSETE's corrections fade as the path's speed falls for the
+// end, so a sideways error that shows up in the last foot (a localization fix,
+// a bump) was left where it was: the robot arrived beside the end, stopped,
+// turned on the spot to face it, drove there and turned back. Over the last
+// approachDist inches it now steers with the angular PID at the path ahead,
+// and at the end point itself: it arrives on the point, and what is left is
+// the turn to the end heading.
+TEST(Ramsete_SteersOntoTheEndOverTheLastStretch) {
+    const auto path = straightPath(48.0f);
+    struct Ended {
+        MotionResult result;
+        float worstTurnDeg{0.0f};  // the furthest it faced from the path's heading, after the jump
+    };
+    auto run = [&path](float approach, float before, float off) {
+        RobotOptions o;
+        o.start = {0.0f, 0.0f, 0.0f};
+        TestRobot r(o);
+        RAMSETEParams params;
+        params.approachDist = approach;
+        r.chassis.moveRAMSETE(path, 8000, params, true);
+        Ended ended;
+        bool jumped = false;
+        while (!r.chassis.isSettled()) {
+            const Pose p = r.chassis.getPose();
+            if (!jumped && p.x >= 48.0f - before) {
+                r.chassis.setPosition(p.x, p.y + off);  // the estimate jumps sideways
+                jumped = true;
+            }
+            if (jumped) ended.worstTurnDeg = std::max(ended.worstTurnDeg, std::fabs(radToDeg(r.world.pose().theta)));
+            pros::delay(10);
+        }
+        ended.result = r.chassis.lastResult();
+        return ended;
+    };
+    // (3 in sideways only 7 in before the end is more than it always steers out
+    // in that distance: one run in six still arrives beside the point there,
+    // and the settle's aim does the rest, as it did before.)
+    struct Jump {
+        float before, off;
+    };
+    for (const Jump& jump : {Jump{10.0f, 2.0f}, Jump{10.0f, 3.0f}, Jump{7.0f, 2.0f}}) {
+        const Ended with = run(12.0f, jump.before, jump.off);
+        const Ended without = run(0.0f, jump.before, jump.off);
+        fbtest::note(fbtest::format("%.0f in sideways %2.0f in before the end: with the approach %s after %.0f ms, %.2f in / "
+                                    "%.1f deg off, turned %.0f deg at most; without it %s after %.0f ms, turned %.0f deg",
+                                    jump.off, jump.before, toString(with.result.exit), with.result.durationMs,
+                                    with.result.distanceError, with.result.headingError, with.worstTurnDeg,
+                                    toString(without.result.exit), without.result.durationMs, without.worstTurnDeg));
+        CHECK(with.result.exit == MotionExit::Settled);
+        CHECK_LT(with.result.distanceError, 1.0f);
+        CHECK_LT(with.result.headingError, 2.01f);
+        // it steers at the point on its way (22 to 43 degrees here: the bearing to
+        // it, and what the turn overshoots), with no turn on the spot to face it
+        CHECK_LT(with.worstTurnDeg, 65.0f);
+        // without the approach it arrives beside the point and turns to it (87 to
+        // 95 degrees), which takes it 0.4 to 1.2 s longer
+        CHECK_GT(without.worstTurnDeg, 75.0f);
+        CHECK_LT(with.result.durationMs, without.result.durationMs);
+    }
 }
 
 // The last inch and the last degrees. With the template's gains the settle's
