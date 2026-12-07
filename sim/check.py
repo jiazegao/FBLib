@@ -9,8 +9,8 @@ the template as it is and checks, on the simulated robot and field of sim/:
     position is within 2.5 in of the truth on average and never 12 in from it, and the
     robot ends autonomous clear of the field perimeter;
   - the sample route of vexsim's autonomous maker (routes/left_2_pin.yaml): it runs to its
-    last step, a path for moveRAMSETE, and ends within 3 in of the path's end, and FBLib's
-    own dry run of it (the maker's plan) settles on every target;
+    last step, a path through two points (moveThrough), and ends within 3 in of the path's
+    end, and FBLib's own dry run of it (the maker's plan) settles on every target;
   - that route exported as a routine into a copy of the project: the copy builds, the
     selector lists the routine under the route's name, and it makes the route's motions;
   - the settings the library tells vexsim it reads (the app's Settings form): the routines
@@ -36,7 +36,7 @@ SAMPLE = "routes/left_2_pin.yaml"
 SAMPLE_NAME = "Left 2 pin"
 SAMPLE_START = "57,6.75,0"  # the route's start (57, 6.75, 90), as vexsim's --start has headings
 SAMPLE_MOTIONS = [
-    "moveToPoint", "turnToPoint", "moveToPoint", "turnToHeading", "moveToPoint", "moveRAMSETE",
+    "moveToPoint", "turnToPoint", "moveToPoint", "turnToHeading", "moveToPoint", "moveThrough",
 ]  # fmt: skip
 LAST_TARGET = (38.0, 38.0)  # where its path ends
 
@@ -108,8 +108,8 @@ def exported(scratch: Path) -> None:
     source = (copy / "src" / "vexsim_autons.cpp").read_text(encoding="utf-8")
     expect(f'registerAuton("{SAMPLE_NAME}"' in source, "the export registers the routine under its route's name")
     expect(
-        "std::vector<FBLIB::Pose> left_2_pin_path_12 = {" in source and "moveRAMSETE(left_2_pin_path_12, " in source,
-        "the export writes the route's path out as the poses moveRAMSETE follows",
+        "chassis.moveThrough({{40, 29}, {38, 38}}, 2500);" in source,
+        "the export writes the route's path as moveThrough through its points",
     )
     motions = scratch / "motions.json"
     vexsim(

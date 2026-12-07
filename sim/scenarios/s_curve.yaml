@@ -6,7 +6,8 @@ description: >
   Follow an S through four waypoints on the six-bar robot as the team's logs show it; 1.2 s
   in, another robot shoves ours sideways for 0.3 s. This robot has no sideways tracking
   wheel, so its odometry can't see the shove, nor a slide in a fast bend. FBLib's RAMSETE
-  doesn't slow for bends by itself: max_speed is how fast it may go (127 is flat out).
+  slows for a bend as far as max_accel says (half of it sideways: speed squared times
+  curvature); max_speed is how fast it may go at all (127 is flat out).
 robot: ../robot.yaml
 start: {x: -40, y: -20, heading: 0}
 noise: default

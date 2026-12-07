@@ -146,7 +146,7 @@ vexsim route run routes/left_2_pin.yaml      # the same run, in a terminal
 vexsim route export .                        # every route as a routine, for the selector
 ```
 
-**In the app,** the steps are on the left and the field on the right. *Add a step* finds a motion, a pause or a function by any part of its name. A field tool (*Move to a point*, *Boomerang to a pose*, *Arc to a point*, *RAMSETE path*, *Turn to face a point*) adds that step where you click. The selected step's target drags, and so do a path's points.
+**In the app,** the steps are on the left and the field on the right. *Add a step* finds a motion, a pause or a function by any part of its name. A field tool (*Move to a point*, *Boomerang to a pose*, *Arc to a point*, *Path through points*, *Turn to face a point*) adds that step where you click. The selected step's target drags, and so do a path's points.
 
 **Each change runs the route twice:**
 
@@ -164,13 +164,13 @@ A step whose dry run already ends `Stopped`, `Stalled` or on its timeout is mark
 | `swing_to_heading: degrees` | `swingToHeading` | the same as a turn, and `locked_side: left` or `right` |
 | `move_arc: [x, y, radius]` | `moveArc` | `forwards`, `max_speed`, `min_speed`, `tolerance` |
 | `move_boomerang: [x, y, degrees]` | `moveBoomerang` | `forwards`, `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lead`, `lead_decay` |
-| `move_ramsete: [[x, y], ...]` | `moveRAMSETE` | `b_bar`, `zeta`, `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lookahead`, `velocity_profile`, `max_accel`, and `end_heading` for the path |
+| `move_through: [[x, y], ...]` | `moveThrough` | `b_bar`, `zeta`, `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lookahead`, `velocity_profile`, `max_accel`, `settle_push`, `approach`, and `end_heading` for the path |
 | `wait: ms`, `wait_until: inches`, `wait_until_done` | `pros::delay`, `waitUntilDist`, `waitUntilSettled` | |
 | `call: robot::closeClaw` | the function, with `args` by parameter name | |
 
 Every motion takes a `timeout` (ms). It waits until it's done unless it says `async: true`, as FBLib's calls do.
 
-**A path** names the points it goes through. `moveRAMSETE` takes poses, so vexsim writes the path out: a smooth curve from where the step before is planned to end, setting off the way the robot is planned to face there, bending through each point, with a pose about every half inch. It ends the way its last stretch goes, or facing `end_heading`. The run follows those poses, the dry run plans with them, and the export writes them above the routine as a `std::vector<FBLIB::Pose>`. Move an earlier step and the path moves with it: export again.
+**A path** names the points it goes through, and `moveThrough` makes it as the step starts: a smooth curve from where the robot is then, setting off the way it faces, bending through each point. It ends the way its last stretch goes, or facing `end_heading`. So a path starts where the step before really ended, and an export writes the same call the run made: `chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4, .targetTolerance = 1.5});`. The maker draws the path from where the step before is planned to end, which is the same curve from a slightly different start.
 
 **A step can call** any function a header in `functions` declares that returns `void` and takes numbers, `bool`s or values of an enum. Two of the template's are there for routes:
 
@@ -306,38 +306,49 @@ These are simulation results on vexsim's model of the six-bar robot (6 December 
 | Turn 90° | ends `Stopped` 3.6° off every time (0.68 s); 3% within 2° | kD 8 in place of 11.17: `Settled` every time, 1.3° off, 0.55 s, 87% within 2°. Or kP 240: 1.2° off, 0.67 s |
 | Drive 48" | 0.7" off (1.1" at the 95th percentile), 87% within 1" | kD 0.6: 0.4" off, 100%. kP 14, kD 1.0: 0.2" off, 100% |
 | Boomerang to (30, 30) | flat out: 3.7" off, and odometry 3.9" off, because the robot slides in the curve | `maxSpeed` 100: 1.5" off, 73% within 2" and 3°. At 60 and below it times out or stalls 7-24" short |
-| RAMSETE S-curve with a shove | flat out: strays 9.7" from the path, ends `Stalled` while moving at 17 in/s, 1.8" off at the end | `maxSpeed` 90 with `bBar` 4: strays 3.1", ends `Settled`, 1.4" off at the end |
+| RAMSETE S-curve with a shove | flat out: `Settled` every time in 3.5 s, 1.8" off at the end, which is how far off its own position is (no sideways wheel: it slides 6.0" wide in the bends and can't see it) | `maxSpeed` 90 with `bBar` 4: strays 3.1", `Settled` in 3.9 s, 1.3" off at the end |
 
-Two things in these results look like the library's, not the robot's, and are worth a test of their own:
-- **The stall exit can end a motion that is moving** (RAMSETE at 17 in/s above; the boomerang at `maxSpeed` 40, at 5 in/s and 24" short).
-- **The boomerang and RAMSETE don't finish at low speed limits** (boomerang at 60 and below, RAMSETE at 50): they time out short of the target.
+Two things in the first results looked like the library's, not the robot's:
+- **The stall exit could end a motion that was moving.** RAMSETE did, at 17 in/s on the S-curve; it slows for the end now and settles ([below](#what-the-makers-first-routes-showed)). The boomerang still does at `maxSpeed` 40, at 5 in/s and 24" short.
+- **The boomerang and RAMSETE don't finish at low speed limits** (boomerang at 60 and below, RAMSETE at 50): they time out short of the target. For RAMSETE this is the robot: `maxSpeed` caps the output a side gets, this drive needs about 4 V between its sides to turn at all, and at 50 (4.7 V) a bend leaves it 6 in/s.
 
 ## What the maker's first routes showed
 
-The sample, a route with every motion, and paths for `moveRAMSETE`. Simulation, not the robot.
+The sample, a route with every motion, and paths (`moveThrough`). Simulation, not the robot.
 
-- **The sample runs to the end of its path:** 8.8 to 10.2 s on six seeds. It scores 0.4 to 0.9" from the alliance base at (47, 23.5), and its path ends 0.9 to 1.4" from (38, 38): settled in five runs, on its timeout in the sixth.
+- **The sample runs to the end of its path:** 8.0 to 9.3 s on six seeds. It scores 0.4 to 0.9" from the alliance base at (47, 23.5). Its path, at FBLib's defaults, ends `Settled` 1.3 to 1.6 s after it starts, within its 1" and 2° by FBLib's own position and 0.8 to 2.0" from (38, 38) in truth: the difference is how far FBLib's position is from the robot's at that moment. Over 40 seeds it settles in 39.
 - **A backwards `moveToPoint` turns much further than its dry run:** the first step, 23" backwards from the start, ends facing 172 to 198° where the dry run ends it at 113°, and 1.9 to 3.5" from its target: on its 2 s timeout in two runs of three, `Stopped` in the third.
 - **Some targets don't work on an ideal drive either:** `moveBoomerang` from (47, 22) facing 68° to (38, 38) facing 0°, lead 0.4, ends `Stalled` 6.6" to the side of its target in FBLib's own dry run. The maker marks such a step before anything is simulated.
-- **An exported routine drives as its route did:** with ideal sensors, each of eight motions ended within 0.11" of where the route's run ended it, and the same way. Along a path the two stay within an inch of each other; how `moveRAMSETE` ends once it is by the path's end can differ (`Stopped` in one, `Stalled` in the other).
+- **An exported routine drives as its route did:** with ideal sensors, each of eight motions ended within 0.11" of where the route's run ended it, and the same way. A path is the same call in both (`moveThrough`), made where the robot is.
 
-**Paths** (`moveRAMSETE` on the simulated robot, three or four seeds a row; the dry run settles on every one):
+**Paths** (`moveThrough` alone on the simulated robot, with odometry only; four seeds a row; the dry run settles on every one). *Before* is the library as it was when the maker first drove a path (`70a0577`); the three things it showed are fixed in the library, below the table.
 
-| Path and settings | Ends | Off its end |
+| Path and settings | Before | Now |
 |---|---|---|
-| 57" through two points, the defaults | `Stalled` after 3.1 s, facing 35° where the path ends at 236° | 2.3" |
-| the same, `max_speed` 90 | `Stalled` after 3.6 s, facing 53 to 57° | 3.1 to 3.3" |
-| the same, `max_speed` 90, `max_accel` 50 | `Stalled` after 4.0 s, facing 52 to 61° | 1.5" |
-| the same, `max_speed` 90, `max_accel` 50, `b_bar` 4 | `Settled` in one run, `Stalled` in two, facing 234° | 0.9 to 1.0" |
-| the same, `max_accel` 40 | `Settled` in 4.7 s, facing 234° | 2.1" |
-| the same, `max_speed` 60 | on its 5 s timeout | 5.0 to 5.3" |
-| the sample's 18" path, `max_accel` 60, `b_bar` 4 | `Stopped` after 2.7 s, facing 351° where the path ends at 347° | 1.0 to 1.5" |
-| the same with `tolerance` 2, `heading_tolerance` 5 | `Settled` in 2.1 to 2.3 s | 0.9 to 1.4" |
-| the sample's path at `max_speed` 80 | `Stalled` after 1 s, without having moved | 16.5" |
+| 57" through two points, the defaults | `Stalled` after 3.1 s, facing 159° off the path's end heading, 2.3" off its end | `Settled` in 2.7 s, 2.1" off |
+| the same, `max_speed` 90 | `Stalled` after 3.6 s, 3.1 to 3.3" off | `Settled` in 3.0 s, 1.5" off |
+| the same, `max_speed` 90, `max_accel` 50 | `Stalled` after 4.0 s, 1.5" off | `Settled` in 3.8 s, 1.0" off |
+| the same, `max_speed` 90, `max_accel` 50, `b_bar` 4 | `Settled` in one run, `Stalled` in two, 0.9 to 1.0" off | `Settled` in 3.6 s, 0.9" off |
+| the same, `max_accel` 40 | `Settled` in 4.7 s, 2.1" off | `Settled` in 3.9 s, 0.9" off |
+| the same, `max_speed` 60 | on its 5 s timeout, 5.0 to 5.3" off | on its 5 s timeout, 1.0" off and still turning to the end heading |
+| the sample's 18" path, the defaults | (with `max_accel` 60, `b_bar` 4) `Stopped` after 2.7 s, 1.0 to 1.5" off | `Settled` in 1.8 s, 0.5" off |
+| the same, `max_speed` 80 | `Stalled` after 1 s, without having moved | `Settled` in 1.8 s, 0.7" off |
+| the same, `max_speed` 50 | | on its 2.5 s timeout, 6" short: given 6 s it is 0.6" off by then |
 
-- **`max_accel` 100, the default, is more than this robot stops with.** At `max_speed` 90 it reaches the path's end at about 38 in/s, overshoots by 5", and the stall exit ends the motion while it turns back: hence the headings. With `max_accel` 40 to 50 it ends about 2" off or less.
-- **A path at `max_speed` 80 doesn't start from rest.** Its first command is a tenth of its top speed (8 of 127, about 0.75 V), which doesn't move the simulated robot. The profile follows the distance covered, so the command never rises, and the stall exit ends the motion a second later. `min_speed` 25 gets it moving but makes the motion chained: it ends `Passed`, 3 to 6" beyond the end.
-- **The settle doesn't get inside 1" and 2° here.** It ends about an inch and 4° from the path's end, `Stopped`. With `tolerance` 2 and `heading_tolerance` 5 the same end is `Settled`, half a second sooner.
+What the first paths showed, and what the library does now ([RAMSETE.hpp](../include/FBLib/Movement_Control/RAMSETE.hpp) has each in full):
+
+- **It didn't stop.** The speed profile's fall was a plan the drive followed a tenth of a second late: at `max_speed` 90 it reached the end at about 38 in/s, ran 5" past it, and the stall exit ended the motion while it turned back. *Now* the forward command is never more than the lateral PID's for the distance left, as in every other motion: 13 to 18 in/s two inches out, and about an inch past the end at most.
+- **It didn't start.** At `max_speed` 80 the first command was a tenth of the top speed (about 0.75 V), which doesn't move this robot, and the profile rose only with the distance covered. *Now* it rises with the time since the start as well: moving after 0.1 s at any top speed.
+- **It didn't settle inside 1" and 2°.** It arrived an inch or more to the side and a few degrees off, where the settle's P output is under the drive's static friction, and ended `Stopped`. Three things changed:
+  - *The approach:* over the last 12" (`approach`) it steers with the angular PID at the path a little ahead, then at the end point itself, so it arrives on the point and what is left is a turn to the end heading. RAMSETE's own corrections fade with the speed and came to less than it takes to turn this drive at all. With `approach: 0` the sample's path, in its route, settles in 1 run of 40.
+  - *Bends:* the profile takes a bend at half of `max_accel` sideways. Faster than that, this robot can't turn as quickly as the path does, runs wide and slips.
+  - *At rest outside its tolerance* the output grows until the robot moves (`settle_push`), and it turns to face an end beside it only once it has stopped.
+
+What is still the robot's, with this model of it:
+
+- **A low `max_speed` is no gentler, it is weaker.** The cap is on the output a side gets, and turning takes about 4 V between the sides: at 60 the 57" path still times out, and at 50 the sample's crawls. A slower, more exact path wants `max_accel` lowered, not `max_speed`; on a short path with a tight bend that costs time too (the sample's, in its route, at `max_accel` 50: settled in 25 runs of 40, the rest on its 2.5 s timeout).
+- **Its position slides.** Flat out through the 57" path's bend the robot ends 2.1" from the end while FBLib believes it is within an inch: no sideways wheel, and no MCL in these runs. `max_accel` 40 brings that to 0.9".
+- **RAMSETE's steering runs wide below about half speed** on this drive (`b_bar` 4 pulls it back harder). A larger `approach` steers more of the path with the angular PID: on the sample's route, `approach: 100` ends 0.7" from the end in truth at the median of 40 runs, where the default's 12" ends 1.7".
 
 ## Checked on every push
 
@@ -347,7 +358,7 @@ The sample, a route with every motion, and paths for `moveRAMSETE`. Simulation, 
 |---|---|
 | both routes, twice each | a run doesn't finish, FBLib's position is 2.5" off on average or 12" off at any moment, or the robot ends autonomous touching the perimeter |
 | the sample route | a step doesn't end, the robot ends 3" from the end of its path, or a motion of the dry run doesn't settle |
-| the sample route exported into a copy of the project | the copy doesn't build, the path isn't written out as poses, or the routine doesn't make the route's motions |
+| the sample route exported into a copy of the project | the copy doesn't build, the path isn't written as a `moveThrough` call, or the routine doesn't make the route's motions |
 | a run that writes its settings (`--settings`) | the library doesn't tell vexsim its settings: the routines the selector has, a gain with the code's value |
 | a benchmark of one turn | it doesn't run |
 

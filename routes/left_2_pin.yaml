@@ -22,7 +22,7 @@ steps:
   - {turn_to_heading: 240, timeout: 800}
   - {move_to_point: [47, 23.5], timeout: 2500, forwards: false, max_speed: 60}
   - {call: robot::setAllianceBaseScored, args: {index: 2, scored: true}}
-  # On toward the third pin: a path through (40, 29) to (38, 38), for moveRAMSETE. The
-  # simulated robot needs a gentler stop than moveRAMSETE's own (max_accel), harder steering
-  # (b_bar) and tolerances it can meet to settle on the path's end: sim/README.md has why.
-  - {move_ramsete: [[40, 29], [38, 38]], timeout: 2500, max_accel: 60, b_bar: 4, tolerance: 2, heading_tolerance: 5}
+  # On toward the third pin: a path through (40, 29) to (38, 38), which FBLib makes from
+  # where the robot is when the step starts (Chassis::moveThrough) and follows with its
+  # defaults. sim/README.md has how it goes on the simulated robot.
+  - {move_through: [[40, 29], [38, 38]], timeout: 2500}
