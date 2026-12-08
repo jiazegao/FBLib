@@ -84,19 +84,20 @@ constexpr float BACK_TO = 180.0f;
 // ============================================================================
 
 void initLocalization() {
-    chassis.mcl().setFieldMap(fieldMap);
-    for (const auto& base : rclBlockers) {
-        chassis.rcl().addCircleObstacle(base.x, base.y, base.radius);
-    }
+    // MCL's map and RCL's view of the field, from the one declaration, with
+    // every group as it starts
+    fieldObstacles.attach(chassis);
 }
 
-void startLocalization(const Pose& start, const std::vector<MclTracking::LineObstacle>* mclObstacles,
+void startLocalization(const Pose& start, const std::vector<MclTracking::LineObstacle>* exclusions,
                        int wallSensor) {
     chassis.setPose(start);
     if (chassis.isDryRun()) return;  // the preview simulates from `start`
+    // From here on MCL and RCL both ignore beams across the route's exclusion
+    // lines, the wall reset's included
+    fieldObstacles.setExclusions(exclusions);
     // Also re-centres MCL's particles and the RCL estimate on the result
     if (wallSensor >= 0) chassis.resetFromSensor(wallSensor);
-    chassis.mcl().setObstacles(mclObstacles);
     if (LOG_MCL && !chassis.mcl().isLogging()) {
         // One log a run, from the first start. With no card in, nextPath() is
         // empty and nothing is logged.
@@ -118,19 +119,17 @@ void startLocalizationHere(RouteLines lines, int wallSensor) {
     startLocalization(chassis.getPose(), obstacles, wallSensor);
 }
 
-// (Each also tells the vexsim simulator's field, where the route runs there:
-// sim/field.yaml names its elements this way. Nothing on the robot.)
+// (fieldObstacles tells MCL, RCL and, where the route runs in the vexsim
+// simulator, its field; in a path preview nothing changes)
 
 void setAllianceBaseScored(int index, bool scored) {
-    if (chassis.isDryRun()) return;
-    chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
-    simulator::setElement("scored alliance base " + std::to_string(index), scored);
+    if (index < 0 || index >= ALLIANCE_BASES) return;
+    fieldObstacles.setVisible(ALLIANCE_BASE_GROUP + index, scored);
 }
 
 void setPinTaken(int index, bool taken) {
-    if (chassis.isDryRun()) return;
-    chassis.mcl().setFieldGroup(PIN_GROUP + index, !taken);
-    simulator::setElement("pin or cup " + std::to_string(index), !taken);
+    if (index < 0 || index >= PINS) return;
+    fieldObstacles.setVisible(PIN_GROUP + index, !taken);
 }
 
 void startAutonomous() {
@@ -138,8 +137,10 @@ void startAutonomous() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
     setLiftHold(true);
     setClawPosition(CLAW_START);
-    for (int i = 0; i < 4; i++) setAllianceBaseScored(i, false);
-    for (int i = 0; i < 12; i++) setPinTaken(i, false);
+    // The field as a match starts: the alliance bases unscored, every pin and
+    // cup in place, and no route's exclusion lines yet
+    fieldObstacles.resetVisibility();
+    fieldObstacles.setExclusions(nullptr);
     // The autonomous win point needs the robot off the field perimeter at
     // 15 s: if a route runs long and the robot is near a wall, stop it and
     // back off at 14.7 s

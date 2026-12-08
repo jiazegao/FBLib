@@ -107,4 +107,25 @@ private:
     void* mCtl;
 };
 
+/// A mutex its holder can take again (each take needs its give), as PROS's
+class RecursiveMutex {
+public:
+    RecursiveMutex();
+    ~RecursiveMutex();
+    RecursiveMutex(const RecursiveMutex&) = delete;
+    RecursiveMutex(RecursiveMutex&&) = delete;
+    RecursiveMutex& operator=(const RecursiveMutex&) = delete;
+    RecursiveMutex& operator=(RecursiveMutex&&) = delete;
+
+    bool take();
+    bool take(std::uint32_t timeout);
+    bool give();
+    void lock();
+    void unlock();
+    [[nodiscard]] bool try_lock();
+
+private:
+    void* mCtl;
+};
+
 }  // namespace pros

@@ -16,6 +16,7 @@
 // ============================================================================
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "FBLib/FB_API.hpp"
@@ -164,110 +165,134 @@ inline FBLIB::Chassis chassis(drivetrain, odomSensors, chassisConfig);
 // Season field data (2026-27)
 // ----------------------------------------------------------------------------
 
-// Field elements that come and go, as MCL field groups (setFieldGroup):
-// the alliance bases only block the beams once something is scored on them,
-// and pins and cups are taken off the field. See autons.hpp's
-// setAllianceBaseScored() and setPinTaken().
 // MCL writes a log of every update to the SD card, when one is in: a new
 // numbered file each time the program starts localizing (mcl_log<N>.1239e,
 // the format and the numbering of 1239E's logs; see FBLib/Tracking/MclLog.hpp)
 constexpr bool LOG_MCL = true;
 
+// The field's elements, declared once for MCL and RCL alike
+// (FBLib/Tracking/Field_Obstacles.hpp). Those that come and go are in groups:
+// an alliance base is only seen once something is scored on it, and a pin or
+// cup is taken off the field. Routines change them with autons.hpp's
+// setAllianceBaseScored() and setPinTaken(); each change reaches MCL, RCL and
+// the vexsim simulator's field, whose elements (sim/field.yaml) are named as
+// the groups are here.
 constexpr int ALLIANCE_BASE_GROUP = 0;  // + 0-3: (-47, -23.5), (-23.5, -47), (47, 23.5), (23.5, 47)
-constexpr int PIN_GROUP = 4;            // + 0-11, see makeFieldMap() below
+constexpr int ALLIANCE_BASES = 4;
+constexpr int PIN_GROUP = 4;            // + 0-11, see makeFieldLayout() below
+constexpr int PINS = 12;
 
 namespace detail {
-using Line = FBLIB::MclTracking::LineObstacle;
+using Layout = FBLIB::FieldObstacles::Layout;
+using SeenBy = FBLIB::FieldSeenBy;
 
-/// A square goal base's four sides
-inline void addBase(std::vector<Line>& out, float cx, float cy, int group = -1) {
-    const float h = 2.5f;
-    out.push_back({{cx + h, cy + h}, {cx + h, cy - h}, group});
-    out.push_back({{cx + h, cy - h}, {cx - h, cy - h}, group});
-    out.push_back({{cx - h, cy - h}, {cx - h, cy + h}, group});
-    out.push_back({{cx - h, cy + h}, {cx + h, cy + h}, group});
+/// A square goal base, 5" across
+inline void addBase(Layout& field, float cx, float cy, int group = -1) {
+    field.addRect(cx, cy, 5.0f, 5.0f, {.group = group});
 }
 
 /// A pin or cup: a 4" cross
-inline void addPin(std::vector<Line>& out, float cx, float cy, int group) {
-    out.push_back({{cx - 2.0f, cy}, {cx + 2.0f, cy}, group});
-    out.push_back({{cx, cy - 2.0f}, {cx, cy + 2.0f}, group});
+inline void addPin(Layout& field, float cx, float cy, int group) {
+    field.addLine({cx - 2.0f, cy}, {cx + 2.0f, cy}, {.group = group});
+    field.addLine({cx, cy - 2.0f}, {cx, cy + 2.0f}, {.group = group});
 }
 
 /// The pins and cups standing against a wall: an 11" x 4.6" box open to the
 /// wall, `along0`-`along1` along it. onX: the left or right wall (`side`
 /// -1 or +1); otherwise the bottom or top one.
-inline void addWallPins(std::vector<Line>& out, float along0, float along1, bool onX, float side) {
+inline void addWallPins(Layout& field, float along0, float along1, bool onX, float side) {
     const float wall = 72.0f * side, inner = 67.4f * side;
     auto pt = [&](float along, float across) {
         return onX ? FBLIB::Pose{across, along} : FBLIB::Pose{along, across};
     };
-    out.push_back({pt(along0, wall), pt(along0, inner)});
-    out.push_back({pt(along0, inner), pt(along1, inner)});
-    out.push_back({pt(along1, inner), pt(along1, wall)});
+    field.addPolyline({pt(along0, wall), pt(along0, inner), pt(along1, inner), pt(along1, wall)}, false);
 }
 
-inline FBLIB::MclTracking::FieldMap makeFieldMap() {
-    FBLIB::MclTracking::FieldMap map;
-    auto& objects = map.lowLines;  // every sensor sees them (highSensors = 0)
+inline Layout makeFieldLayout() {
+    Layout field;
+    // Every sensor sees every element (SeenBy::All, the default; no sensor is
+    // in chassisConfig's highSensors)
 
     // Neutral bases: always there
-    addBase(objects, -47.0f, 23.5f);
-    addBase(objects, -23.5f, 47.0f);
-    addBase(objects, 47.0f, -23.5f);
-    addBase(objects, 23.5f, -47.0f);
-    // Alliance bases: only once scored, for every sensor. 1239E finds no
-    // sensor sees one without a pin on it, though the sensor heights in
-    // chassisConfig don't obviously say so: to double-check, see
+    addBase(field, -47.0f, 23.5f);
+    addBase(field, -23.5f, 47.0f);
+    addBase(field, 47.0f, -23.5f);
+    addBase(field, 23.5f, -47.0f);
+    // Alliance bases: only once scored. 1239E finds no sensor sees one
+    // without a pin on it, though the sensor heights in chassisConfig don't
+    // obviously say so: to double-check, see
     // https://github.com/jiazegao/FBLib/issues/2
-    addBase(objects, -47.0f, -23.5f, ALLIANCE_BASE_GROUP + 0);
-    addBase(objects, -23.5f, -47.0f, ALLIANCE_BASE_GROUP + 1);
-    addBase(objects, 47.0f, 23.5f, ALLIANCE_BASE_GROUP + 2);
-    addBase(objects, 23.5f, 47.0f, ALLIANCE_BASE_GROUP + 3);
+    const float allianceBases[ALLIANCE_BASES][2] = {
+        {-47.0f, -23.5f}, {-23.5f, -47.0f}, {47.0f, 23.5f}, {23.5f, 47.0f},
+    };
+    for (int i = 0; i < ALLIANCE_BASES; i++) {
+        field.defineGroup(ALLIANCE_BASE_GROUP + i, "scored alliance base " + std::to_string(i), false);
+        addBase(field, allianceBases[i][0], allianceBases[i][1], ALLIANCE_BASE_GROUP + i);
+    }
     // Pins and cups against the walls, 18-29" each side of each centre line
     for (float side : {1.0f, -1.0f}) {
         for (bool onX : {false, true}) {
-            addWallPins(objects, -29.0f, -18.0f, onX, side);
-            addWallPins(objects, 18.0f, 29.0f, onX, side);
+            addWallPins(field, -29.0f, -18.0f, onX, side);
+            addWallPins(field, 18.0f, 29.0f, onX, side);
         }
     }
     // Pins and cups on the field, until taken (PIN_GROUP + index)
-    const float pins[12][2] = {
+    const float pins[PINS][2] = {
         {-47.5f, 47.5f}, {-23.5f, 23.5f}, {47.5f, 47.5f}, {23.5f, 23.5f},      // 0-3
         {-47.5f, -47.5f}, {-23.5f, -23.5f}, {47.5f, -47.5f}, {23.5f, -23.5f},  // 4-7
         {0.0f, 23.5f}, {0.0f, -23.5f}, {23.5f, 0.0f}, {-23.5f, 0.0f},          // 8-11
     };
-    for (int i = 0; i < 12; i++) addPin(objects, pins[i][0], pins[i][1], PIN_GROUP + i);
-    // The centre base: only its post, for every sensor. 1239E's map leaves
-    // the low part out (also to double-check: issue 2 above)
-    map.lowCircles = {{0.0f, 0.0f, 1.594f}};
+    for (int i = 0; i < PINS; i++) {
+        field.defineGroup(PIN_GROUP + i, "pin or cup " + std::to_string(i));
+        addPin(field, pins[i][0], pins[i][1], PIN_GROUP + i);
+    }
+    // The centre base: only its post. 1239E's map leaves the low part out
+    // (also to double-check: issue 2 above)
+    field.addCircle(0.0f, 0.0f, 1.594f);
 
-    // Every sensor, only if nothing above: the match loaders, a 4" box on the
-    // left and right walls at each end
+    // For RCL alone (MCL's map is the above): the whole of every goal base,
+    // scored or not. MCL's map has no sensor see an alliance base before
+    // something is scored on it, or the centre base's low part; the sensor
+    // heights in chassisConfig don't obviously agree (issue 2), and vexsim's
+    // field, at those heights, has the side and back sensors see both. MCL
+    // can afford the doubt; RCL, which would take a base for the wall, can't.
+    // (1239E's RCL keeps clear of every base, scored or not, too.)
+    for (int i = 0; i < ALLIANCE_BASES; i++) {
+        field.addRect(allianceBases[i][0], allianceBases[i][1], 5.0f, 5.0f, {.inMclMap = false});
+    }
+    field.addRect(0.0f, 0.0f, 5.611f, 5.611f, {.inMclMap = false});
+
+    // Seen only where nothing above is hit first: the match loaders, a 4" box
+    // on the left and right walls at each end
     for (float sx : {1.0f, -1.0f}) {
         for (float sy : {1.0f, -1.0f}) {
-            map.universalLines.push_back({{70.5f * sx, 56.75f * sy}, {66.5f * sx, 56.75f * sy}});
-            map.universalLines.push_back({{66.5f * sx, 56.75f * sy}, {66.5f * sx, 60.75f * sy}});
-            map.universalLines.push_back({{66.5f * sx, 60.75f * sy}, {70.5f * sx, 60.75f * sy}});
+            field.addPolyline({{70.5f * sx, 56.75f * sy},
+                               {66.5f * sx, 56.75f * sy},
+                               {66.5f * sx, 60.75f * sy},
+                               {70.5f * sx, 60.75f * sy}},
+                              false, {.seenBy = SeenBy::Universal});
         }
     }
-    return map;
+    return field;
 }
 }  // namespace detail
 
-// What the distance sensors can see inside the walls, for MCL. A beam is
-// matched against the field objects first, then the match loaders, then the
-// walls.
-inline const FBLIB::MclTracking::FieldMap fieldMap = detail::makeFieldMap();
+// What the distance sensors can see inside the walls. MCL matches a beam
+// against the field objects first, then the match loaders, then the walls.
+// RCL ignores a reading whose beam passes within 1.5" of a visible element,
+// or of a goal base, on its way to the wall (FieldObstacles::Config::rclMargin).
+// initLocalization() attaches it to the chassis.
+inline FBLIB::FieldObstacles fieldObstacles{detail::makeFieldLayout()};
 
 // Route starts. The right one is the left one mirrored across the diagonal
 // x = y (the alliance's two sides of the field).
 inline const FBLIB::Pose leftStart{57.0f, 6.75f, FBLIB::vexToStdRad(90.0f)};
 inline const FBLIB::Pose rightStart{6.75f, 57.0f, FBLIB::vexToStdRad(0.0f)};
 
-// MCL ignores sensor beams that cross these lines, so on each side of the
-// field its readings only come from the walls near the route. The right set
-// is the left one mirrored the same way as the starts. Pass a set to
+// MCL and RCL ignore sensor beams that cross these lines (the exclusion
+// zones of FieldObstacles::setExclusions), so on each side of the field their
+// readings only come from the walls near the route. The right set is the
+// left one mirrored the same way as the starts. Pass a set to
 // startLocalization(); it must outlive the route.
 inline const std::vector<FBLIB::MclTracking::LineObstacle> leftAutonObstacles = {
     {{-72.0f, 72.0f}, {30.0f, -30.0f}},
@@ -293,20 +318,6 @@ inline const std::vector<FBLIB::MclTracking::LineObstacle> soloAWPObstacles = {
     {{72.0f, -72.0f}, {-72.0f, 72.0f}},
     {{-72.0f, 72.0f}, {-23.5f, 72.0f}},
     {{-23.5f, 72.0f}, {-23.5f, 23.5f}},
-};
-
-// Goal bases and match loaders block wall readings for RCL resets:
-// {x, y, radius}, 1.5" past their flat sides
-struct BaseCircle {
-    float x, y, radius;
-};
-inline const std::vector<BaseCircle> rclBlockers = {
-    {0.0f, 0.0f, 4.0f},   {-47.0f, 23.5f, 4.0f}, {-23.5f, 47.0f, 4.0f},   // neutral bases
-    {47.0f, -23.5f, 4.0f}, {23.5f, -47.0f, 4.0f},
-    {23.5f, 47.0f, 4.0f},  {47.0f, 23.5f, 4.0f},                          // alliance bases
-    {-23.5f, -47.0f, 4.0f}, {-47.0f, -23.5f, 4.0f},
-    {68.5f, 58.75f, 3.5f}, {-68.5f, 58.75f, 3.5f},                       // match loaders
-    {-68.5f, -58.75f, 3.5f}, {68.5f, -58.75f, 3.5f},
 };
 
 }  // namespace robot

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "framework/fbtest.hpp"
@@ -335,6 +336,40 @@ TEST(Simulator_TheRunsSeedAndTheFieldsElements) {
     std::lock_guard<std::mutex> lock(calls().mutex);
     REQUIRE(calls().elements.size() == 1);
     CHECK(calls().elements[0].first == "pin or cup 3" && !calls().elements[0].second);
+}
+
+// FieldObstacles names the simulated field's elements by its groups: attaching
+// tells vexsim every named group's state, and each change after, once
+TEST(Simulator_FieldObstaclesMoveTheSimulatedFieldsElements) {
+    TestRobot r;
+    FieldObstacles::Layout layout;
+    layout.defineGroup(0, "pin or cup 0");
+    layout.defineGroup(1, "scored alliance base 1", false);
+    layout.defineGroup(2, "");  // no element of its own in the simulator
+    FieldObstacles field(layout);
+    vexsim::test::forget();
+    field.attach(r.chassis);
+    {
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        REQUIRE(calls().elements.size() == 2);
+        CHECK(calls().elements[0] == std::make_pair(std::string("pin or cup 0"), true));
+        CHECK(calls().elements[1] == std::make_pair(std::string("scored alliance base 1"), false));
+    }
+    vexsim::test::forget();
+    field.setVisible(0, false);
+    field.setVisible(0, false);  // no change, nothing to tell
+    field.setVisible(2, false);
+    field.setVisible(1, true);
+    field.resetVisibility();
+    field.resetVisibility();  // (as a match starts: every named group told again, changed or not)
+    std::lock_guard<std::mutex> lock(calls().mutex);
+    REQUIRE(calls().elements.size() == 6);
+    CHECK(calls().elements[0] == std::make_pair(std::string("pin or cup 0"), false));
+    CHECK(calls().elements[1] == std::make_pair(std::string("scored alliance base 1"), true));
+    for (const std::size_t i : {std::size_t{2}, std::size_t{4}}) {
+        CHECK(calls().elements[i] == std::make_pair(std::string("pin or cup 0"), true));
+        CHECK(calls().elements[i + 1] == std::make_pair(std::string("scored alliance base 1"), false));
+    }
 }
 
 // A run can leave MCL off (the setting mcl): startTracking() then starts nothing

@@ -132,6 +132,40 @@ void RclTracking::clearObstacles() {
 }
 
 // ============================================================================
+// The field's elements and exclusion zones
+// ============================================================================
+
+void RclTracking::setFieldBlockers(const std::vector<FieldBlocker>& blockers, float margin) {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    mFieldBlockers = blockers;
+    mFieldMargin = std::max(0.0f, margin);
+}
+
+void RclTracking::setFieldGroup(int group, bool isPresent) {
+    if (group < 0 || group >= MAX_FIELD_GROUPS) return;
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    const std::uint64_t bit = std::uint64_t{1} << group;
+    mAbsentGroups = isPresent ? (mAbsentGroups & ~bit) : (mAbsentGroups | bit);
+}
+
+bool RclTracking::fieldGroupPresent(int group) const {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    return presentUnlocked(group);
+}
+
+bool RclTracking::presentUnlocked(int group) const {
+    return group < 0 || group >= MAX_FIELD_GROUPS || ((mAbsentGroups >> group) & 1u) == 0;
+}
+
+void RclTracking::setExclusions(const std::vector<LineObstacle>& lines, const std::vector<CircleObstacle>& circles,
+                                float range) {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    mExclusionLines = lines;
+    mExclusionCircles = circles;
+    mExclusionRange = std::max(0.0f, range);
+}
+
+// ============================================================================
 // Geometry
 // ============================================================================
 
@@ -139,6 +173,48 @@ namespace {
 constexpr int MAX_RANGE_MM = 2000;    // the V5 sensor's range; beyond it reports 9999
 constexpr int RATED_BEYOND_MM = 200;  // it only rates (confidence) readings beyond this
 constexpr uint32_t SAMPLE_MS = 10;    // how often accumulation collects readings
+
+/// Distance from (px, py) to the segment from (ax, ay) to (bx, by)
+float pointSegmentDistance(float px, float py, float ax, float ay, float bx, float by) {
+    const float dx = bx - ax, dy = by - ay;
+    const float lengthSq = dx * dx + dy * dy;
+    float t = lengthSq > 0.0f ? ((px - ax) * dx + (py - ay) * dy) / lengthSq : 0.0f;
+    t = std::clamp(t, 0.0f, 1.0f);
+    const float ex = ax + t * dx - px, ey = ay + t * dy - py;
+    return std::sqrt(ex * ex + ey * ey);
+}
+
+/// Distance between the segments AB and CD (0 where they cross)
+float segmentDistance(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy) {
+    // Which side of the other segment's line each end is on
+    auto side = [](float ox, float oy, float px, float py, float qx, float qy) {
+        return (px - ox) * (qy - oy) - (py - oy) * (qx - ox);
+    };
+    const float a = side(cx, cy, dx, dy, ax, ay), b = side(cx, cy, dx, dy, bx, by);
+    const float c = side(ax, ay, bx, by, cx, cy), d = side(ax, ay, bx, by, dx, dy);
+    // Ends strictly on opposite sides, both ways: they cross. (An end on the
+    // other segment is found below, at distance 0.)
+    if (a * b < 0.0f && c * d < 0.0f) return 0.0f;
+    return std::min({pointSegmentDistance(ax, ay, cx, cy, dx, dy), pointSegmentDistance(bx, by, cx, cy, dx, dy),
+                     pointSegmentDistance(cx, cy, ax, ay, bx, by), pointSegmentDistance(dx, dy, ax, ay, bx, by)});
+}
+
+/// MclTracking's test of a disabling circle, to the letter: whether the beam
+/// from (x, y) along (rayCos, raySin) enters or leaves the circle within
+/// `range` (a beam that starts inside it counts where it leaves)
+bool beamMeetsCircle(float x, float y, float rayCos, float raySin, float cx, float cy, float radius, float range) {
+    const float fx = x - cx, fy = y - cy;
+    const float reach = range + radius;
+    if (fx * fx + fy * fy > reach * reach) return false;
+    const float b = 2.0f * (fx * rayCos + fy * raySin);
+    const float c = fx * fx + fy * fy - radius * radius;
+    float disc = b * b - 4.0f * c;
+    if (disc < 0.0f) return false;
+    disc = std::sqrt(disc);
+    const float t1 = (-b - disc) * 0.5f, t2 = (-b + disc) * 0.5f;
+    if (t1 >= 0.0f && t1 <= range) return t1 < range;
+    return t2 >= 0.0f && t2 < range;
+}
 }  // namespace
 
 std::pair<int, float> RclTracking::wallHit(float x, float y, float rayCos, float raySin) {
@@ -247,6 +323,39 @@ bool RclTracking::viewClearUnlocked(int index) const {
         float root = std::sqrt(disc);
         // The ray is inside the circle from -b - root to -b + root
         if (-b + root >= 0.0f && -b - root <= wallDist) return false;
+    }
+
+    // The field's elements this sensor sees, while present: none may come
+    // within the margin of the beam, which is only placed as well as the
+    // pose that places it
+    const float endX = s.worldX + s.rayCos * wallDist;
+    const float endY = s.worldY + s.raySin * wallDist;
+    for (const auto& e : mFieldBlockers) {
+        if (((e.sensors >> index) & 1u) == 0 || !presentUnlocked(e.group)) continue;
+        // (Touching counts: with no margin, a beam that meets one is blocked)
+        if (e.radius >= 0.0f) {
+            if (pointSegmentDistance(e.x1, e.y1, s.worldX, s.worldY, endX, endY) <= e.radius + mFieldMargin) {
+                return false;
+            }
+        } else if (segmentDistance(s.worldX, s.worldY, endX, endY, e.x1, e.y1, e.x2, e.y2) <= mFieldMargin) {
+            return false;
+        }
+    }
+
+    // Exclusion zones, tested as MCL tests them: the beam out to their range,
+    // past the wall, so that a line drawn on or behind a wall counts
+    if (mExclusionRange > 0.0f) {
+        for (const auto& ex : mExclusionLines) {
+            if (intersectLineSegment(s.worldX, s.worldY, s.rayCos, s.raySin, ex.x1, ex.y1, ex.x2, ex.y2,
+                                     mExclusionRange) < mExclusionRange) {
+                return false;
+            }
+        }
+        for (const auto& ex : mExclusionCircles) {
+            if (beamMeetsCircle(s.worldX, s.worldY, s.rayCos, s.raySin, ex.x, ex.y, ex.radius, mExclusionRange)) {
+                return false;
+            }
+        }
     }
     return true;
 }

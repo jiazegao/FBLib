@@ -28,6 +28,7 @@
 #include "FBLib/Tracking/Odom_Tracking.hpp"
 #include "FBLib/Tracking/RCL_Tracking.hpp"
 #include "FBLib/Tracking/MCL_Tracking.hpp"
+#include "FBLib/Tracking/Field_Obstacles.hpp"
 
 // — Movement Control (one Motion subclass per movement type) —
 #include "FBLib/Movement_Control/Motion.hpp"

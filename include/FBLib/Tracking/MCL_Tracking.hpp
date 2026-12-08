@@ -361,6 +361,9 @@ public:
     // Accessors
     // ========================================================================
 
+    /// The configuration it was made with (it never changes)
+    const Config& config() const { return mConfig; }
+
     /// The raw estimate (before syncing)
     Pose getRawEstimate() const;
 

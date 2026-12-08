@@ -258,7 +258,7 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 - **Finishes its first preview before `initialize()` returns.** A simulated autonomous starts the moment `initialize()` returns, where a field leaves the robot disabled for a while. Without the wait, a routine's first motion queued behind the preview's simulated ones.
 - **Seeds MCL from the run's seed** (`MclTracking::Config::seed`), so a run repeats.
 - **Logs MCL as on the robot:** to the SD card, which a run has when it is given a folder for one (`--sd FOLDER`).
-- **Tells the field what the routine changed.** The simulated claw picks nothing up. So `setPinTaken()` and `setAllianceBaseScored()` in [autons.cpp](../src/robot/autons.cpp) also call `simulator::setElement()`, and the simulated field's element of that name leaves or returns, as it does in MCL's own map. The simulated distance sensors then see what the real ones would.
+- **Tells the field what the routine changed.** The simulated claw picks nothing up. So `setPinTaken()` and `setAllianceBaseScored()` in [autons.cpp](../src/robot/autons.cpp) change the template's `fieldObstacles` ([config.hpp](../include/robot/config.hpp)), which tells MCL, RCL and the simulator together: the simulated field's element named as the group is (`simulator::setElement()`) leaves or returns, as it does in MCL's map and RCL's. The simulated distance sensors then see what the real ones would.
 
 ## The files here
 
