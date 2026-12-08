@@ -1,0 +1,145 @@
+#pragma once
+
+#include <cstdint>
+#include <limits>
+
+#include "FBLib/Util/Util.hpp"
+#include "FBLib/Util/pid.hpp"
+
+namespace FBLIB {
+
+// ============================================================================
+// Motion — common interface for every autonomous movement
+// ============================================================================
+//
+// Each movement type (move to point, turn, arc, boomerang, RAMSETE, ...) is a
+// Motion subclass that turns the current pose into left/right drive commands.
+// Motions contain only the control math: they never touch hardware, tasks,
+// timeouts or cancellation. Chassis owns those and calls update() every
+// 10 ms, both on the robot and during dry-run simulation. A motion reports
+// how close it is (Proximity) and its errors; Chassis measures the speed and
+// decides when it has settled (see ExitConditions in Chassis.hpp).
+//
+// Conventions:
+//   - Pose.theta is standard math: radians, 0 = +X, counter-clockwise positive.
+//   - Drive commands are -127..127, positive drives that side forward.
+//   - A positive angular command turns the robot counter-clockwise, i.e. it
+//     drives the RIGHT side faster (see mixDrive()).
+// ============================================================================
+
+/// What a motion needs besides the pose. Supplied by Chassis every tick.
+struct MotionContext {
+    PID& lateralPID;          // distance controller (error in inches)
+    PID& angularPID;          // heading controller (error in radians)
+    float trackWidth;         // inches, left-to-right wheel spacing
+    float maxSpeedInPerSec;   // drivetrain top linear speed, inches/second
+    float nearFactor{3.0f};   // "near" the target = within this many tolerances (ExitConditions)
+};
+
+/// How close the robot is to a motion's target, reported every tick. Chassis
+/// ends a motion that isn't chained once the robot has come to rest
+/// InTolerance (or Near and no longer closing in); see ExitConditions.
+enum class Proximity : std::uint8_t {
+    Far,          // the default: a motion that never reports this never settles
+    Near,         // within MotionContext::nearFactor x its tolerances
+    InTolerance,  // within its tolerances (position and heading, where it has both)
+};
+
+/// Why a motion ended.
+enum class MotionExit : std::uint8_t {
+    Pending,    // not ended yet: what an async movement call returns
+    Settled,    // came to rest within tolerance
+    Stopped,    // came to rest near the target but outside tolerance
+    Passed,     // chained (minSpeed > 0): reached or passed the target without stopping
+    EarlyExit,  // within earlyExitRange
+    Finished,   // the motion ended itself (MotionOutput::done), e.g. a custom motion
+    Stalled,    // no progress for ChassisConfig::stallTimeoutMs
+    Timeout,    // its timeout expired
+    Cancelled,  // cancelMotion(), or the Chassis shut down
+};
+
+/// "settled", "stopped", ... for printing
+const char* toString(MotionExit exit);
+
+/// Result of one control tick.
+struct MotionOutput {
+    float left{0.0f};       // left side command, -127..127
+    float right{0.0f};      // right side command, -127..127
+    bool brakeLeft{false};  // hold this side with its brake mode instead of
+    bool brakeRight{false}; //   driving it (a swing's pivot side)
+    bool done{false};       // end the motion now (chained exits, or a motion that
+                            // decides for itself); `exit` says why
+    MotionExit exit{MotionExit::Finished};
+    Proximity proximity{Proximity::Far};  // for the settle exits (see Proximity)
+    float remaining{-1.0f}; // wheel travel still needed (inches); Chassis ends a
+                            // motion that stops making progress on this number.
+                            // Negative = not reported (no stall exit).
+    bool restartProgress{false};  // `remaining` is measured afresh from this tick (the
+                            // motion entered a new phase, with work it didn't count
+                            // before): the stall and "Stopped" exits start over
+    float distanceError{std::numeric_limits<float>::quiet_NaN()};  // inches from the target
+                            // position, >= 0 (NaN: the motion has no position target)
+    float headingError{std::numeric_limits<float>::quiet_NaN()};   // degrees from the target
+                            // heading, >= 0 (NaN: no heading target)
+};
+
+/// How a motion went. The blocking movement calls return it; Chassis keeps
+/// the latest ones (lastResult(), recentResults()).
+struct MotionResult {
+    MotionExit exit{MotionExit::Pending};
+    float distanceError{std::numeric_limits<float>::quiet_NaN()};  // inches, at the end
+    float headingError{std::numeric_limits<float>::quiet_NaN()};   // degrees, at the end
+    float durationMs{0.0f};      // first tick to last (simulated time in a preview)
+    float exitSpeed{0.0f};       // inches/second at the end, over ExitConditions::speedWindowMs
+    float exitTurnSpeed{0.0f};   // degrees/second at the end, same window
+    std::uint32_t id{0};         // 1, 2, 3, ... in the order motions were issued
+
+    /// Settled, Passed, EarlyExit or Finished: it ended the way it was asked to
+    bool reached() const;
+};
+
+class Motion {
+public:
+    virtual ~Motion() = default;
+
+    /// Called once, immediately before the first update(), with the pose at
+    /// that moment. Motions that are defined relative to where the robot is
+    /// (e.g. moveDistance) capture their target here.
+    virtual void start(const Pose& pose, const MotionContext& ctx);
+
+    /// Compute one control tick. `dt` is the time since the previous tick in
+    /// seconds.
+    virtual MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) = 0;
+};
+
+// ============================================================================
+// Shared helpers for motion implementations
+// ============================================================================
+
+/// Distance inside which point-chasing motions stop steering at the target.
+/// Very close to a point, the bearing to it swings wildly with tiny position
+/// errors; steering at it there makes the robot spin or orbit the target.
+constexpr float MOTION_CLOSE_RANGE = 7.5f;  // inches
+
+/// Mix lateral and angular commands into left/right. Positive angular turns
+/// counter-clockwise. If either side would exceed maxSpeed, both are scaled
+/// down together so the commanded curvature is preserved.
+MotionOutput mixDrive(float lateral, float angular, float maxSpeed);
+
+/// Raise a non-zero command to at least minSpeed in magnitude (sign kept).
+float applyMinSpeed(float command, float minSpeed);
+
+/// The chained-motion floor: never slower than minSpeed on the way to the
+/// target (`towardSign` +1 or -1: the direction that gets there). A command
+/// below that, braking or reversing included, becomes minSpeed toward the
+/// target. 0 stays 0: the caller chose not to drive (e.g. turning first).
+float applyMinSpeed(float command, float minSpeed, float towardSign);
+
+/// InTolerance when error < tolerance, Near when error < nearFactor x
+/// tolerance, else Far (error and tolerance >= 0, same units).
+Proximity proximityOf(float error, float tolerance, float nearFactor);
+
+/// The further of two proximities (e.g. a position and a heading).
+Proximity furthest(Proximity a, Proximity b);
+
+}  // namespace FBLIB
