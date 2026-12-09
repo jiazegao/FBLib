@@ -27,8 +27,9 @@ CPPFLAGS := -Ifakepros -I. -I$(ROOT)/include
 CXXFLAGS := -std=$(STD) $(OPT) $(WARNINGS) $(SANFLAGS) -pthread -MMD -MP
 LDFLAGS := $(SANFLAGS) -pthread
 
-# The library minus the selector (LVGL needs the brain's display)
-LIB_SRCS := $(filter-out $(ROOT)/src/FBLib/Auton_Selector/%,$(sort $(shell find $(ROOT)/src/FBLib -name '*.cpp')))
+# The library minus the selector's screen and preview (LVGL needs the brain's display)
+LIB_SRCS := $(filter-out $(ROOT)/src/FBLib/Auton_Selector/GUI.cpp $(ROOT)/src/FBLib/Auton_Selector/Path_Selector.cpp,\
+                         $(sort $(shell find $(ROOT)/src/FBLib -name '*.cpp')))
 HARNESS_SRCS := fakepros/kernel.cpp fakepros/devices.cpp sim/drive_world.cpp support/test_robot.cpp \
                 framework/fbtest_main.cpp
 TEST_SRCS := $(sort $(wildcard test_*.cpp))

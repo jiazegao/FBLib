@@ -416,7 +416,8 @@ public:
     // and setPose()/getPose() act on the simulated pose. Every other task
     // (autonomous, driver control) keeps controlling the real robot.
 
-    /// Enable dry-run mode for the calling task
+    /// Enable dry-run mode for the calling task (FBLIB::wait() then skips
+    /// its pauses in that task)
     void setDryRun(bool enabled);
     /// True when the calling task is in dry-run mode
     bool isDryRun() const;

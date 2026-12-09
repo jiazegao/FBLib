@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "FBLib/Auton_Selector/Routines.hpp"
 #include "FBLib/Util/Util.hpp"
 #include "pros/rtos.hpp"
 
@@ -42,20 +43,22 @@ class PathPreview;
 
 enum class Alliance { RED, BLUE, NONE };
 
-using AutonFunc = std::function<void()>;
-
-struct AutonEntry {
-    std::string name;
-    AutonFunc function;
-};
+// (AutonFunc and AutonEntry are in Routines.hpp)
 
 class AutonSelector {
 public:
     AutonSelector();
 
-    /// Register an autonomous routine (call before init(); up to 16)
+    /// Register an autonomous routine (call before init(); up to 16, with
+    /// those registered by FBLIB_AUTON)
     /// Paths are auto-generated via dry-run — no manual waypoints needed.
     void registerAuton(const std::string& name, AutonFunc func);
+
+    /// List the routines registered with FBLIB_AUTON (Routines.hpp) after
+    /// those registerAuton() gave, leaving out any whose name is listed
+    /// already. init() does it, and runSelected() for a selector never
+    /// shown; only the first call adds them.
+    void addRegisteredAutons();
 
     /// Build the selector screen and show it
     void init();
@@ -147,6 +150,7 @@ private:
     std::atomic<bool> mCallbackPending{false};
     std::atomic<bool> mLabelsDirty{false};
     std::atomic<bool> mRunSelectionApplied{false};
+    std::atomic<bool> mRegisteredAdded{false};
 
     // Dry-run wiring (set by enableDryRun)
     std::atomic<Chassis*> mChassis{nullptr};

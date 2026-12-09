@@ -349,6 +349,19 @@ The field preview fills the middle 240×240 square of the 480×240 screen. It sh
 - **Left column:** the routine name, a button that cycles through the routines, and a status line.
 - **Right column:** buttons for alliance color (none/red/blue), Match/Skills mode and Recal.
 
+A routine can also register itself from its own file, so that adding one changes only that file. Put `FBLIB_AUTON` after the function, at namespace scope in a `.cpp` file ([Routines.hpp](include/FBLib/Auton_Selector/Routines.hpp)):
+
+```cpp
+void rightSide() {
+    chassis.setPose({48, -60, vexToStdRad(0)});
+    chassis.moveToPoint(48, -24, 2000);
+    wait(500);  // FBLIB::wait(): skipped in a preview
+}
+FBLIB_AUTON("Right side", rightSide);
+```
+
+`init()` lists these after the routines `registerAuton()` gave it, in the order they were registered (within a file, top to bottom), and leaves out a name it already lists. The 16-routine limit counts both.
+
 How the controls behave:
 - **Recal:** recalibrates the IMU, which takes about 2 s. It needs the chassis passed to `enableDryRun()`.
 - **`runSelected()`:** does nothing until an alliance is chosen, unless Skills mode is on. The status line reminds you.
@@ -363,7 +376,7 @@ To preview, the selector calls your routine in **dry-run mode** from a backgroun
 
 The routine itself really executes, so:
 - Anything that isn't a chassis motion, such as intake motors or pneumatics, really happens unless you guard it with `chassis.isDryRun()`.
-- A `pros::delay()` really waits, but only in the preview task, so the screen stays responsive.
+- A `pros::delay()` really waits, but only in the preview task, so the screen stays responsive. `wait(ms)` (`FBLIB::wait`) pauses like it, except in a preview, where it returns at once.
 - A loop that waits for a sensor (a game object in the intake, say) would never end in a preview. Guard it with `chassis.isDryRun()` too, or every later preview and Recal waits behind it.
 
 `PathPreview` also works on its own:
@@ -555,6 +568,7 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | [test_field_obstacles.cpp](tests/test_field_obstacles.cpp) | FieldObstacles: each element where its sensors see it, in MCL's map and RCL's; groups and names; every change reaching MCL and RCL, and a listener; nothing changed by a preview; RCL skipping a wall reading past a pin until the pin is taken (RCL alone puts the robot 12" off), its margin, a low element not blocking a high sensor; exclusion zones in both |
 | [test_sim.cpp](tests/test_sim.cpp) | The simulation's distance sensors and walls |
 | [test_goals.cpp](tests/test_goals.cpp) | Every motion names its target (`Motion::goal()`); a seed makes MCL repeat |
+| [test_autons.cpp](tests/test_autons.cpp) | Routines registered with `FBLIB_AUTON`: listed by the selector after those `registerAuton()` gave it, once, and run by it; `wait()` skipping its pause in a preview, and only in the previewing task |
 | [simulator/test_simulator.cpp](tests/simulator/test_simulator.cpp) | The library as the vexsim simulator builds it (Simulator.cpp with `VEXSIM` defined, against a stand-in that records the calls): the settings it reads told to the simulator with the code's values, settings from the run, the pose and each motion reported, nothing reported by a preview, a benchmark's task run with FBLib's motion, the run's seed, MCL left off, FieldObstacles moving the simulated field's elements by their groups' names |
 | [template/test_template.cpp](tests/template/test_template.cpp) | The template's routes: as path previews, and on the simulated field with the six-bar robot, its sensors and MCL, set down 1.5" off its start on both axes, the field's pins and scored bases coming and going as the routine says. At 15 s odometry must be within 1" of the truth (0.2-0.6"; 1.2-1.8" with MCL's correction off), and the robot must settle within 1.5" of its target. `setAllianceBaseScored()`, `setPinTaken()` and `startAutonomous()` reaching MCL and RCL alike; a wall reset skipping a pin in the beam until it is taken |
 

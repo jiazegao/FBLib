@@ -45,6 +45,7 @@
 // — The vexsim simulator's hooks (nothing on the robot) —
 #include "FBLib/Simulator.hpp"
 
-// — Auton Selector —
+// — Auton Selector, and routines registered from their own files —
+#include "FBLib/Auton_Selector/Routines.hpp"
 #include "FBLib/Auton_Selector/GUI.hpp"
 #include "FBLib/Auton_Selector/Path_Selector.hpp"

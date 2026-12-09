@@ -5,6 +5,7 @@
 #include <limits>
 #include <mutex>
 
+#include "FBLib/Auton_Selector/Routines.hpp"
 #include "FBLib/Simulator.hpp"
 #include "pros/motors.hpp"
 
@@ -279,6 +280,8 @@ Chassis::~Chassis() {
 
     mFinishTaskShouldStop = true;
     joinTask(mFinishTask, 200);
+
+    detail::noteDryRun(this, nullptr);
 }
 
 void Chassis::runOdomTask() {
@@ -1040,6 +1043,7 @@ void Chassis::setDryRun(bool enabled) {
     } else {
         mDryRunTask = nullptr;
     }
+    detail::noteDryRun(this, mDryRunTask.load());  // for FBLIB::wait() (Routines.hpp)
 }
 
 bool Chassis::isDryRun() const {
