@@ -458,6 +458,13 @@ Lift and tuner:
 
 Project: the template's `src/robot/` and `include/robot/` are removed, its field picture moves to [src/custom/field_image.c](src/custom/field_image.c), and the host tests no longer build a template.
 
+For the vexsim simulator (none of it changes the robot; [Simulating with vexsim](#simulating-with-vexsim) and [sim/README.md](sim/README.md) say what each is for):
+- **Clock:** `Timer` ([Tracking_Util.hpp](include/custom/Tracking_Util.hpp)) reads `pros::micros()` instead of `std::chrono`'s clock: the same time on the robot, and the simulated time in a simulation.
+- **Benchmarks:** `autonomous()` first runs a vexsim benchmark's task (`FBLIB::simulator::runBenchmark`), which returns at once otherwise.
+- **Settings:** `tracking` (what `startMcl()` starts), `localize` (MCL started in driver control, for replaying a log) and `brake` (driver control's brake mode), each the robot's value unless a simulated run gives another.
+- **The field:** `setPinAndCupDisability()` and `setAllianceBaseScored()` tell the simulated field too (`FBLIB::simulator::setElement`).
+- **vexsim's autonomous maker:** the ten routines `AutonCollection` lists are registered beside their functions with `FBLIB_AUTON` under the same names (the selector lists a name once); `// vexsim:` comments say how `moveToPoint()`, `moveForward()` and `wait()` move the robot; and `moveToPoint()`'s own motion says what it aims for (`Motion::goal()`).
+
 Porting another LemLib route into this program:
 - **Poses:** `chassis.setPose(x, y, deg)` becomes `chassis.setPose({x, y, FBLIB::vexToStdRad(deg)})`.
 - **Motions:** `chassis.moveToPoint(...)`, `chassis.turnToPoint(...)` and `chassis.turnToHeading(...)` become `moveToPoint(...)`, `turnToPoint(...)` and `turnToHeading(...)` with the same arguments, which keep LemLib's schedule (and `moveToPoint()` LemLib's short approaches).
