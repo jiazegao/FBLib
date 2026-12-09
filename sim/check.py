@@ -8,11 +8,12 @@ the template as it is and checks, on the simulated robot and field of sim/:
   - both routes, twice each from slightly different placements: every run finishes, FBLib's
     position is within 2.5 in of the truth on average and never 12 in from it, and the
     robot ends autonomous clear of the field perimeter;
-  - the sample route of vexsim's autonomous maker (routes/left_2_pin.yaml): it runs to its
-    last step, a path through two points (moveThrough), and ends within 3 in of the path's
-    end, and FBLib's own dry run of it (the maker's plan) settles on every target;
-  - that route exported as a routine into a copy of the project: the copy builds, the
-    selector lists the routine under the route's name, and it makes the route's motions;
+  - the sample routine of vexsim's autonomous maker (left2Pin in src/robot/autons.cpp), run
+    by its name step by step as the maker runs it: it runs to its last step, a path through
+    two points (moveThrough), and ends within 3 in of the path's end, and FBLib's own dry run
+    of it (the maker's plan) settles on every target;
+  - that routine picked in the selector, where it registers itself (FBLIB_AUTON): the
+    project builds, the selector lists it under its name, and it makes its motions;
   - the settings the library tells vexsim it reads (the app's Settings form): the routines
     the selector has registered, and the gains with the values the code has for them;
   - a benchmark of a single motion (sim/scenarios/turn_90.yaml).
@@ -25,16 +26,14 @@ from __future__ import annotations
 
 import json
 import math
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SAMPLE = "routes/left_2_pin.yaml"
-SAMPLE_NAME = "Left 2 pin"
-SAMPLE_START = "57,6.75,0"  # the route's start (57, 6.75, 90), as vexsim's --start has headings
+SAMPLE_NAME = "Left 2 pin"  # the sample routine, registered in its own file
+SAMPLE_START = "57,6.75,0"  # its start (57, 6.75, 90), as vexsim's --start has headings
 SAMPLE_MOTIONS = [
     "moveToPoint", "turnToPoint", "moveToPoint", "turnToHeading", "moveToPoint", "moveThrough",
 ]  # fmt: skip
@@ -86,39 +85,30 @@ def routes(out: Path) -> None:
         )
 
 
-def sample_route() -> None:
-    result = read_json(vexsim("route", "run", SAMPLE, "--json"))
+def sample_routine() -> None:
+    """The sample routine run by its name, each top-level statement a step."""
+    result = read_json(vexsim("route", "run", ".", SAMPLE_NAME, "--json"))
     if result is None:
-        return problems.append(f"{SAMPLE} printed no result")
-    expect(result["error"] is None and result["finished"], f"{SAMPLE}: every step ends")
+        return problems.append(f"{SAMPLE_NAME} printed no result")
+    expect(result["error"] is None and result["finished"], f"{SAMPLE_NAME}: every step ends")
     last = (result["steps"][-1].get("pose") or [math.inf, math.inf])[:2]
     off = math.dist(last, LAST_TARGET)
-    expect(off < 3.0, f"{SAMPLE}: the robot ends {off:.2f} in from its last target (under 3)")
+    expect(off < 3.0, f"{SAMPLE_NAME}: the robot ends {off:.2f} in from its last target (under 3)")
     plan = result.get("plan") or {}
     ends = [step["result"] for step in plan.get("steps", []) if step["result"]]
-    expect(plan.get("error") is None and bool(ends), f"{SAMPLE}: FBLib's dry run of it runs")
-    expect(all(end == "settled" for end in ends), f"{SAMPLE}: the dry run settles on every target ({', '.join(ends)})")
+    expect(plan.get("error") is None and bool(ends), f"{SAMPLE_NAME}: FBLib's dry run of it runs")
+    expect(all(end == "settled" for end in ends), f"{SAMPLE_NAME}: the dry run settles on every target ({', '.join(ends)})")
 
 
-def exported(scratch: Path) -> None:
-    copy = scratch / "FBLib"
-    skip = shutil.ignore_patterns(".git", "bin", ".d", "firmware", "tests", "build")
-    shutil.copytree(ROOT, copy, ignore=skip)
-    vexsim("route", "export", ".", cwd=copy)
-    source = (copy / "src" / "vexsim_autons.cpp").read_text(encoding="utf-8")
-    expect(f'registerAuton("{SAMPLE_NAME}"' in source, "the export registers the routine under its route's name")
-    expect(
-        "chassis.moveThrough({{40, 29}, {38, 38}}, 2500);" in source,
-        "the export writes the route's path as moveThrough through its points",
-    )
+def registered(scratch: Path) -> None:
+    """The sample routine picked in the selector, where FBLIB_AUTON registers it."""
     motions = scratch / "motions.json"
     vexsim(
         "run", "sim/robot.yaml", "--program", ".", "--field", "sim/field.yaml", "--start", SAMPLE_START,
         "--env", f"FBLIB_AUTON={SAMPLE_NAME}", "--headless", "--motions", str(motions),
-        cwd=copy,
     )  # fmt: skip
     made = [m["name"] for m in read_json(motions.read_text())["motions"]] if motions.is_file() else []
-    expect(made == SAMPLE_MOTIONS, f"the exported routine makes the route's motions ({', '.join(made) or 'none'})")
+    expect(made == SAMPLE_MOTIONS, f"the selector runs it, and it makes its motions ({', '.join(made) or 'none'})")
 
 
 def settings(scratch: Path) -> None:
@@ -133,8 +123,8 @@ def settings(scratch: Path) -> None:
     expect(len(said) >= 40, f"the library tells vexsim the settings it reads ({len(said)})")
     routines = said.get("FBLIB_AUTON", {}).get("choices", [])
     expect(
-        routines[:2] == ["Left 5 pin AWP", "Right 5 pin AWP"],
-        f"with the routines the selector has registered ({', '.join(routines) or 'none'})",
+        routines[:3] == ["Left 5 pin AWP", "Right 5 pin AWP", SAMPLE_NAME],
+        f"with the routines the selector has registered, its own file's after ({', '.join(routines) or 'none'})",
     )
     kp = said.get("FBLIB_LATERAL_KP", {})
     expect(
@@ -147,8 +137,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as folder:
         scratch = Path(folder)
         routes(scratch / "routes")
-        sample_route()
-        exported(scratch)
+        sample_routine()
+        registered(scratch)
         settings(scratch)
         vexsim("bench", "sim/scenarios/turn_90.yaml", "--seeds", "4", "--out", str(scratch / "turn_90"))
     if problems:

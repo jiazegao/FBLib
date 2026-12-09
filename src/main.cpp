@@ -5,7 +5,7 @@
 //   include/robot/config.hpp      ports, sensors, gains, season field data
 //   src/robot/mechanisms.cpp      front intake, claw, six-bar lift, wedge
 //   src/robot/driver.cpp          driver control (button map in driver.hpp)
-//   src/robot/autons.cpp          autonomous routes + localization helpers
+//   src/robot/autons.cpp          autonomous routines + localization helpers
 //   src/robot/field_image.c       field picture behind the path preview
 //
 // This file only wires them into the PROS competition lifecycle.
@@ -23,10 +23,6 @@
 #include "robot/driver.hpp"
 #include "robot/field_image.h"
 #include "robot/mechanisms.hpp"
-// Routes drawn in vexsim's autonomous maker (routes/*.yaml), as it exports
-// them as routines (`vexsim route export .`, or Export in the maker). Until
-// one is exported the file declares none.
-#include "vexsim_autons.hpp"
 
 using namespace FBLIB;
 using namespace robot;
@@ -51,7 +47,8 @@ void initialize() {
 
     selector.registerAuton("Left 5 pin AWP", left5pinAWP);
     selector.registerAuton("Right 5 pin AWP", right5pinAWP);
-    vexsim_routes::registerRoutes(selector);  // the exported routes, each under its route's name
+    // init() lists the routines registered in their own files after these
+    // (FBLIB_AUTON, as robot/autons.cpp's "Left 2 pin" is)
     selector.init();
     preview.init(&robot_field_image);
     selector.enableDryRun(chassis, preview);

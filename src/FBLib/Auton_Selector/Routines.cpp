@@ -225,8 +225,8 @@ void AutonSelector::printRoutines() const {
 // ============================================================================
 
 void AutonSelector::runSelected() {
-    // In the vexsim simulator, a route from its autonomous maker runs in the
-    // routine's place (nothing on the robot: see FBLib/Simulator.hpp)
+    // In the vexsim simulator, a routine its autonomous maker runs by name runs
+    // in the selected one's place (nothing on the robot: see FBLib/Simulator.hpp)
     if (simulator::runRoute()) return;
     addRegisteredAutons();  // (if init() never ran)
     applyRunSelection();    // (a simulated run's choice, if init() came before the routines)

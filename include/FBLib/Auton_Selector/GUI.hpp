@@ -91,8 +91,8 @@ public:
 
     /// Run the selected autonomous. In Match mode nothing runs until an
     /// alliance color is chosen; Skills mode needs no color. (In the vexsim
-    /// simulator, a run with a route from its autonomous maker runs the route
-    /// instead: see simulator::runRoute().)
+    /// simulator, a run of one routine by its name, from its autonomous maker,
+    /// runs that routine instead: see simulator::runRoute().)
     void runSelected();
 
     /// Run the selected function directly — no alliance/skills gating.

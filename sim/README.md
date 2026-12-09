@@ -12,7 +12,7 @@ FBLib's own tests ([tests/](../tests)) check the library's logic on an ideal dri
 | tune one motion: a turn, a drive, a curve to a pose, a path | `vexsim bench sim/scenarios/turn_90.yaml` | 20 s for 240 trials |
 | rank MCL's constants by how well it localizes | `vexsim sweep "MCL: sensor lag"` | 2 min for 60 runs |
 | replay your robot's MCL logs through the filter | `vexsim sweep --runs "Replay an MCL log" --follow LOGS` | 1 min for 24 replays |
-| draw a route on the field, see it driven, and get it as a routine for the selector | `vexsim ui`, then a route's *Edit* and *Export…* | 4 s a run |
+| change a routine on the field and see it driven, the C++ written as you go | `vexsim ui`, then a routine's *Edit* | a few seconds a run |
 
 (Times are on a 4-core PC, after the first build, which takes about 10 s.)
 
@@ -122,62 +122,53 @@ vexsim bench sim/scenarios/s_curve.yaml --seeds 30
 
 A benchmark scores the true pose, not FBLib's: success within the task's tolerance, the final error, the time, the localization error, and how the motion ended. It writes `report.html` with the charts, and `vexsim bench compare A B` compares two results seed by seed. To try other values, copy a controller line in the scenario and change its `options`.
 
-## Routes drawn on the field: the autonomous maker
+## Routines edited on the field: the autonomous maker
 
-vexsim's autonomous maker draws a route on the field and runs it as you change it. A route is a file in [routes/](../routes): a start pose and a list of steps. A step is one of FBLib's motions, a pause, or one of the robot's own functions.
+vexsim's autonomous maker opens a routine of [src/robot/autons.cpp](../src/robot/autons.cpp), draws it on the field, and runs it as you change it. The C++ is the routine: each change is written into the file in place, comments, indentation and all, and nothing else holds a copy of it. Each top-level statement of the routine is a step.
 
-```yaml
-library: fblib                 # the steps are FBLib's motions
-start: [57, 6.75, 90]          # chassis.setPose({x, y, vexToStdRad(theta)})
-functions: [include/robot/autons.hpp, include/robot/mechanisms.hpp]
-steps:
-  - {call: robot::startLocalizationHere, args: {lines: LEFT, wallSensor: 0}}
-  - {move_to_point: [35, 14], timeout: 2000, forwards: false}
-  - {turn_to_point: [23.5, 23.5], timeout: 1000, offset: 180}
-  - {call: robot::liftTo, args: {height: SECOND_STACK}}
-  - {wait: 300}
+```cpp
+void left2Pin() {
+    chassis.setPose({57.0f, 6.75f, vexToStdRad(90.0f)});
+    robot::startLocalizationHere(RouteLines::LEFT, 0);
+    chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false});
+    chassis.turnToPoint(23.5f, 23.5f, 1000, {.offset = 180.0f});
+    robot::liftTo(LiftHeight::SECOND_STACK);
+    wait(300);
+    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500);
+}
+FBLIB_AUTON("Left 2 pin", left2Pin);
 ```
 
-[routes/left_2_pin.yaml](../routes/left_2_pin.yaml) is a sample: the second pin of the left side, then a path on toward the third.
+`left2Pin` (abridged above) is a sample: the second pin of the left side, then a path on toward the third. `FBLIB_AUTON` registers it with the selector from its own file, so the selector lists it after the routines [main.cpp](../src/main.cpp) registers, and a new routine changes only this file. The two 5-pin routes open in the maker too.
 
 ```bash
-vexsim ui                                    # in the list: the route's "…", then Edit
-vexsim route run routes/left_2_pin.yaml      # the same run, in a terminal
-vexsim route export .                        # every route as a routine, for the selector
+vexsim ui                          # in the list: a routine's "…", then Edit
+vexsim route run . "Left 2 pin"    # the same run, in a terminal
+vexsim routines .                  # the routines, and where each is defined
 ```
 
-**In the app,** the steps are on the left and the field on the right. *Add a step* finds a motion, a pause or a function by any part of its name. A field tool (*Move to a point*, *Boomerang to a pose*, *Arc to a point*, *Path through points*, *Turn to face a point*) adds that step where you click. The selected step's target drags, and so do a path's points.
+**In the app,** the steps are on the left and the field on the right, and the C++ is a view of its own. *Add a step* finds a motion, a pause or a function by any part of its name. A field tool adds a motion where you click. The selected step's target drags, and so do a path's points: only that number changes in the file.
 
-**Each change runs the route twice:**
+**Each change runs the routine twice:**
 
-- **FBLib's own dry run** of the steps is the plan: what the selector's preview would draw, on an ideal drive. The field shows its path dotted and each step's end as a numbered outline.
+- **FBLib's own dry run** of the routine is the plan: what the selector's preview would draw, on an ideal drive. The field shows its path dotted and each step's end as a numbered outline.
 - **The simulated robot's run** is drawn beside it. Each step shows when it ended, how far from the plan, and the motion's `MotionExit` when it isn't `Settled`.
 
-A step whose dry run already ends `Stopped`, `Stalled` or on its timeout is marked *plan:*, since it doesn't reach its target even on an ideal drive.
+vexsim compiles the routine's file as it is in the maker before each run (a few seconds; nothing else recompiles), with a call before and after each step on that step's own line, so a compiler error is reported on its line of `autons.cpp`. A step whose dry run already ends `Stopped`, `Stalled` or on its timeout is marked *plan:*, since it doesn't reach its target even on an ideal drive.
 
-| Step | FBLib call | Options |
-|---|---|---|
-| `move_to_point: [x, y]` | `moveToPoint` | `forwards`, `max_speed`, `min_speed`, `tolerance`, `early_exit` |
-| `move_distance: inches` | `moveDistance` | the same |
-| `turn_to_heading: degrees` | `turnToHeading` | `direction` (`cw`, `ccw`, `shortest`), `max_speed`, `min_speed`, `tolerance` |
-| `turn_to_point: [x, y]` | `turnToPoint` | the same, and `offset` (180: its back to the point) |
-| `swing_to_heading: degrees` | `swingToHeading` | the same as a turn, and `locked_side: left` or `right` |
-| `move_arc: [x, y, radius]` | `moveArc` | `forwards`, `max_speed`, `min_speed`, `tolerance` |
-| `move_boomerang: [x, y, degrees]` | `moveBoomerang` | `forwards`, `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lead`, `lead_decay` |
-| `move_through: [[x, y], ...]` | `moveThrough` | `b_bar`, `zeta`, `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lookahead`, `velocity_profile`, `max_accel`, `settle_push`, `approach`, and `end_heading` for the path |
-| `wait: ms`, `wait_until: inches`, `wait_until_done` | `pros::delay`, `waitUntilDist`, `waitUntilSettled` | |
-| `call: robot::closeClaw` | the function, with `args` by parameter name | |
+| Step | What it is |
+|---|---|
+| `chassis.moveToPoint(35, 14, 2000, {.forwards = false})`, and FBLib's other motions | A motion: its target, timeout, `async`, and its params struct's fields by their own names (the struct's comments are their help). The maker reads FBLib's headers for them, so a field added to a struct appears with no change to vexsim |
+| `wait(300)`, `pros::delay(300)` | A pause. FBLib's `wait()` is skipped in a preview |
+| `chassis.waitUntilDist(6)`, `chassis.waitUntilSettled()` | A pause on the motion before |
+| `robot::closeClaw()`, `setLift(SECOND_STACK)`, `moveTo(35.0f, 14.0f, 500)` | A call of a function the file declares or includes, by its parameters' names; a file-local helper too |
+| anything else: an `if`, a loop, a block, `timeline.finish();` | Code, shown and changed as it's written |
 
-Every motion takes a `timeout` (ms). It waits until it's done unless it says `async: true`, as FBLib's calls do.
+A motion waits until it's done unless it says `async` (`true` after its params structs), as FBLib's calls do. An argument that isn't a number, `true`, `false` or an enum's value (`BACK_TO`) is code: it can be changed as text, but not dragged.
 
-**A path** names the points it goes through, and `moveThrough` makes it as the step starts: a smooth curve from where the robot is then, setting off the way it faces, bending through each point. It ends the way its last stretch goes, or facing `end_heading`. So a path starts where the step before really ended, and an export writes the same call the run made: `chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4, .targetTolerance = 1.5});`. The maker draws the path from where the step before is planned to end, which is the same curve from a slightly different start.
+**A path** names the points it goes through, and `moveThrough` makes it as the step starts: a smooth curve from where the robot is then, setting off the way it faces, bending through each point. It ends the way its last stretch goes, or facing `PathParams::endHeading`. The maker draws the path from where the step before is planned to end, which is the same curve from a slightly different start.
 
-**A step can call** any function a header in `functions` declares that returns `void` and takes numbers, `bool`s or values of an enum. Two of the template's are there for routes:
-
-- `startLocalizationHere(lines, wallSensor)` is `startLocalization()` from the pose the route just set, with the left or right route's exclusion lines. A route that leaves it out runs on odometry alone.
-- `liftTo(height)` is `setLift(height)` under a name of its own: a step can't call an overloaded function.
-
-**Export** writes every route as a routine into [src/vexsim_autons.cpp](../src/vexsim_autons.cpp), each call as the run made it, and registers each with the selector under its route's name ([main.cpp](../src/main.cpp) calls `vexsim_routes::registerRoutes(selector)`). vexsim rewrites both generated files whole on each export. The template ships with none exported, so nothing drawn in the simulator reaches the robot's selector until you export it. To run an exported routine in the simulator, name it: `--env "FBLIB_AUTON=Left 2 pin"`.
+**New routines** go in this file, after the others, each with its `FBLIB_AUTON` line. `startLocalizationHere(lines, wallSensor)` and `liftTo(height)` were written for the YAML routes the maker used to keep: the first is `startLocalization()` from the pose the routine just set, with the left or right route's exclusion lines, and the second `setLift(height)` under a name of its own.
 
 ## Localization
 
@@ -254,7 +245,7 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 - **Takes the run's settings** when the `Chassis` is constructed.
 - **Tells vexsim which settings it reads,** each with the value the code has for it and the heading it goes under, and for the routine the names the selector has registered. That is what the app's *Settings* form is made from. A setting is told the first time it is read (`simulator::number()`, `flag()`, `text()`, `choice()`), so read the ones a run can give as the program starts.
 - **Lets the run choose the routine** (`AutonSelector::select()`, also usable on the robot).
-- **Runs a route in the routine's place:** `AutonSelector::runSelected()` asks the simulator for the run's route first (`simulator::runRoute()`), so a route drives where its exported routine will, after everything `autonomous()` does first.
+- **Runs a routine by its name in the selected one's place:** `AutonSelector::runSelected()` asks the simulator first (`simulator::runRoute()`), so the routine the maker or `vexsim route run . NAME` runs drives where the selected one would, after everything `autonomous()` does first, registered or not.
 - **Finishes its first preview before `initialize()` returns.** A simulated autonomous starts the moment `initialize()` returns, where a field leaves the robot disabled for a while. Without the wait, a routine's first motion queued behind the preview's simulated ones.
 - **Seeds MCL from the run's seed** (`MclTracking::Config::seed`), so a run repeats.
 - **Logs MCL as on the robot:** to the SD card, which a run has when it is given a folder for one (`--sd FOLDER`).
@@ -267,7 +258,6 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 | [robot.yaml](robot.yaml) | 1239E's six-bar robot as vexsim models it: the drive with its two 5.5 W motors, the mass, the tracking wheel, the six distance sensors with the errors the team's SD-card logs show. A copy of vexsim's `examples/robots/1239e_six_bar_as_logged.yaml`; its header says from which commit |
 | [field.yaml](field.yaml) | The 2026-27 field: walls, bases, and the pins and scored bases a routine can take away or add |
 | [scenarios/](scenarios) | The four benchmarks |
-| [../routes/](../routes) | Routes of vexsim's autonomous maker: the sample |
 | [check.py](check.py) | What a push has to keep true in the simulator (below) |
 | [../.vexsim/launch.yaml](../.vexsim/launch.yaml), [sweeps.yaml](../.vexsim/sweeps.yaml) | The saved runs (the two routes, driver control, and the replay of a log) and sweeps (routes, gains, MCL's constants), for the commands above and the app |
 
@@ -357,8 +347,8 @@ What is still the robot's, with this model of it:
 | It runs | A push fails if |
 |---|---|
 | both routes, twice each | a run doesn't finish, FBLib's position is 2.5" off on average or 12" off at any moment, or the robot ends autonomous touching the perimeter |
-| the sample route | a step doesn't end, the robot ends 3" from the end of its path, or a motion of the dry run doesn't settle |
-| the sample route exported into a copy of the project | the copy doesn't build, the path isn't written as a `moveThrough` call, or the routine doesn't make the route's motions |
+| the sample routine, by its name | a step doesn't end, the robot ends 3" from the end of its path, or a motion of the dry run doesn't settle |
+| the sample routine, picked in the selector | it isn't listed under its `FBLIB_AUTON` name, or doesn't make its motions |
 | a run that writes its settings (`--settings`) | the library doesn't tell vexsim its settings: the routines the selector has, a gain with the code's value |
 | a benchmark of one turn | it doesn't run |
 

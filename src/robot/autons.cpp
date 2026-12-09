@@ -14,10 +14,7 @@ using namespace FBLIB;
 
 namespace {
 
-// A preview only needs the path, so it skips the waits
-void wait(uint32_t ms) {
-    if (!chassis.isDryRun()) pros::delay(ms);
-}
+// (A preview only needs the path: the routes pause with FBLib's wait(), which it skips)
 
 /// Drive both sides at fixed power (-127..127), as the routes' open-loop
 /// pushes do. Not in a preview, which only simulates motions.
@@ -357,5 +354,22 @@ void right5pinAWP() {
     wait(1000);
     setLift(800.0f);
 }
+
+void left2Pin() {
+    chassis.setPose({57.0f, 6.75f, vexToStdRad(90.0f)});
+    robot::startLocalizationHere(RouteLines::LEFT, 0);
+    chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false});
+    chassis.turnToPoint(23.5f, 23.5f, 1000, {.offset = 180.0f});
+    robot::openClaw(150.0f, 127);
+    chassis.moveToPoint(23.5f, 23.5f, 1200, {.forwards = false, .maxSpeed = 50.0f});
+    robot::setPinTaken(3, true);
+    robot::liftTo(LiftHeight::SECOND_STACK);
+    wait(300);
+    chassis.turnToHeading(240.0f, 800);
+    chassis.moveToPoint(47.0f, 23.5f, 2500, {.forwards = false, .maxSpeed = 60.0f});
+    robot::setAllianceBaseScored(2, true);
+    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500);
+}
+FBLIB_AUTON("Left 2 pin", left2Pin);
 
 }  // namespace robot

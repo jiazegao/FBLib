@@ -398,13 +398,12 @@ The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a
 | [config.hpp](include/robot/config.hpp) | Ports, sensor mounts and calibration, gains, drive curves, MCL/RCL settings and the season's field data: the field's elements for MCL and RCL (`fieldObstacles`, with the alliance bases and pins as groups), the starts, and the exclusion lines for each side's routes |
 | [mechanisms.cpp](src/robot/mechanisms.cpp) | Front intake, claw (homing, `clawListen`), lift (PID hold with a software hard stop, stall-detecting reset) and wedge, run by one task |
 | [driver.cpp](src/robot/driver.cpp) | Tank drive and the button map documented in [driver.hpp](include/robot/driver.hpp) |
-| [autons.cpp](src/robot/autons.cpp) | The left and right 5-pin AWP routes, `startLocalization()` (which also starts MCL's log, if `LOG_MCL` in config.hpp says so and a card is in), `startAutonomous()`, and `setAllianceBaseScored()` and `setPinTaken()`, which tell MCL, RCL and the simulated field what the routine changed |
+| [autons.cpp](src/robot/autons.cpp) | The left and right 5-pin AWP routes, a sample routine made in vexsim's autonomous maker (`left2Pin`, registered in its own file with `FBLIB_AUTON`), `startLocalization()` (which also starts MCL's log, if `LOG_MCL` in config.hpp says so and a card is in), `startAutonomous()`, and `setAllianceBaseScored()` and `setPinTaken()`, which tell MCL, RCL and the simulated field what the routine changed |
 | [field_image.c](src/robot/field_image.c) | The Override field picture behind the path preview |
 | [main.cpp](src/main.cpp) | The PROS lifecycle: the 5.5 W motors' gearing, calibration, the selector with its preview, autonomous and driver control |
 | [sim/](sim/README.md), [.vexsim/](.vexsim) | The robot and the 2026-27 field for the vexsim simulator, benchmarks of single motions, and the saved runs and sweeps of the routes |
-| [routes/](routes), [vexsim_autons.cpp](src/vexsim_autons.cpp) | Routes drawn in vexsim's autonomous maker (a sample), and the routines it exports them as for the selector: none, until `vexsim route export .` |
 
-The mechanism functions do nothing during a selector preview, and the routes' waits are skipped there. A preview therefore takes milliseconds and moves only the simulated drivetrain.
+The mechanism functions do nothing during a selector preview, and the routes' waits (FBLib's `wait()`) are skipped there. A preview therefore takes milliseconds and moves only the simulated drivetrain.
 
 `startAutonomous()` starts the autonomous clock, puts the field's groups back as they start (alliance bases unscored, every pin there, no exclusion lines) and arms `finishOffWallAt(14700)`. The routes keep 1239E's LemLib timeline, in which the last motion only starts at about 14.1 s (left) and 14.2 s (right): in the simulator the robot is still 5-9" from the neutral base when autonomous ends at 15 s. Tighten the routes' timeouts on the robot.
 
@@ -485,7 +484,6 @@ FBLib/
 ├── src/FBLib/                    ← implementations, same layout as include/FBLib
 ├── src/main.cpp                  ← competition template: PROS lifecycle
 ├── sim/, .vexsim/                ← for the vexsim simulator: robot, field, benchmarks, saved runs and sweeps
-├── routes/                       ← routes drawn in vexsim's autonomous maker
 └── tests/                        ← host tests: PROS stand-ins, simulated drivetrain, test cases
 ```
 
@@ -526,14 +524,13 @@ vexsim sweep "Left: angular gains"                  # the left route with the tu
 vexsim bench sim/scenarios/turn_90.yaml --seeds 30  # one turn, 7 sets of gains, 30 trials each
 vexsim sweep "MCL: sensor lag"                      # MCL's constants, ranked by how well it localizes
 vexsim sweep --runs "Replay an MCL log" --follow ~/logs/mcl_log*.1239e   # your robot's logs, replayed
-vexsim route run routes/left_2_pin.yaml             # a route of the autonomous maker, step by step
-vexsim route export .                               # its routes as routines for the selector
+vexsim route run . "Left 2 pin"                     # a routine run by its name, step by step
 vexsim ui                                           # the same in a browser, with the field drawn
 ```
 
 - **Each motion against the truth:** a run lists every motion with its `MotionExit`, how far the robot really was from the target, and how far FBLib thought it was.
 - **No rebuild to try a value:** gains, exit conditions, MCL's constants and the benchmark motions' parameters are settings of the run (`--env FBLIB_LATERAL_KP=12`).
-- **Routes drawn on the field:** the autonomous maker runs a route of FBLib's motions as you change it, with FBLib's own dry run as its plan, and exports it as a routine.
+- **Routines edited on the field:** the autonomous maker opens a routine of `src/robot/autons.cpp`, each of its statements a step, runs it as you change it, with FBLib's own dry run as its plan, and writes every change into the C++ in place. A new one goes in that file, registered there with `FBLIB_AUTON`.
 - **Nothing on the robot:** [Simulator.cpp](src/FBLib/Simulator.cpp) is the only file that knows about the simulator, and in a robot build its functions do nothing.
 
 [sim/README.md](sim/README.md) has the set-up, every setting, and what the first runs showed. How it differs from the tests below: they check the library's logic in milliseconds on an ideal drivetrain that can't slide sideways; vexsim says what the code does on a model of the real robot, over many runs.
