@@ -12,6 +12,11 @@
 // pros::delay() and the direct drive commands, skipped when FBLib's selector previews a route.
 // Poses take radians (FBLIB::vexToStdRad), and a turn that LemLib made with {.forwards = false}
 // is {.offset = 180}.
+//
+// Each routine the selector lists (AutonCollection in auton_selector.hpp) is registered beside it
+// too, with FBLIB_AUTON and the same name, so that vexsim's autonomous maker can tell which routine
+// each selector name runs. FBLib's selector lists a name once, so this adds nothing on the robot:
+// keep the two in step when a routine is added or renamed.
 
 void testPid(){
     chassis.setPose({0, 0, FBLIB::vexToStdRad(0)});
@@ -132,6 +137,7 @@ void left5pin() {
     wait(800);
     setLift(800.0f);
 }
+FBLIB_AUTON("L_5P", left5pin);
 
 void left5pinElims() {
     // leftGeneralStart();
@@ -233,6 +239,7 @@ void left5pinElims() {
     wait(1200);
     setLift(LIFT_HEIGHTS[SECOND_STACK]);
 }
+FBLIB_AUTON("L_5P_E", left5pinElims);
 
 void left5pinAWP() {
     leftGeneralStart();
@@ -273,6 +280,7 @@ void left5pinAWP() {
     wait(800);
     setLift(800.0f);
 }
+FBLIB_AUTON("L_5P_A", left5pinAWP);
 
 void left4pin() {
     // Initialize
@@ -386,6 +394,7 @@ void left4pin() {
     reverseClawIntake(20);
     wait(100);
 }
+FBLIB_AUTON("L_4P", left4pin);
 
 void left4pinElims() {
     // Initialize
@@ -474,6 +483,7 @@ void left4pinElims() {
     setLift(800.0f);
     wait(500);
 }
+FBLIB_AUTON("L_4P_E", left4pinElims);
 
 // RIGHT
 void rightGeneralStart() {
@@ -581,6 +591,7 @@ void right5pin() {
     wait(1000);
     setLift(800.0f);
 }
+FBLIB_AUTON("R_5P", right5pin);
 
 void right5pinElims() {
     rightGeneralStart();
@@ -620,6 +631,7 @@ void right5pinElims() {
     wait(1200);
     setLift(LIFT_HEIGHTS[SECOND_STACK]);
 }
+FBLIB_AUTON("R_5P_E", right5pinElims);
 
 void right5pinAWP() {
     rightGeneralStart();
@@ -661,6 +673,7 @@ void right5pinAWP() {
     wait(1000);
     setLift(800.0f);
 }
+FBLIB_AUTON("R_5P_A", right5pinAWP);
 
 void right4pin() {
     // Initialize
@@ -771,6 +784,7 @@ void right4pin() {
     // reverseClawIntake(20);
     // wait(100);
 }
+FBLIB_AUTON("R_4P", right4pin);
 
 void right4pinElims() {
     // Initialize
@@ -856,6 +870,7 @@ void right4pinElims() {
     setLift(800.0f);
     wait(500);
 }
+FBLIB_AUTON("R_4P_E", right4pinElims);
 
 
 

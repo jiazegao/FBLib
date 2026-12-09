@@ -5,6 +5,7 @@
 #include <string>
 
 // Pneumatics functions
+// vexsim: drive(inches)
 void moveForward(float inches, int timeout, float maxSpeed=127, float minSpeed=1, bool async=true);
 void moveBackward(float inches, int timeout, float maxSpeed, float minSpeed,  bool async);
 void jiggle(int repeats, int time, float forward=8.0, float backward=1.5);
@@ -14,11 +15,13 @@ void shake(int repeats, int time);
 // on LemLib's schedule, and a moveToPoint() that starts within 7.5" of its target driven along the
 // heading as LemLib did (see util_funcs.cpp). Same arguments; LemLib's {.forwards = false} for a turn
 // is {.offset = 180} in FBLib.
+// vexsim: point(x, y)
 void moveToPoint(float x, float y, int timeout, FBLIB::MoveToPointParams params = {}, bool async = true);
 void turnToPoint(float x, float y, int timeout, FBLIB::TurnToPointParams params = {}, bool async = true);
 void turnToHeading(float theta, int timeout, FBLIB::TurntoHeadingParams params = {}, bool async = true);
 // pros::delay() and a direct drive command (leftMotors.move(left); rightMotors.move(right);) that a
 // selector preview skips
+// vexsim: pause(ms)
 void wait(int ms);
 void drive(int left, int right);
 

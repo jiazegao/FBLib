@@ -84,6 +84,18 @@ public:
         return mMotion->update(pose, dt, ctx);
     }
 
+    // What it aims for, for the motion reports (the vexsim simulator's, and FBLib's logs): the
+    // motion it chose once started (moveDistance's end along the heading, or moveToPoint's
+    // point), else the point
+    FBLIB::MotionGoal goal() const override {
+        if (mMotion) return mMotion->goal();
+        FBLIB::MotionGoal goal;
+        goal.name = "moveToPoint";
+        goal.x = mX;
+        goal.y = mY;
+        return goal;
+    }
+
 private:
     float mX, mY;
     FBLIB::MoveToPointParams mParams;
