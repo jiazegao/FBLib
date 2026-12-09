@@ -2,6 +2,7 @@
 
 #include "custom/configs.hpp"
 #include "liblvgl/lvgl.h"
+#include <string>
 
 // Pneumatics functions
 void moveForward(float inches, int timeout, float maxSpeed=127, float minSpeed=1, bool async=true);
@@ -59,6 +60,18 @@ void setPinAndCupDisability(int index, bool disabled);
 void setAllianceBaseScored(int index, bool scored);
 void stopMclSyncing();
 void startMclSyncing();
+
+// The vexsim simulator's settings of this program (FBLIB::simulator::choice). Each is the robot's
+// value unless a simulated run gives another, so none changes anything on the robot:
+//   trackingMode()        what startMcl() starts: "rcl+mcl" (the robot's), "rcl" (the wall resets
+//                         only), "mcl" (MCL only) or "odom" (neither)
+//   replayLocalization()  "off" (the robot's), or MCL started in opcontrol() where a replayed log
+//                         starts: "on", or "left" / "right" with that side's exclusion lines
+//   driverBrakeMode()     the drive's brake mode in opcontrol(): "coast" (the robot's), "hold" or
+//                         "brake"
+std::string trackingMode();
+std::string replayLocalization();
+std::string driverBrakeMode();
 
 // PID Tuner
 void runPIDTuner();

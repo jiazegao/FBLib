@@ -10,6 +10,7 @@
 #include "pros/misc.h"
 #include "pros/motors.h"
 #include "pros/motors.h"
+#include <string>
 
 #include "custom/lift_control.hpp"
 
@@ -39,6 +40,16 @@ void initialize() {
 	liftMotors.set_zero_position_all(0.0);
 
 	clawGrippersMotor.set_brake_mode(pros::MotorBrake::hold);
+
+	// The vexsim simulator's settings of this program (nothing on the robot: see
+	// FBLib/Simulator.hpp). Reading them here tells vexsim's app of them as the program starts,
+	// so its Settings form has them before a run; startMcl() and opcontrol() read them again.
+	FBLIB::simulator::group("Localization");
+	trackingMode();
+	replayLocalization();
+	FBLIB::simulator::group("Driver control");
+	driverBrakeMode();
+	FBLIB::simulator::group("");
 }
 
 void disabled() {}
@@ -46,6 +57,10 @@ void disabled() {}
 void competition_initialize() {}
 
 void autonomous() {
+	// In the vexsim simulator, a benchmark gives the robot one motion to make in place of a routine
+	// (nothing on the robot: see FBLib/Simulator.hpp)
+	if (FBLIB::simulator::runBenchmark(chassis)) return;
+
 	enableLiftPID = true;
 
 	chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
@@ -60,8 +75,26 @@ void opcontrol() {
 
 	chassis.cancelMotion();  // FBLib: the sticks do nothing while a motion left from autonomous runs
 	chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
+	// In the vexsim simulator a run can hold or brake the drive instead (the setting `brake`), so
+	// that a replayed autonomous path stops as autonomous does (nothing on the robot)
+	const std::string brake = driverBrakeMode();
+	if (brake == "hold") chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
+	if (brake == "brake") chassis.setBrakeMode(pros::E_MOTOR_BRAKE_BRAKE);
 	enableLiftPID = false;
 	//startBrainFBDisplay();
+
+	// In the vexsim simulator a real robot's MCL log can be replayed through this program: a
+	// virtual driver drives the simulated robot along the logged path with the sticks (vexsim run
+	// --follow LOG), and with the setting `localize` MCL starts where the log does, as a routine
+	// starts it but without its wall resets: `left` or `right` with that side's exclusion lines
+	// (a log of a left or right routine), `on` with none (nothing on the robot)
+	FBLIB::Pose replayStart;
+	const std::string localize = replayLocalization();
+	if (localize != "off" && FBLIB::simulator::startPose(replayStart)) {
+		if (localize == "left") setMclObstacles(&leftAutonObstacles, nullptr);
+		if (localize == "right") setMclObstacles(&rightAutonObstacles, nullptr);
+		startMcl(replayStart.x, replayStart.y, FBLIB::stdRadToVexDeg(replayStart.theta), false, false, false, false);
+	}
 
 	hardResetClaw();
 	setLift(0.0f, 127.0f);	// full speed for teleop PID hold (auton may have lowered it)
