@@ -53,6 +53,10 @@ private:
 
 Timeline timeline;
 
+// (A // vexsim: comment says how a helper moves the robot, for vexsim's autonomous maker to
+// draw a call of it, and drag its point)
+
+// vexsim: point(x, y)
 void moveTo(float x, float y, uint32_t ms, const MoveToPointParams& params = {}) {
     timeline.next(ms);
     chassis.moveToPoint(x, y, static_cast<float>(ms), params, true);
