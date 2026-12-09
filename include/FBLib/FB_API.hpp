@@ -28,6 +28,7 @@
 #include "FBLib/Tracking/Odom_Tracking.hpp"
 #include "FBLib/Tracking/RCL_Tracking.hpp"
 #include "FBLib/Tracking/MCL_Tracking.hpp"
+#include "FBLib/Tracking/Field_Obstacles.hpp"
 
 // — Movement Control (one Motion subclass per movement type) —
 #include "FBLib/Movement_Control/Motion.hpp"
@@ -41,6 +42,10 @@
 // — Chassis (coordination: queue, tasks, timeouts, dry-run) —
 #include "FBLib/Chassis.hpp"
 
-// — Auton Selector —
+// — The vexsim simulator's hooks (nothing on the robot) —
+#include "FBLib/Simulator.hpp"
+
+// — Auton Selector, and routines registered from their own files —
+#include "FBLib/Auton_Selector/Routines.hpp"
 #include "FBLib/Auton_Selector/GUI.hpp"
 #include "FBLib/Auton_Selector/Path_Selector.hpp"

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "FBLib/Chassis.hpp"
+#include "FBLib/Simulator.hpp"
 #include "FBLib/Util/Util.hpp"
 #include "pros/misc.hpp"
 #include "pros/rtos.hpp"
@@ -18,6 +19,9 @@ namespace FBLIB {
 // ============================================================================
 // AutonSelector — LVGL-based autonomous routine selector for V5 Brain
 // ============================================================================
+//
+// The screen and the preview task. The list of routines, the choices made
+// from code and running a routine are in Routines.cpp, which needs no LVGL.
 
 namespace {
 constexpr uint32_t REFRESH_PERIOD_MS = 50;
@@ -61,17 +65,8 @@ bool robotMayPreview() {
 }
 }  // namespace
 
-AutonSelector::AutonSelector() = default;
-
-void AutonSelector::registerAuton(const std::string& name, AutonFunc func) {
-    const int n = mCount.load();
-    if (n >= MAX_AUTONS) return;
-    mAutons[n] = {name, func};
-    mCount.store(n + 1);  // publish after the entry is written
-    mLabelsDirty = true;
-}
-
 void AutonSelector::init() {
+    addRegisteredAutons();  // FBLIB_AUTON's routines, after registerAuton()'s
     if (mScreen != nullptr) return;  // already built
 
     // Build the screen off-screen, then show it
@@ -112,41 +107,8 @@ void AutonSelector::init() {
 
     // Everything from here on happens on the display task
     lv_timer_create(timerCb, REFRESH_PERIOD_MS, this);
-}
 
-void AutonSelector::update() {
-    mLabelsDirty = true;
-}
-
-const AutonEntry& AutonSelector::getSelected() const {
-    const int index = mSelectedIndex.load();
-    if (index >= mCount.load()) {
-        static const AutonEntry empty;
-        return empty;
-    }
-    return mAutons[index];
-}
-
-void AutonSelector::runSelected() {
-    // Match mode: an alliance must be chosen (Skills mode needs none)
-    if (!mSkillsMode.load() && mAlliance.load() == Alliance::NONE) return;
-    forceRunSelected();
-}
-
-void AutonSelector::forceRunSelected() {
-    const int index = mSelectedIndex.load();
-    if (index < mCount.load() && mAutons[index].function) {
-        mAutons[index].function();
-    }
-}
-
-void AutonSelector::onSelectionChanged(PathPreviewCallback callback) {
-    {
-        std::lock_guard<pros::Mutex> lock(mCallbackMutex);
-        mPathPreviewCallback = std::move(callback);
-    }
-    mCallbackPending = true;  // fire once from the display task
-    requestPreview();
+    applyRunSelection();  // (a simulated run's choice; nothing on the robot)
 }
 
 void AutonSelector::enableDryRun(Chassis& chassis, PathPreview& preview) {
@@ -157,17 +119,23 @@ void AutonSelector::enableDryRun(Chassis& chassis, PathPreview& preview) {
                                       TASK_STACK_DEPTH_DEFAULT, "FBLib preview");
     }
     requestPreview();  // preview the current selection now
+
+    // On a field the robot sits disabled after initialize(), and the preview
+    // is long over when autonomous starts. A simulated run starts autonomous
+    // the moment initialize() returns, so there the first preview is waited
+    // for (up to a second): otherwise a routine's first motion would queue
+    // behind the preview's simulated ones, as it never does in a match.
+    if (simulator::active()) {
+        const uint32_t start = pros::millis();
+        while (mPreviewDone.load() != mPreviewRequest.load() && pros::millis() - start < 1000) {
+            pros::delay(2);
+        }
+    }
 }
 
 // ============================================================================
 // Preview task — runs routines in dry-run mode and recalibrates
 // ============================================================================
-
-void AutonSelector::requestPreview() {
-    mPreviewRequest++;
-    pros::Task* task = mPreviewTask.load();
-    if (task != nullptr) task->notify();
-}
 
 void AutonSelector::previewLoop() {
     uint32_t previewed = 0;  // newest request already drawn
@@ -206,6 +174,7 @@ void AutonSelector::previewLoop() {
         std::vector<Pose> path;
         if (mCount.load() > 0) path = runDryRun(*chassis);
         previewed = request;
+        mPreviewDone = request;
         if (mPreviewRequest.load() != request) continue;  // selection changed meanwhile: run again
 
         PathPreview* preview = mPreview.load();
@@ -215,20 +184,6 @@ void AutonSelector::previewLoop() {
         }
         mStatus = Status::IDLE;
     }
-}
-
-std::vector<Pose> AutonSelector::runDryRun(Chassis& chassis) {
-    // Dry-run is scoped to this task: the routine's motions and setPose()
-    // calls only drive the simulation, while the real robot's localization
-    // and any other task's motions are untouched.
-    chassis.setDryRun(true);
-    chassis.setPose({0.0f, 0.0f, 0.0f});  // default: origin (simulated)
-    forceRunSelected();                    // auton may call setPose to override origin
-    chassis.waitUntilSettled();            // finish any async motions it left running
-    std::vector<Pose> path = chassis.dryRunPath();
-    chassis.setDryRun(false);
-    chassis.resetDryRunPath();
-    return path;
 }
 
 // ============================================================================

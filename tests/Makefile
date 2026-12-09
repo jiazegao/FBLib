@@ -27,8 +27,9 @@ CPPFLAGS := -Ifakepros -I. -I$(ROOT)/include
 CXXFLAGS := -std=$(STD) $(OPT) $(WARNINGS) $(SANFLAGS) -pthread -MMD -MP
 LDFLAGS := $(SANFLAGS) -pthread
 
-# The library minus the selector (LVGL needs the brain's display)
-LIB_SRCS := $(filter-out $(ROOT)/src/FBLib/Auton_Selector/%,$(sort $(shell find $(ROOT)/src/FBLib -name '*.cpp')))
+# The library minus the selector's screen and preview (LVGL needs the brain's display)
+LIB_SRCS := $(filter-out $(ROOT)/src/FBLib/Auton_Selector/GUI.cpp $(ROOT)/src/FBLib/Auton_Selector/Path_Selector.cpp,\
+                         $(sort $(shell find $(ROOT)/src/FBLib -name '*.cpp')))
 HARNESS_SRCS := fakepros/kernel.cpp fakepros/devices.cpp sim/drive_world.cpp support/test_robot.cpp \
                 framework/fbtest_main.cpp
 TEST_SRCS := $(sort $(wildcard test_*.cpp))
@@ -40,15 +41,22 @@ objs = $(patsubst %.cpp,$(BUILD)/obj/%.o,$(subst $(ROOT)/,root/,$(1)))
 LIB_OBJS := $(call objs,$(LIB_SRCS))
 HARNESS_OBJS := $(call objs,$(HARNESS_SRCS))
 TEST_OBJS := $(call objs,$(TEST_SRCS))
+# The library in the vexsim simulator: Simulator.cpp built as vexsim builds it
+# (-DVEXSIM, against fakepros/vexsim/sim.hpp), and the rest as it is. Only
+# that file knows the difference.
+SIMULATOR_SRC := $(ROOT)/src/FBLib/Simulator.cpp
+SIMULATOR_OBJS := $(filter-out $(call objs,$(SIMULATOR_SRC)),$(LIB_OBJS)) $(BUILD)/obj/vexsim/Simulator.o \
+                  $(call objs,simulator/test_simulator.cpp)
 
 .PHONY: all test build sanitizers clean
 
 all: test
 
-build: $(BUILD)/fblib_tests
+build: $(BUILD)/fblib_tests $(BUILD)/simulator_tests
 
 test: build
 	$(BUILD)/fblib_tests $(ARGS)
+	$(BUILD)/simulator_tests $(ARGS)
 
 sanitizers:
 	$(MAKE) test SAN=
@@ -57,6 +65,13 @@ sanitizers:
 
 $(BUILD)/fblib_tests: $(LIB_OBJS) $(HARNESS_OBJS) $(TEST_OBJS)
 	$(CXX) $^ $(LDFLAGS) -o $@
+
+$(BUILD)/simulator_tests: $(SIMULATOR_OBJS) $(HARNESS_OBJS)
+	$(CXX) $^ $(LDFLAGS) -o $@
+
+$(BUILD)/obj/vexsim/Simulator.o: $(SIMULATOR_SRC)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) -DVEXSIM=1 $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/obj/root/%.o: $(ROOT)/%.cpp
 	@mkdir -p $(dir $@)

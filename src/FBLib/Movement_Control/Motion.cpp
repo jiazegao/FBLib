@@ -10,6 +10,10 @@ void Motion::start(const Pose& pose, const MotionContext& ctx) {
     (void)ctx;
 }
 
+MotionGoal Motion::goal() const {
+    return {};
+}
+
 MotionOutput mixDrive(float lateral, float angular, float maxSpeed) {
     // Differential drive: omega = (vRight - vLeft) / trackWidth, so turning
     // counter-clockwise (positive angular) needs the right side faster.

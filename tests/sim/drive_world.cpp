@@ -214,12 +214,12 @@ void DriveWorld::keepInsideWalls(double dt) {
 void DriveWorld::setField(const FBLIB::MclTracking::FieldMap& map) {
     auto segments = [](const std::vector<FBLIB::MclTracking::LineObstacle>& lines) {
         std::vector<Segment> out;
-        for (const auto& l : lines) out.push_back({l.p1.x, l.p1.y, l.p2.x, l.p2.y});
+        for (const auto& l : lines) out.push_back({l.p1.x, l.p1.y, l.p2.x, l.p2.y, l.group});
         return out;
     };
     auto discs = [](const std::vector<FBLIB::MclTracking::CircleObstacle>& circles) {
         std::vector<Disc> out;
-        for (const auto& c : circles) out.push_back({c.x, c.y, c.radius});
+        for (const auto& c : circles) out.push_back({c.x, c.y, c.radius, c.group});
         return out;
     };
     std::lock_guard<std::mutex> lock(mMutex);
@@ -230,6 +230,18 @@ void DriveWorld::setField(const FBLIB::MclTracking::FieldMap& map) {
     mLowDiscs = discs(map.lowCircles);
     mDiscs = discs(map.universalCircles);
     readDistanceSensors();
+}
+
+void DriveWorld::setFieldGroup(int group, bool isPresent) {
+    if (group < 0 || group >= 64) return;
+    std::lock_guard<std::mutex> lock(mMutex);
+    const std::uint64_t bit = std::uint64_t{1} << group;
+    mAbsentGroups = isPresent ? (mAbsentGroups & ~bit) : (mAbsentGroups | bit);
+    readDistanceSensors();
+}
+
+bool DriveWorld::present(int group) const {
+    return group < 0 || group >= 64 || ((mAbsentGroups >> group) & 1u) == 0;
 }
 
 void DriveWorld::setObjects(const std::vector<Disc>& objects) {
@@ -256,6 +268,7 @@ double DriveWorld::castRay(double x, double y, double c, double s, bool high, do
 
     auto segments = [&](const std::vector<Segment>& list) {
         for (const Segment& g : list) {
+            if (!present(g.group)) continue;
             const double ex = g.x2 - g.x1;
             const double ey = g.y2 - g.y1;
             const double den = c * ey - s * ex;
@@ -269,6 +282,7 @@ double DriveWorld::castRay(double x, double y, double c, double s, bool high, do
     };
     auto discs = [&](const std::vector<Disc>& list) {
         for (const Disc& d : list) {
+            if (!present(d.group)) continue;
             const double fx = x - d.x;
             const double fy = y - d.y;
             const double b = fx * c + fy * s;

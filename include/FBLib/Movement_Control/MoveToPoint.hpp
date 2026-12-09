@@ -45,6 +45,7 @@ public:
 
     void start(const Pose& pose, const MotionContext& ctx) override;
     MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) override;
+    MotionGoal goal() const override;
 
 private:
     float mDistance;
@@ -72,6 +73,7 @@ public:
     MoveToPointMotion(float x, float y, const MoveToPointParams& params);
 
     MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) override;
+    MotionGoal goal() const override;
 
 private:
     float mTargetX;

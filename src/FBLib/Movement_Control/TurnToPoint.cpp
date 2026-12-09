@@ -119,6 +119,14 @@ MotionOutput inPlaceTurn(const TurnCommand& cmd, float maxSpeed, float trackWidt
 TurnToHeadingMotion::TurnToHeadingMotion(float targetHeadingRad, const TurntoHeadingParams& params)
     : mTarget(targetHeadingRad), mParams(params), mResolver(params.direction) {}
 
+MotionGoal TurnToHeadingMotion::goal() const {
+    MotionGoal goal;
+    goal.name = "turnToHeading";
+    goal.theta = mTarget;
+    goal.headingTolerance = mParams.targetTolerance;
+    return goal;
+}
+
 MotionOutput TurnToHeadingMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, mTarget), mResolver, mParams.maxSpeed,
                                   mParams.minSpeed, dt, ctx);
@@ -133,6 +141,17 @@ MotionOutput TurnToHeadingMotion::update(const Pose& pose, float dt, const Motio
 
 TurnToPointMotion::TurnToPointMotion(float x, float y, const TurnToPointParams& params)
     : mTargetX(x), mTargetY(y), mParams(params), mResolver(params.direction) {}
+
+MotionGoal TurnToPointMotion::goal() const {
+    MotionGoal goal;
+    goal.name = "turnToPoint";
+    goal.x = mTargetX;
+    goal.y = mTargetY;
+    goal.facing = true;
+    goal.theta = -degToRad(mParams.offset);  // the offset is clockwise
+    goal.headingTolerance = mParams.targetTolerance;
+    return goal;
+}
 
 MotionOutput TurnToPointMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     // Offset is clockwise in VEX degrees; standard-math angles grow CCW.
@@ -150,6 +169,14 @@ MotionOutput TurnToPointMotion::update(const Pose& pose, float dt, const MotionC
 
 SwingMotion::SwingMotion(float targetHeadingRad, SwingSide side, const SwingParams& params)
     : mTarget(targetHeadingRad), mSide(side), mParams(params), mResolver(params.direction) {}
+
+MotionGoal SwingMotion::goal() const {
+    MotionGoal goal;
+    goal.name = "swingToHeading";
+    goal.theta = mTarget;
+    goal.headingTolerance = mParams.targetTolerance;
+    return goal;
+}
 
 MotionOutput SwingMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, mTarget), mResolver, mParams.maxSpeed,
