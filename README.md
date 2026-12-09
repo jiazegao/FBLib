@@ -47,7 +47,7 @@ void autonomous() {
 }
 ```
 
-[src/main.cpp](src/main.cpp) and [src/robot/](src/robot) are a complete competition program built on the library. See [Competition template](#competition-template).
+On this branch, [src/main.cpp](src/main.cpp), [src/auton.cpp](src/auton.cpp) and [src/custom/](src/custom) are team 1239E's six-bar competition program on the library. See [Six-bar branch](#six-bar-branch).
 
 ## Conventions
 
@@ -267,7 +267,7 @@ Field geometry:
   2. `universalLines`/`universalCircles`, which every sensor sees.
   3. the walls.
 
-  An earlier tier's hit counts even when a later tier's is nearer, so the universal tier suits elements against the walls, such as match loaders. [config.hpp](include/robot/config.hpp) has the 2026-27 map, and `chassis.mcl().expectedReading(pose, slot)` gives what a sensor should read at a pose, for checking a map against real readings.
+  An earlier tier's hit counts even when a later tier's is nearer, so the universal tier suits elements against the walls, such as match loaders. [configs.hpp](include/custom/configs.hpp) has the 2026-27 map, and `chassis.mcl().expectedReading(pose, slot)` gives what a sensor should read at a pose, for checking a map against real readings.
 - **Elements that come and go:** give an element a `group` (0-63) and `chassis.mcl().setFieldGroup(group, present)` adds or removes it mid-match: an alliance base that only blocks the beams once scored, a pin taken off the field.
 - **MCL disabling obstacles:** `chassis.mcl().setObstacles(&lines, &circles)` sets obstacles that disqualify any sensor whose beam crosses one, for that update. Use them, for example, to keep the sensors on the robot's own side of the field.
 - **RCL obstacles:** a reading only counts if no obstacle lies between the sensor and its wall, wherever the reading ends. Add them, such as the goal bases, with `chassis.rcl().addLineObstacle(...)` or `addCircleObstacle(...)`. A lifetime in ms makes one temporary.
@@ -278,7 +278,7 @@ Which readings MCL uses, and how much it trusts them (`ChassisConfig::mclConfig`
 - **Misses:** a reading's likelihood is a Gaussian plus `faultTolerance` (0.20), so a reading nothing on the map explains, such as a robot in the beam, costs every particle about the same instead of pulling the estimate. A reading longer than the wall a particle expects (by over 1") can't be another robot, so it gets only `longReadingTolerance` (0.05).
 - **Timing:** 1239E measured readings 20-25 ms behind a wheel read made at the same moment, so each is compared from where the robot was `sensorLagMs` (20) earlier. FBLib compares them with odometry, which trails such a read by a few ms, but 20-25 ms still worked best in the simulator.
 - **Particles** off the field (past 65.2") or over `maxDistFromOdom` (14") from odometry can't be the robot. If no particle explains anything, the filter starts again around odometry (`collapseSpread`, 4").
-- **Cost:** each beam is only tested against the map pieces it can reach from where the particles are. One update of the template's route takes 0.09 ms at the median and 0.25 ms at worst on a desktop PC; 1239E's 2048-particle filter took 3.3-6.5 ms on the Brain. `chassis.mcl().stats()` reports the real update time (median, p95, max), the real period, N_eff, resamples and re-seeds: check them on your Brain (the template prints them to the terminal when driver control starts). The task always sleeps at least `minPauseMs` (15) between updates, so it can't starve odometry and the motions.
+- **Cost:** each beam is only tested against the map pieces it can reach from where the particles are. One update of the template's route (on `main`) takes 0.09 ms at the median and 0.25 ms at worst on a desktop PC; 1239E's 2048-particle filter took 3.3-6.5 ms on the Brain. `chassis.mcl().stats()` reports the real update time (median, p95, max), the real period, N_eff, resamples and re-seeds: check them on your Brain. The task always sleeps at least `minPauseMs` (15) between updates, so it can't starve odometry and the motions.
 - `chassis.mcl().setSyncing(false)` stops it pulling odometry (say, while pushing another robot), and the filter keeps running.
 
 **Calibrating distance sensors.** V5 distance sensors can read a few percent off, each its own way. Measure each sensor at three or more distances with a tape measure (a fit against MCL's own position is circular), then fit and enter it; MCL and RCL both use it:
@@ -339,39 +339,90 @@ The routine itself really executes, so:
 - `setPath(waypoints)` then `draw()` shows a path.
 - `drawRobot(pose)` moves the robot arrow.
 - `animate(speed)` plays the path back (10 = real time). It returns immediately.
-- `init(fieldImage)` takes an optional LVGL image for the background, stretched to the field square. Frame it like the preview: 144" across, the field centre in the middle, +Y up. A 240×240 RGB565 C array, like the template's [field_image.c](src/robot/field_image.c), is drawn as is. A PNG or JPEG also works, but PROS's LVGL has no image cache, so it would be decoded again on every redraw.
+- `init(fieldImage)` takes an optional LVGL image for the background, stretched to the field square. Frame it like the preview: 144" across, the field centre in the middle, +Y up. A 240×240 RGB565 C array, like [field_image.c](src/custom/field_image.c), is drawn as is. A PNG or JPEG also works, but PROS's LVGL has no image cache, so it would be decoded again on every redraw.
 
 **Threading.** PROS runs LVGL in its own display task without a lock. An LVGL call from another task while that task is drawing can hang the program. So the selector and preview build their widgets only in `init()`, which you call from `initialize()`. After that they change the screen only from the display task. Their other methods just record the request, so you can call them from any task.
 
-## Competition template
+## Six-bar branch
 
-[src/main.cpp](src/main.cpp) with [include/robot/](include/robot) and [src/robot/](src/robot) is team 1239E's 2026-27 competition program for their six-bar robot (their `six-bar` branch, December 4, 2026), ported from LemLib 0.5.6. Copy it as the starting point for your own robot.
+On this branch, [src/main.cpp](src/main.cpp) with [include/custom/](include/custom), [src/custom/](src/custom) and [src/auton.cpp](src/auton.cpp) is team 1239E's own program for their six-bar robot: their `six-bar` branch at 6e8f735 (December 7, 2026), which ran on LemLib 0.5.6 with the team's own MCL, RCL and selector. The files, names, numbers and routes are theirs. Code was only changed where FBLib does the job differently; [What changed for FBLib](#what-changed-for-fblib) lists every such change. (`main` has FBLib's competition template instead.)
 
-The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a 5.5 W motor (55 W in all); one vertical tracking wheel; six distance sensors, the back two angled 45° at the corners; a six-bar lift, a claw with grippers and rollers, a front intake and a wedge.
+The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a 5.5 W motor; one vertical tracking wheel; six distance sensors, the back two angled 45° at the corners; a six-bar lift (motor 19, plus 20 for skills), a claw with grippers and rollers, a front intake and a wedge.
 
 | File | Contents |
 |---|---|
-| [config.hpp](include/robot/config.hpp) | Ports, sensor mounts and calibration, gains, drive curves, MCL/RCL settings and the season's field data: the field map (with the alliance bases and pins as field groups), the starts, and the MCL obstacles for each side's routes |
-| [mechanisms.cpp](src/robot/mechanisms.cpp) | Front intake, claw (homing, `clawListen`), lift (PID hold with a software hard stop, stall-detecting reset) and wedge, run by one task |
-| [driver.cpp](src/robot/driver.cpp) | Tank drive and the button map documented in [driver.hpp](include/robot/driver.hpp) |
-| [autons.cpp](src/robot/autons.cpp) | The left and right 5-pin AWP routes, `startLocalization()` and `startAutonomous()` |
-| [field_image.c](src/robot/field_image.c) | The Override field picture behind the path preview |
-| [main.cpp](src/main.cpp) | The PROS lifecycle: the 5.5 W motors' gearing, calibration, the selector with its preview, autonomous and driver control |
+| [configs.hpp](include/custom/configs.hpp) | Ports, the PID gains (in LemLib's units, converted for FBLib), drive curves, sensors and their mounts, MCL and RCL settings, the field map, RCL obstacles and the MCL obstacle sets |
+| [auton.cpp](src/auton.cpp) | The routes: `left5pin`, `left5pinElims`, `left5pinAWP`, `left4pin`, `left4pinElims`, the five `right` ones, `soloAWP`, `skills`, `testPid` |
+| [auton_selector.hpp](include/custom/auton_selector.hpp) | `AutonCollection`: the ten routines in the selector, as `L_5P`, `L_5P_E`, `L_5P_A`, `L_4P`, `L_4P_E`, `R_5P`, ... |
+| [lift_control.cpp](src/custom/lift_control.cpp) | Front intake, claw (homing, `clawListen`), lift (PID hold, software hard stop, stall-detecting reset), wedge, and the driver's buttons (`updateLiftMotors()`). Heights and claw positions are in [lift_control.hpp](include/custom/lift_control.hpp) |
+| [util_funcs.cpp](src/custom/util_funcs.cpp) | Drive helpers, the routes' LemLib-timed motions, displays, `startMcl()`, the MCL log, the PID tuner |
+| [main.cpp](src/main.cpp) | The PROS lifecycle |
 
-The mechanism functions do nothing during a selector preview, and the routes' waits are skipped there. A preview therefore takes milliseconds and moves only the simulated drivetrain.
+**Selector.** FBLib's selector shows the ten routines, with a preview of the selected one on the field. Its buttons do what the six-bar's did: Color, Routine, Match/Skills and Recal. With Skills on, `skills()` runs, whatever routine is selected. In Match mode nothing runs until a color is picked (the six-bar's ran without one).
 
-`startAutonomous()` starts the autonomous clock, puts the field groups back as they start (alliance bases unscored, every pin there) and arms `finishOffWallAt(14700)`. The routes keep 1239E's LemLib timeline, in which the last motion only starts at about 14.1 s (left) and 14.2 s (right): in the simulator the robot is still 5-9" from the neutral base when autonomous ends at 15 s. Tighten the routes' timeouts on the robot.
+**Driver control** (tank drive, coasting):
 
-Porting a LemLib route:
-- **Poses:** `chassis.setPose(x, y, deg)` becomes `chassis.setPose({x, y, vexToStdRad(deg)})`.
+| Button | Action |
+|---|---|
+| R1 / R2 (hold) | Lift up (stops at the hard stop) / down (76 with both lift motors, else 127). On release the PID holds that height. Either one cancels a lift reset. |
+| Up | Lift to `TOGGLE_STACK` |
+| Down | Toggle the wedge |
+| L2 (hold) | On the press, reset the lift to the bottom. While held: claw closed, front intake and claw rollers in. On release the rollers keep pulling at 50 rpm. |
+| L1 (hold) | Claw open, rollers out |
+| B (hold) | Claw open, rollers stopped, front intake out |
+| Right (hold) | Claw open, front intake in, rollers in at 50 rpm |
+| Y (hold) | Claw open wide (200°) |
+| Left + A | Emergency: stop the intakes, re-home the claw, reset the lift |
+
+With none of L2, L1, B or Right held, the front intake stops.
+
+### What changed for FBLib
+
+Chassis and motions (LemLib's become FBLib's):
+- **Objects:** `lemlib::Chassis`, `Drivetrain`, `OdomSensors`, `TrackingWheel`, `ExpoDriveCurve` and the `ControllerSettings` become FBLib's `Chassis`, `Drivetrain`, `OdomSensors`, `TrackingWheel`, `DriveCurve` and `ChassisConfig`, with the same numbers. The six-bar's `ScaledIMU` class is FBLib's `ScaledIMU`.
+- **Gains:** `lateral_controller` (10, 0, 20) and `angular_controller` (3, 0, 19.5) keep LemLib's units and are converted: FBLib takes the derivative per second instead of per 10 ms update, and turn errors in radians, so lateral kD becomes 0.2, angular kP 171.9 and kD 11.17. FBLib smooths the derivative by default, and the drive keeps that: with these same gains, `main`'s template settled its turns better with it in the simulator. LemLib's exit ranges, anti-windup and slew were all 0 and have no counterpart: FBLib ends a motion by its exit conditions.
+- **Poses:** `chassis.setPose(x, y, deg)` becomes `chassis.setPose({x, y, FBLIB::vexToStdRad(deg)})`. `Pose.theta` is in radians, so the displays, `shake()` and the tuner convert headings to VEX degrees.
+- **Motion timing:** the routes were tuned on LemLib, where a motion ran for its whole timeout (exit ranges of 0) unless chained, a motion call first waited for the previous motion to end, and an async call returned 10 ms after starting. FBLib ends a motion once it settles, and an async call queues and returns at once, which would move every lift and claw action earlier. So the routes call `moveToPoint()`, `turnToPoint()` and `turnToHeading()` from [util_funcs.cpp](src/custom/util_funcs.cpp) instead of `chassis.moveToPoint()` and so on. Those run FBLib's motions on LemLib's schedule: a robot that settles early holds still until the motion's time is up.
+- **Short approaches:** within 7.5" of its target, LemLib's `moveToPoint()` stops steering and only drives along its heading. FBLib's turns in place until it is aimed, and that close to the point the bearing can be anywhere. The routes often approach a goal twice in a row (`moveToPoint(47, 23, ...)` then `moveToPoint(47, 23.5, ...)`): on FBLib's `moveToPoint()` the robot could spin with a pin over the goal. So a `moveToPoint()` that starts within 7.5" of its target runs FBLib's `moveDistance()` by the distance along the heading, as LemLib drove it.
+- **Early exit range:** LemLib ignores a move's `earlyExitRange` without a `minSpeed`, while FBLib would end the move early. The wrapper drops it in that case. (No route has one.)
+- **Turn parameters:** `{.forwards = false}` becomes `{.offset = 180}`. `lemlib::AngularDirection::CW_CLOCKWISE` and `CCW_COUNTERCLOCKWISE` become `FBLIB::TurnDirection::CW` and `CCW`. A chained turn's `.earlyExitRange = 3` becomes `.targetTolerance = 3`: FBLib's turns have no early exit range, and a chained one ends inside its tolerance.
+- **Relative moves:** `moveForward()` and `moveBackward()` use FBLib's `moveDistance()`, which measures from where the robot is when the motion starts. LemLib's `moveToPoint()` aimed at a point worked out when the function was called.
+- **Driver control:** `opcontrol()` starts with `chassis.cancelMotion()`, because FBLib ignores the sticks while a motion runs. LemLib let a motion left over from autonomous fight them.
+- **End of a motion:** a motion ends once the robot has settled at its target, has come to rest close to it (Stopped), or has made no progress for a second (Stalled). The drive then holds with its brake mode (HOLD in autonomous) until the motion's time is up. With exit ranges of 0, LemLib kept driving at the target, or pushing against whatever stopped the robot, until the timeout, and then set 0 V.
+
+MCL and RCL (the six-bar's become FBLib's, which were ported from them on December 4):
+- **Objects:** `MclMain` and `RclMain` become `chassis.mcl()` and `chassis.rcl()`. The MCL constants go into `chassisConfig.mclConfig` (2048 particles and their resample thresholds, the FRONT and BACK near cuts), and the RCL settings into `rclConfig`. The six-bar listed the sensor mounts twice, once in `MclTracking.hpp` and once in the `RclSensor` objects: they become one `sensorMounts` list.
+- **Field map:** the same arrays move from `MclTracking.hpp` into [configs.hpp](include/custom/configs.hpp) and are handed to FBLib's MCL as a `FieldMap`. Scored alliance bases and taken pins are FBLib field groups. `initLocalization()`, a new call in `initialize()`, sets the map and marks the alliance bases unscored. It also adds the RCL obstacles to FBLib's RCL; the six-bar's registered themselves.
+- **Calls in the routes:** `MclMain.setObstacles(...)` becomes `setMclObstacles(...)`. `MclMain.setAllianceBaseScored(...)` and `MclMain.setPinAndCupDisability(...)` keep their names without `MclMain.`. `MclMain.stopSyncing()` and `startSyncing()` become `stopMclSyncing()` and `startMclSyncing()`. They take FBLib's MCL lock, so one that comes while the filter is updating waits for it (a few ms on the Brain); the six-bar's just set a variable.
+- **`startMcl()`:** `RclMain.updateBotPose(&front_rcl)` and the like become `chassis.resetFromSensor(FRONT)`. FBLib's `setPose()` moves the RCL estimate along, so `RclMain.setRclPose()` is gone.
+- **SD-card log:** the six-bar's MCL wrote the log from inside each update. FBLib's MCL has no logger, so a task writes the same lines after each FBLib update, in the same format. Values FBLib doesn't report are `nan`: the particle line, `d_vert`, `d_horiz`, `d_theta`, the `set_pose()` count and the update's compute time. The sensor positions come from the estimate after the update rather than before it, the sensors' confidence, size and velocity are read as the line is written, and the chassis speed is the change since the previous line. SCREEN mode prints FBLib's median compute time where the six-bar printed each update's, with `pros::lcd`, whose screen FBLib's selector covers.
+- **Helpers:** `Tracking_Util.hpp` keeps only `Timer`. Its conversions and constants, and `fast_trig.hpp`, are FBLib's.
+
+Selector:
+- **Buttons:** FBLib's `AutonSelector` replaces the six-bar's own buttons. `AutonCollection` is kept and registered with it, and Skills runs `skills()` (in the preview too). `allianceColor`, `autonCount` and `runningSkills` are kept and follow the selector, so the lift still halves its heights in skills.
+- **Match mode:** FBLib's selector runs nothing until a color is picked. To run without one, as before, call `selector.forceRunSelected()` in `runAuton()`.
+- **Previews:** the selector previews a route by running its code in a dry run, so the routes must not move anything real:
+  - The mechanism functions in [lift_control.cpp](src/custom/lift_control.cpp), the MCL calls and `startMcl()` do nothing in a dry run.
+  - `pros::delay()` in the routes becomes `wait()`, which skips the wait in a preview.
+  - `leftMotors.move(a); rightMotors.move(b);` becomes `drive(a, b)`, which skips it in a preview.
+  - The routes' `chassis.setBrakeMode(HOLD)` and `enableLiftPID = true` only run outside a preview. `autonomous()` sets both before the route anyway.
+
+Lift and tuner:
+- **Lift PID:** `lemlib::PID liftPID(1.2, 0, 0.5)` becomes FBLib's `PID` with kD 0.01, per second instead of per 20 ms update, and no derivative smoothing, as LemLib had none. (The lift loop is still the six-bar's own, so its PID matches LemLib's exactly; the drive's PIDs feed FBLib's motions.) `liftPID.kP = ...` becomes `setGains()`. `liftPID.prevError = error` is dropped: FBLib's `reset()` already starts without a derivative kick.
+- **PID tuner:** it still works in LemLib's units and the same `/usd/PIDValues.1239e`. It hands the gains to FBLib, converted, before each move.
+
+Project: the template's `src/robot/` and `include/robot/` are removed, its field picture moves to [src/custom/field_image.c](src/custom/field_image.c), and the host tests no longer build a template.
+
+Porting another LemLib route into this program:
+- **Poses:** `chassis.setPose(x, y, deg)` becomes `chassis.setPose({x, y, FBLIB::vexToStdRad(deg)})`.
+- **Motions:** `chassis.moveToPoint(...)`, `chassis.turnToPoint(...)` and `chassis.turnToHeading(...)` become `moveToPoint(...)`, `turnToPoint(...)` and `turnToHeading(...)` with the same arguments, which keep LemLib's schedule (and `moveToPoint()` LemLib's short approaches).
 - **Backwards turns:** `turnToPoint(..., {.forwards = false})` becomes `{.offset = 180}`.
-- **Relative moves:** use `moveDistance()`. It measures from where the motion starts, so it stays correct when chained after an async motion.
-- **Gains:** LemLib's derivative is per 10 ms tick, and its angular error is in degrees. Multiply lateral kD by 0.01. Multiply angular kP by 57.3 and angular kD by 0.573.
-- **PID options:** LemLib's `windupRange` is an integral zone: use `PIDOptions::integralZone`. LemLib doesn't smooth its derivative; `derivativeFilter = 1` matches it exactly. In the simulator the default smoothing settled the template's turns better, so the template keeps it.
+- **Relative moves:** `moveForward()` uses FBLib's `moveDistance()`. It measures from where the motion starts, so it stays correct after an async motion.
+- **Gains:** LemLib's derivative is per 10 ms tick, and its angular error is in degrees. Multiply lateral kD by 0.01. Multiply angular kP by 57.3 and angular kD by 0.573 (`lemlibLateralToFBLib()` and `lemlibAngularToFBLib()` in configs.hpp do this).
+- **PID options:** LemLib's `windupRange` is an integral zone: use `PIDOptions::integralZone`. LemLib doesn't smooth its derivative; `derivativeFilter = 1` matches it exactly. In the simulator the default smoothing settled FBLib's template's turns better, so the drive keeps it here too.
 - **Drive curves:** `DriveCurve` uses LemLib's `ExpoDriveCurve` formula, so the same three numbers feel the same.
-- **Timing:** with LemLib exit ranges of 0, every motion ran for its full timeout, and a LemLib motion call first waited for the previous motion to end (an async one then returned 10 ms after starting). FBLib motions end once they settle at the target. The `Timeline` in [autons.cpp](src/robot/autons.cpp) keeps LemLib's schedule: each motion gets its whole timeout, and the robot holds still if it arrives early, so the mechanisms stay in step with the drive as tuned.
-- **Direct motor commands:** `leftMotors.move(-50); rightMotors.move(-50);` between motions becomes `drivetrain.setVoltage(-50, -50)` (the template's `drive()`, which skips it in a preview). During a motion they were overwritten by LemLib's motion loop and are overwritten by FBLib's too.
-- **Localization:** `startMcl(57, 6.75, 90, true, false, false, false)` with `MclMain.setObstacles(&leftAutonObstacles, nullptr)` becomes `startLocalization(leftStart, &leftAutonObstacles, FRONT)`, and `RclMain.updateBotPose(&left_rcl)` becomes `chassis.resetFromSensor(LEFT)`. `MclMain.setAllianceBaseScored(2, true)` becomes `setAllianceBaseScored(2, true)`, and `MclMain.setPinAndCupDisability(3, true)` becomes `setPinTaken(3, true)`.
+- **Waits and direct motor commands:** `pros::delay(ms)` becomes `wait(ms)`, and `leftMotors.move(a); rightMotors.move(b);` between motions becomes `drive(a, b)`. Both are skipped in a preview. During a motion, a direct command was overwritten by LemLib's motion loop and is overwritten by FBLib's too.
+- **Localization:** keep `startMcl()`. `MclMain` and `RclMain` calls become the ones listed above.
 
 ## Tuning
 
@@ -432,9 +483,9 @@ FBLib/
 │       ├── pid.hpp               ← PID controller, PIDOptions
 │       ├── FastTrig.hpp          ← lookup-table sin/cos for MCL
 │       └── ScaledIMU.hpp         ← IMU with a scale correction
-├── include/robot/, src/robot/    ← competition template: config, mechanisms, driver, autons
+├── include/custom/, src/custom/  ← 1239E's six-bar program: configs, selector, lift, helpers
 ├── src/FBLib/                    ← implementations, same layout as include/FBLib
-├── src/main.cpp                  ← competition template: PROS lifecycle
+├── src/auton.cpp, src/main.cpp   ← 1239E's six-bar program: routes, PROS lifecycle
 └── tests/                        ← host tests: PROS stand-ins, simulated drivetrain, test cases
 ```
 
@@ -490,7 +541,6 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | [test_mcl.cpp](tests/test_mcl.cpp) | MCL: fresh motion noise; culled ray casts match the whole map; field groups; correcting odometry from wall readings, with a robot in one beam; the wall-angle gate and near cuts; re-seeding when odometry leaves every particle; sensor lag compensation while driving; sensor calibration |
 | [test_rcl.cpp](tests/test_rcl.cpp) | One-off wall resets; readings with an obstacle in the way; the `minDelta`/`maxDelta` gate; the estimate between fixes; the sync rate; accumulation |
 | [test_sim.cpp](tests/test_sim.cpp) | The simulation's distance sensors and walls |
-| [template/test_template.cpp](tests/template/test_template.cpp) | The template's routes: as path previews, and on the simulated field with the six-bar robot, its sensors and MCL, set down 1.5" off its start on both axes. At 15 s odometry must be within 1" of the truth (0.2-0.6"; 1.2-1.8" with MCL's correction off), and the robot must settle within 1.5" of its target |
 
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display, and the simulation is idealized: passing tests don't replace tuning on the robot.
 

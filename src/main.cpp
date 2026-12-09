@@ -1,81 +1,77 @@
-// ============================================================================
-// Competition template — team 1239E's 2026-27 six-bar robot on FBLib
-// ============================================================================
-//
-//   include/robot/config.hpp      ports, sensors, gains, season field data
-//   src/robot/mechanisms.cpp      front intake, claw, six-bar lift, wedge
-//   src/robot/driver.cpp          driver control (button map in driver.hpp)
-//   src/robot/autons.cpp          autonomous routes + localization helpers
-//   src/robot/field_image.c       field picture behind the path preview
-//
-// This file only wires them into the PROS competition lifecycle.
-// ============================================================================
-
 #include "main.h"
+#include "custom/Tracking_Util.hpp"
+#include "custom/configs.hpp"
+#include "custom/auton.hpp"
 
-#include <cstdio>
+#include "custom/util_funcs.hpp"
+#include "custom/auton_selector.hpp" // IWYU pragma: keep
+#include "liblvgl/llemu.hpp"
+#include "pros/abstract_motor.hpp"
+#include "pros/misc.h"
+#include "pros/motors.h"
+#include "pros/motors.h"
 
-#include "FBLib/FB_API.hpp"
-#include "robot/autons.hpp"
-#include "robot/config.hpp"
-#include "robot/driver.hpp"
-#include "robot/field_image.h"
-#include "robot/mechanisms.hpp"
+#include "custom/lift_control.hpp"
 
-using namespace FBLIB;
-using namespace robot;
+// 1239E's six-bar robot on FBLib (see "Six-bar branch" in README.md)
 
-// Touchscreen selector with a path preview of the selected routine
-AutonSelector selector;
-PathPreview preview;
-
-/// Runs once on startup, robot disabled. The lift must be all the way down.
 void initialize() {
-    // The 5.5 W drive motors run at a fixed 200 rpm: tell PROS, or their
-    // encoders read 3x off
-    leftMotors.set_gearing(pros::MotorGears::green, SMALL_DRIVE_MOTOR);
-    rightMotors.set_gearing(pros::MotorGears::green, SMALL_DRIVE_MOTOR);
-    if (drivetrain.motorWatts() > 55.0f) {
-        std::printf("Warning: the drive has %.1f W of motors; R11 allows 55 W\n", drivetrain.motorWatts());
-    }
+    chassis.calibrate();
+    chassis.setPose({0, 0, FBLIB::vexToStdRad(0)});
+	pros::lcd::initialize();
 
-    chassis.calibrate();  // IMU, ~2 s
-    initMechanisms();
-    initLocalization();
+	initLocalization();  // FBLib: the MCL field map and RCL obstacles
+	init_auton_selector();
+	initControllerDisplay();
+	initLog();	// Critical; DO NOT REMOVE
+	initLiftPID();
+	//initBrainDisplay();
 
-    selector.registerAuton("Left 5 pin AWP", left5pinAWP);
-    selector.registerAuton("Right 5 pin AWP", right5pinAWP);
-    selector.init();
-    preview.init(&robot_field_image);
-    selector.enableDryRun(chassis, preview);
+	// Override gearset for 5.5 motors
+	leftMotors.set_gearing(pros::MotorGears::green, 0);
+	rightMotors.set_gearing(pros::MotorGears::green, 0);
+
+	leftMotors.set_encoder_units_all(pros::MotorEncoderUnits::degrees);
+	rightMotors.set_encoder_units_all(pros::MotorEncoderUnits::degrees);
+
+	liftMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+	liftMotors.set_encoder_units_all(pros::MotorEncoderUnits::degrees);
+	liftMotors.set_zero_position_all(0.0);
+
+	clawGrippersMotor.set_brake_mode(pros::MotorBrake::hold);
 }
 
-/// Runs while disabled (before and between matches). The selector screen
-/// handles itself.
 void disabled() {}
 
-/// Runs once when the field connects, before autonomous.
 void competition_initialize() {}
 
 void autonomous() {
-    startAutonomous();
-    selector.runSelected();
+	enableLiftPID = true;
+
+	chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
+	clawGrippersMotor.set_zero_position(13.0);
+	// left5pinAWP();
+	//left5pinElims();
+	// right4pin();
+	 runAuton();
 }
 
 void opcontrol() {
-    // What MCL cost during autonomous, for the terminal (pros terminal):
-    // check it fits in its 25-35 ms period on the Brain
-    const MclTracking::Stats mcl = chassis.mcl().stats();
-    if (mcl.updates > 0) {
-        std::printf("MCL: %lu updates, %.2f ms median, %.2f p95, %.2f max; every %.0f ms (max %.0f); "
-                    "%lu resamples, %lu re-seeds\n",
-                    static_cast<unsigned long>(mcl.updates), mcl.computeMedianMs, mcl.computeP95Ms, mcl.computeMaxMs,
-                    mcl.periodMedianMs, mcl.periodMaxMs, static_cast<unsigned long>(mcl.resamples),
-                    static_cast<unsigned long>(mcl.collapses));
-    }
-    startDriverControl();
-    while (true) {
-        driverControlStep();
-        pros::delay(20);
-    }
+
+	chassis.cancelMotion();  // FBLib: the sticks do nothing while a motion left from autonomous runs
+	chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
+	enableLiftPID = false;
+	//startBrainFBDisplay();
+
+	hardResetClaw();
+	setLift(0.0f, 127.0f);	// full speed for teleop PID hold (auton may have lowered it)
+	resetLift();			// PID takes over and holds bottom once the reset finishes
+
+	while (true) {
+
+		updateTankDrive();
+		updateLiftMotors();
+
+		pros::delay(20);
+	}
 }

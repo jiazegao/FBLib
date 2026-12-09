@@ -6,7 +6,7 @@
 //
 // Top-down image of the Override (2026-27) field, 240 x 240 px: 144" across,
 // field centre in the middle, +X right and +Y up, the frame PathPreview draws
-// in. Pass it to PathPreview::init(). The data is in src/robot/field_image.c.
+// in. Pass it to PathPreview::init(). The data is in src/custom/field_image.c.
 // ============================================================================
 
 #include "liblvgl/lvgl.h"

@@ -32,26 +32,23 @@ LIB_SRCS := $(filter-out $(ROOT)/src/FBLib/Auton_Selector/%,$(sort $(shell find 
 HARNESS_SRCS := fakepros/kernel.cpp fakepros/devices.cpp sim/drive_world.cpp support/test_robot.cpp \
                 framework/fbtest_main.cpp
 TEST_SRCS := $(sort $(wildcard test_*.cpp))
-# The competition template's routines, run as a path preview
-TEMPLATE_SRCS := $(ROOT)/src/robot/autons.cpp $(ROOT)/src/robot/mechanisms.cpp $(ROOT)/src/robot/driver.cpp \
-                 template/test_template.cpp
+# (On the six-bar branch the competition template is replaced by 1239E's six-bar program in
+# src/custom/, which these tests don't build: it needs the brain's display.)
 
 objs = $(patsubst %.cpp,$(BUILD)/obj/%.o,$(subst $(ROOT)/,root/,$(1)))
 
 LIB_OBJS := $(call objs,$(LIB_SRCS))
 HARNESS_OBJS := $(call objs,$(HARNESS_SRCS))
 TEST_OBJS := $(call objs,$(TEST_SRCS))
-TEMPLATE_OBJS := $(call objs,$(TEMPLATE_SRCS))
 
 .PHONY: all test build sanitizers clean
 
 all: test
 
-build: $(BUILD)/fblib_tests $(BUILD)/template_tests
+build: $(BUILD)/fblib_tests
 
 test: build
 	$(BUILD)/fblib_tests $(ARGS)
-	$(BUILD)/template_tests $(ARGS)
 
 sanitizers:
 	$(MAKE) test SAN=
@@ -59,9 +56,6 @@ sanitizers:
 	$(MAKE) test SAN=thread
 
 $(BUILD)/fblib_tests: $(LIB_OBJS) $(HARNESS_OBJS) $(TEST_OBJS)
-	$(CXX) $^ $(LDFLAGS) -o $@
-
-$(BUILD)/template_tests: $(LIB_OBJS) $(HARNESS_OBJS) $(TEMPLATE_OBJS)
 	$(CXX) $^ $(LDFLAGS) -o $@
 
 $(BUILD)/obj/root/%.o: $(ROOT)/%.cpp

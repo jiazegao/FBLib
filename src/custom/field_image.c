@@ -10,7 +10,7 @@
  * LVGL 9 C array (RGB565, 240 x 240) and replace the data below.
  */
 
-#include "robot/field_image.h"
+#include "custom/field_image.h"
 
 #include <stdint.h>
 
