@@ -565,24 +565,25 @@ The Makefile builds an application (`IS_LIBRARY:=0`). To build a reusable librar
 
 ## Simulating with vexsim
 
-[vexsim](https://github.com/jiazegao/vexsim) builds this project for a PC, unchanged, and runs it on a simulated robot that slides, lags and reads its sensors late, on the season's field. From this folder:
+[vexsim](https://github.com/jiazegao/vexsim) builds this project, 1239E's six-bar program, for a PC, unchanged, and runs it on a simulated robot that slides, lags and reads its sensors late, on the season's field. From this folder:
 
 ```bash
 vexsim run sim/robot.yaml --program . --field sim/field.yaml --start 62,6.5,0 \
-    --env "FBLIB_AUTON=Left 5 pin AWP" --headless    # one run of a route: each motion against the truth
-vexsim sweep Routes                                 # both routes, 8 runs each
-vexsim sweep "Left: angular gains"                  # the left route with the turning gains varied
+    --env FBLIB_AUTON=L_5P --headless                # one run of a routine: each motion against the truth
+vexsim sweep Routines                               # L_5P and R_5P, 8 runs each
+vexsim sweep "Routines: RCL and MCL"                # what the wall resets and MCL are worth
+vexsim sweep "L_5P: angular gains"                  # L_5P with the turning gains varied
 vexsim bench sim/scenarios/turn_90.yaml --seeds 30  # one turn, 7 sets of gains, 30 trials each
 vexsim sweep "MCL: sensor lag"                      # MCL's constants, ranked by how well it localizes
-vexsim sweep --runs "Replay an MCL log" --follow ~/logs/mcl_log*.1239e   # your robot's logs, replayed
-vexsim route run . "Left 2 pin"                     # a routine run by its name, step by step
+vexsim sweep --runs "Replay a left routine's MCL log" --follow ~/logs/mcl_log*.1239e   # the robot's logs, replayed
+vexsim route run . L_5P                             # a routine run by its name, step by step
 vexsim ui                                           # the same in a browser, with the field drawn
 ```
 
 - **Each motion against the truth:** a run lists every motion with its `MotionExit`, how far the robot really was from the target, and how far FBLib thought it was.
 - **No rebuild to try a value:** gains, exit conditions, MCL's constants and the benchmark motions' parameters are settings of the run (`--env FBLIB_LATERAL_KP=12`).
-- **Routines edited on the field:** the autonomous maker opens a routine of `src/robot/autons.cpp`, each of its statements a step, runs it as you change it, with FBLib's own dry run as its plan, and writes every change into the C++ in place. A new one goes in that file, registered there with `FBLIB_AUTON`.
-- **Nothing on the robot:** [Simulator.cpp](src/FBLib/Simulator.cpp) is the only file that knows about the simulator, and in a robot build its functions do nothing.
+- **Routines edited on the field:** the autonomous maker opens a routine of [src/auton.cpp](src/auton.cpp) by the selector's name, each of its statements a step, runs it as you change it, with FBLib's own dry run as its plan, and writes every change into the C++ in place. Each routine `AutonCollection` lists is registered beside its function with `FBLIB_AUTON` under the same name, which is how vexsim knows it (the selector lists a name once, so the robot's is unchanged), and `// vexsim:` comments on the helpers in [util_funcs.hpp](include/custom/util_funcs.hpp) say how `moveToPoint()`, `moveForward()` and `wait()` move the robot, for the maker to draw them.
+- **Nothing on the robot:** [Simulator.cpp](src/FBLib/Simulator.cpp) is the only file that knows about the simulator, and in a robot build its functions do nothing. The program reaches it through FBLib's functions (`FBLIB::simulator::...`): a benchmark's task first in `autonomous()`, its own settings `tracking`, `localize` and `brake` (the robot's values unless a simulated run gives others), and the pins and bases its routines take or score, for the simulated field.
 
 [sim/README.md](sim/README.md) has the set-up, every setting, and what the first runs showed. How it differs from the tests below: they check the library's logic in milliseconds on an ideal drivetrain that can't slide sideways; vexsim says what the code does on a model of the real robot, over many runs.
 
@@ -619,7 +620,7 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 | [test_autons.cpp](tests/test_autons.cpp) | Routines registered with `FBLIB_AUTON`: listed by the selector after those `registerAuton()` gave it, once, and run by it; `wait()` skipping its pause in a preview, and only in the previewing task |
 | [simulator/test_simulator.cpp](tests/simulator/test_simulator.cpp) | The library as the vexsim simulator builds it (Simulator.cpp with `VEXSIM` defined, against a stand-in that records the calls): the settings it reads told to the simulator with the code's values, settings from the run, the pose and each motion reported, nothing reported by a preview, a benchmark's task run with FBLib's motion, the run's seed, MCL left off, FieldObstacles moving the simulated field's elements by their groups' names |
 
-GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan, and runs the template in the vexsim simulator ([sim/check.py](sim/check.py)). They don't cover the selector and path preview, which need the brain's display (vexsim builds and runs both against a stand-in screen that draws nothing), and the simulation is idealized: passing tests don't replace tuning on the robot.
+GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan, and runs the six-bar program in the vexsim simulator ([sim/check.py](sim/check.py)). They don't cover the selector and path preview, which need the brain's display (vexsim builds and runs both against a stand-in screen that draws nothing), and the simulation is idealized: passing tests don't replace tuning on the robot.
 
 ## Design decisions
 

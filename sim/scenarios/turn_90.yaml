@@ -1,13 +1,13 @@
 # A 90 degree turn on the spot, with FBLib's turning gains varied.
 #   vexsim bench sim/scenarios/turn_90.yaml --seeds 30
 # Each seed puts the robot down a little off its start, with another battery charge. The
-# controllers are this project (the template's robot: sim/robot.yaml), each with its own
+# controllers are this project (the six-bar's robot: sim/robot.yaml), each with its own
 # settings (FBLib/Simulator.hpp lists them), beside vexsim's own turn for reference.
 version: 1
 name: A 90 degree turn
 description: >
   Turn from facing +x to facing +y, on the six-bar robot as the team's logs show it. The
-  template's turning gains are kP 171.9, kD 11.17; the others are tries around them.
+  program's turning gains are kP 171.9, kD 11.17; the others are tries around them.
 robot: ../robot.yaml
 noise: default
 time_limit_s: 4

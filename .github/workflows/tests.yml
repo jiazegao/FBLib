@@ -34,9 +34,10 @@ jobs:
       - name: Build and run the tests
         run: make -C tests -j"$(nproc)" test CXX=${{ matrix.cxx }} SAN=${{ matrix.san }}
 
-  # The template in the vexsim simulator (github.com/jiazegao/vexsim): its routes, the sample
-  # routine of vexsim's autonomous maker run by its name and picked in the selector, a
-  # benchmark. What has to hold is in sim/check.py; sim/README.md has the simulator's use.
+  # 1239E's six-bar program in the vexsim simulator (github.com/jiazegao/vexsim): its routines
+  # over two placements, one run by its name step by step as vexsim's autonomous maker runs it,
+  # every routine the selector lists picked by its name, the settings, a benchmark. What has
+  # to hold is in sim/check.py; sim/README.md has the simulator's use.
   vexsim:
     name: In the vexsim simulator
     runs-on: ubuntu-24.04
@@ -51,5 +52,5 @@ jobs:
           git clone --quiet --depth 1 --branch ui https://github.com/jiazegao/vexsim "$RUNNER_TEMP/vexsim"
           git -C "$RUNNER_TEMP/vexsim" log -1 --format='vexsim %h (%cs)'
           python -m pip install --quiet -e "$RUNNER_TEMP/vexsim"
-      - name: Check the template in it
+      - name: Check the six-bar program in it
         run: python sim/check.py
