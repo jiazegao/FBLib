@@ -311,7 +311,8 @@ public:
 
     /// Disabling obstacles: a sensor whose beam (up to maxSensorRange)
     /// crosses one is ignored for that update, e.g. to keep the sensors off
-    /// the far side of the field. The vectors must outlive the tracking.
+    /// the far side of the field. The vectors must outlive the tracking. The
+    /// vexsim simulator draws them on its field (Simulator.hpp).
     void setObstacles(const std::vector<LineObstacle>* lineObstacles = nullptr,
                       const std::vector<CircleObstacle>* circleObstacles = nullptr);
 
@@ -377,7 +378,8 @@ public:
     /// Whether each sensor's reading was used in the last update
     const std::array<bool, SENSOR_COUNT>& validSensors() const { return mValidSensors; }
 
-    /// Why each sensor's reading was or wasn't used in the last update
+    /// Why each sensor's reading was or wasn't used in the last update. The
+    /// vexsim simulator is told after each update (Simulator.hpp).
     std::array<SensorStatus, SENSOR_COUNT> sensorStatus() const;
 
     Stats stats() const;

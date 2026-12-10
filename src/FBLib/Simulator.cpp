@@ -97,6 +97,36 @@ double vexDegrees(float thetaRad) {
     return std::isfinite(thetaRad) ? static_cast<double>(stdRadToVexDeg(thetaRad)) : std::nan("");
 }
 
+/// The drawing layer of MCL's disabling obstacles (one word, as vexsim's
+/// layers are named)
+constexpr const char* OBSTACLE_LAYER = "mcl_obstacles";
+
+#ifdef VEXSIM_SENSOR_USE
+/// What MCL made of a sensor's reading, in vexsim's word for it; null for a
+/// slot without a sensor
+const char* useWord(MclTracking::SensorStatus status) {
+    switch (status) {
+        case MclTracking::SensorStatus::Used:
+            return "used";
+        case MclTracking::SensorStatus::Disabled:
+            return "disabled";
+        case MclTracking::SensorStatus::OutOfRange:
+            return "out_of_range";
+        case MclTracking::SensorStatus::NearCut:
+            return "near_cut";
+        case MclTracking::SensorStatus::LowConfidence:
+            return "low_confidence";
+        case MclTracking::SensorStatus::Obstacle:
+            return "obstacle";
+        case MclTracking::SensorStatus::WallAngle:
+            return "wall_angle";
+        case MclTracking::SensorStatus::None:
+            break;
+    }
+    return nullptr;
+}
+#endif
+
 }  // namespace
 
 bool active() {
@@ -257,6 +287,47 @@ void setElement(const std::string& name, bool present) {
     vexsim::set_element(name, present);
 }
 
+void reportSensorUse(const std::array<pros::Distance*, MclTracking::SENSOR_COUNT>& sensors,
+                     const std::array<MclTracking::SensorStatus, MclTracking::SENSOR_COUNT>& status) {
+#ifdef VEXSIM_SENSOR_USE
+    std::vector<vexsim::SensorUse> uses;
+    uses.reserve(sensors.size());
+    for (std::size_t i = 0; i < sensors.size(); i++) {
+        const char* word = useWord(status[i]);
+        if (sensors[i] == nullptr || word == nullptr) continue;  // (no sensor in this slot)
+        vexsim::SensorUse& use = uses.emplace_back();
+        use.port = sensors[i]->get_port();
+        use.use = word;
+    }
+    vexsim::sensor_use(uses);  // (vexsim passes on only what changed)
+#else
+    (void)sensors;  // (a vexsim from before it took MCL's use of the sensors)
+    (void)status;
+#endif
+}
+
+void clearSensorUse() {
+#ifdef VEXSIM_SENSOR_USE
+    vexsim::sensor_use({});
+#endif
+}
+
+void drawObstacles(const std::vector<MclTracking::LineObstacle>* lines,
+                   const std::vector<MclTracking::CircleObstacle>* circles) {
+    if (!vexsim::drawing()) return;  // (nobody watches: nothing to work out)
+    vexsim::draw_clear(OBSTACLE_LAYER);
+    if (lines != nullptr) {
+        for (const MclTracking::LineObstacle& line : *lines) {
+            vexsim::draw_line(OBSTACLE_LAYER, line.p1.x, line.p1.y, line.p2.x, line.p2.y, vexsim::Color::red);
+        }
+    }
+    if (circles != nullptr) {
+        for (const MclTracking::CircleObstacle& circle : *circles) {
+            vexsim::draw_circle(OBSTACLE_LAYER, circle.x, circle.y, circle.radius, vexsim::Color::red);
+        }
+    }
+}
+
 bool runRoute() {
 #ifdef VEXSIM_ROUTES
     return vexsim::run_route();
@@ -397,6 +468,13 @@ void motionStarted(std::uint32_t, const MotionGoal&) {}
 void motionEnded(const MotionResult&) {}
 
 void setElement(const std::string&, bool) {}
+
+void reportSensorUse(const std::array<pros::Distance*, MclTracking::SENSOR_COUNT>&,
+                     const std::array<MclTracking::SensorStatus, MclTracking::SENSOR_COUNT>&) {}
+
+void clearSensorUse() {}
+
+void drawObstacles(const std::vector<MclTracking::LineObstacle>*, const std::vector<MclTracking::CircleObstacle>*) {}
 
 bool runRoute() {
     return false;

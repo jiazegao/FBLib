@@ -1,9 +1,11 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include "FBLib/Tracking/MCL_Tracking.hpp"
 #include "FBLib/Util/Util.hpp"
 
 // ============================================================================
@@ -22,6 +24,12 @@
 //     far the robot really was from the target, apart from how far FBLib
 //     thought it was (`vexsim run --headless` lists them, `vexsim sweep`
 //     sums them up over many runs);
+//   - reports after each MCL update which distance sensors' readings it used,
+//     and why it didn't use the others (an obstacle in the beam, out of
+//     range, ...), so vexsim draws those beams fainter and its readout of the
+//     sensors says why;
+//   - draws MCL's disabling obstacles (MclTracking::setObstacles) on vexsim's
+//     field in red, in the drawing layer mcl_obstacles;
 //   - takes settings from the run in place of ChassisConfig's values (gains,
 //     exit conditions, MCL), so a sweep changes them without a rebuild, and
 //     tells vexsim which settings it reads, each with the value the code has
@@ -111,6 +119,30 @@ void motionEnded(const MotionResult& result);
 /// simulated distance sensors see what the real ones would. The simulated
 /// mechanisms pick nothing up themselves.
 void setElement(const std::string& name, bool present);
+
+// ---- Reports to the simulator (MclTracking makes them) ---------------------
+
+/// Which distance sensors' readings MCL's last update used, and why it didn't
+/// use the others: each slot that has a sensor, by the sensor's port, with its
+/// status in vexsim's word for it (used, obstacle, out_of_range,
+/// low_confidence, wall_angle, near_cut, disabled). vexsim draws the beams of
+/// the ones not used fainter, and its readout of the sensors says why.
+/// MclTracking::update() reports each update; vexsim passes on only what
+/// changed. A vexsim from before it took this (its sim.hpp has no
+/// VEXSIM_SENSOR_USE) is told nothing.
+void reportSensorUse(const std::array<pros::Distance*, MclTracking::SENSOR_COUNT>& sensors,
+                     const std::array<MclTracking::SensorStatus, MclTracking::SENSOR_COUNT>& status);
+
+/// MCL stopped (MclTracking::stopTracking()): vexsim's readout of the sensors
+/// no longer says how it uses them
+void clearSensorUse();
+
+/// MCL's disabling obstacles (MclTracking::setObstacles()), drawn on vexsim's
+/// field in red, in place of the last ones, in the drawing layer
+/// mcl_obstacles: none clears it. Where nobody watches (a sweep's trials, a
+/// benchmark), nothing is drawn.
+void drawObstacles(const std::vector<MclTracking::LineObstacle>* lines,
+                   const std::vector<MclTracking::CircleObstacle>* circles);
 
 // ---- vexsim's autonomous maker ----------------------------------------------
 
