@@ -51,7 +51,8 @@ class Chassis;
 //     element of that name (simulator::setElement), which leaves or returns
 //     with it. Nothing on the robot.
 // Exclusion zones (setExclusions) reach both too: each ignores a sensor whose
-// beam crosses one.
+// beam crosses one. The vexsim simulator draws them on its field, in red
+// (MclTracking::setObstacles). Nothing on the robot.
 //
 // MCL can afford a wrong guess about what a sensor sees: a reading its map
 // can't explain only costs each particle a bounded factor. RCL can't: it takes
