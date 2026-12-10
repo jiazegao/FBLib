@@ -359,6 +359,9 @@ void MclTracking::stopTracking() {
         }
         delete mTask;
         mTask = nullptr;
+        // The vexsim simulator's readout of the sensors no longer says how
+        // MCL uses them (nothing on the robot)
+        simulator::clearSensorUse();
     }
 }
 
@@ -819,6 +822,9 @@ Pose MclTracking::update() {
 
     predictUnlocked(dtMs);
     updateWeightsUnlocked(dtMs);
+    // Which readings this update used, and why not the others, for the vexsim
+    // simulator to show (nothing on the robot)
+    simulator::reportSensorUse(mDistanceSensors, mSensorStatus);
 
     float nEff = 0.0f;
     mLastSyncProp = 0.0f;
@@ -1065,6 +1071,9 @@ void MclTracking::setObstacles(const std::vector<LineObstacle>* lineObstacles,
     std::lock_guard<pros::Mutex> lock(mMutex);
     mLineObstacles = lineObstacles;
     mCircleObstacles = circleObstacles;
+    // Drawn on the vexsim simulator's field, in place of the last ones
+    // (nothing on the robot)
+    simulator::drawObstacles(lineObstacles, circleObstacles);
 }
 
 void MclTracking::setDrift(float verticalDrift, float horizontalDrift) {
