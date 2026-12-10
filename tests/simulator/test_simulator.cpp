@@ -1,8 +1,9 @@
 // FBLib in the vexsim simulator (FBLib/Simulator.hpp), built as vexsim builds
 // it (-DVEXSIM) against a stand-in for vexsim's header that keeps the calls:
 // a run's settings, the pose and each motion reported, the benchmark's task
-// run with FBLib's motion for it. The rest of the tests build the library as
-// the robot has it, where all of this does nothing.
+// run with FBLib's motion for it, MCL's use of its sensors and its obstacles
+// drawn. The rest of the tests build the library as the robot has it, where
+// all of this does nothing.
 
 #include <cmath>
 #include <cstdlib>
@@ -29,6 +30,14 @@ struct Setting {
 
 vexsim::test::Calls& calls() {
     return vexsim::test::calls();
+}
+
+/// A report of MCL's use of the sensors, as {port, word}
+using Uses = std::vector<std::pair<int, std::string>>;
+Uses uses(const std::vector<vexsim::SensorUse>& report) {
+    Uses made;
+    for (const vexsim::SensorUse& sensor : report) made.emplace_back(sensor.port, sensor.use);
+    return made;
 }
 
 }  // namespace
@@ -398,4 +407,86 @@ TEST(Simulator_ARunsRouteRunsWhereTheCodeAsks) {
     CHECK_EQ(calls().routeRuns, 1);
     vexsim::test::forget();
     CHECK(!simulator::runRoute());
+}
+
+// MCL's use of each distance sensor, as vexsim takes it: each slot that has a
+// sensor, by the sensor's port, with vexsim's word for its status
+TEST(Simulator_MclsUseOfEachSensorIsInVexsimsWords) {
+    using Status = MclTracking::SensorStatus;
+    pros::Distance a(3), b(7), c(12), d(21), e(1), f(2), g(4);
+    vexsim::test::forget();
+    simulator::reportSensorUse({&a, nullptr, &b, &c, &d, &e, &f, &g},
+                               {Status::Used, Status::None, Status::Disabled, Status::OutOfRange, Status::NearCut,
+                                Status::LowConfidence, Status::Obstacle, Status::WallAngle});
+    simulator::clearSensorUse();
+    std::lock_guard<std::mutex> lock(calls().mutex);
+    REQUIRE(calls().sensorUse.size() == 2);
+    CHECK(uses(calls().sensorUse[0]) == (Uses{{3, "used"}, {7, "disabled"}, {12, "out_of_range"}, {21, "near_cut"},
+                                              {1, "low_confidence"}, {2, "obstacle"}, {4, "wall_angle"}}));
+    CHECK(calls().sensorUse[1].empty());  // (cleared)
+}
+
+// Each MCL update tells vexsim which readings it used, and why not the others;
+// stopping the tracking clears what it said
+TEST(Simulator_MclReportsWhichReadingsEachUpdateUsed) {
+    RobotOptions o = fbtest::withDistanceSensors();  // ports 13-17
+    o.start = {40.0f, 0.0f, 0.0f};                   // facing the east wall, 110" from the west one
+    TestRobot r(o);
+    MclTracking& mcl = r.chassis.mcl();
+    static const std::vector<MclTracking::LineObstacle> acrossFrontLeft = {{{60.0f, 3.0f}, {60.0f, 9.0f}}};
+    mcl.setObstacles(&acrossFrontLeft);
+    mcl.disableSensor(fbtest::LEFT);
+    mcl.setPose(r.chassis.getPose());
+    vexsim::test::forget();
+    mcl.update();
+    const Uses expected = {{13, "obstacle"}, {14, "used"}, {15, "disabled"}, {16, "out_of_range"}, {17, "used"}};
+    {
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        REQUIRE(calls().sensorUse.size() == 1);
+        CHECK(uses(calls().sensorUse[0]) == expected);
+    }
+
+    // The tracking task's updates report as well, and stopping it clears the report
+    mcl.startTracking();
+    pros::delay(200);
+    mcl.stopTracking();
+    std::lock_guard<std::mutex> lock(calls().mutex);
+    const auto& reports = calls().sensorUse;
+    REQUIRE(reports.size() >= 4);
+    CHECK(uses(reports[reports.size() - 2]) == expected);
+    CHECK(reports.back().empty());
+}
+
+// MCL's disabling obstacles are drawn on vexsim's field in red, in a layer of
+// their own: each set in place of the last, and none clears it
+TEST(Simulator_MclsObstaclesAreDrawnOnTheField) {
+    TestRobot r;
+    MclTracking& mcl = r.chassis.mcl();
+    static const std::vector<MclTracking::LineObstacle> lines = {{{-72.0f, 72.0f}, {30.0f, -30.0f}},
+                                                                 {{30.0f, 30.0f}, {30.0f, 72.0f}}};
+    static const std::vector<MclTracking::CircleObstacle> circles = {{-23.5f, 47.0f, 4.5f}};
+    const auto drawn = [] {
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        std::vector<std::string> made;
+        made.swap(calls().drawn);
+        return made;
+    };
+    vexsim::test::forget();
+    mcl.setObstacles(&lines, &circles);
+    CHECK(drawn() == (std::vector<std::string>{"clear mcl_obstacles", "line mcl_obstacles -72 72 30 -30 red",
+                                               "line mcl_obstacles 30 30 30 72 red",
+                                               "circle mcl_obstacles -23.5 47 4.5 red"}));
+    mcl.setObstacles(nullptr, &circles);
+    CHECK(drawn() == (std::vector<std::string>{"clear mcl_obstacles", "circle mcl_obstacles -23.5 47 4.5 red"}));
+    mcl.setObstacles();
+    CHECK(drawn() == std::vector<std::string>{"clear mcl_obstacles"});
+
+    // Where nobody watches (a sweep's trials, a benchmark), nothing is drawn
+    {
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        calls().drawing = false;
+    }
+    mcl.setObstacles(&lines, &circles);
+    CHECK(drawn().empty());
+    vexsim::test::forget();  // (drawings shown again)
 }

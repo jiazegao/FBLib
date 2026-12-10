@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -14,8 +15,9 @@
 #include <utility>
 #include <vector>
 
-#define VEXSIM_ROUTES 1    // (as vexsim's own header says it runs routes,
-#define VEXSIM_SETTINGS 1  // and takes what a program says of its settings)
+#define VEXSIM_ROUTES 1      // (as vexsim's own header says it runs routes,
+#define VEXSIM_SETTINGS 1    // takes what a program says of its settings,
+#define VEXSIM_SENSOR_USE 1  // and shows which distance sensors' readings MCL used)
 
 namespace vexsim {
 
@@ -43,6 +45,13 @@ struct MotionTarget {
 };
 
 enum class MotionEnd { settled, passed, gave_up };
+
+struct SensorUse {
+    int port;         // the distance sensor's smart port, 1-21
+    std::string use;  // "used", or in one word why its reading wasn't
+};
+
+enum class Color { violet, blue, orange, aqua, yellow, magenta, green, red, ink, muted };
 
 namespace test {
 
@@ -73,6 +82,9 @@ struct Calls {
     std::vector<Said> settings;  // (kept for the whole run: each is said once, as the program starts)
     void (*route)() = nullptr;  // the route the run has, if a test gives it one
     int routeRuns = 0;
+    std::vector<std::vector<SensorUse>> sensorUse;  // each report of MCL's use of the sensors
+    bool drawing = true;             // whether the run shows drawings (a test may say it doesn't)
+    std::vector<std::string> drawn;  // each drawing command, as vexsim's protocol has it
 };
 
 inline Calls& calls() {
@@ -89,6 +101,9 @@ inline void forget() {
     made.elements.clear();
     made.route = nullptr;
     made.routeRuns = 0;
+    made.sensorUse.clear();
+    made.drawing = true;
+    made.drawn.clear();
 }
 
 }  // namespace test
@@ -124,6 +139,53 @@ inline void motion_ended(int id, const std::string& result, MotionEnd end = Moti
     test::Calls& made = test::calls();
     std::lock_guard<std::mutex> lock(made.mutex);
     made.ended.push_back({id, result, end});
+}
+
+/// Which distance sensors' readings MCL used, by port; an empty list clears the report
+inline void sensor_use(const std::vector<SensorUse>& sensors) {
+    test::Calls& made = test::calls();
+    std::lock_guard<std::mutex> lock(made.mutex);
+    made.sensorUse.push_back(sensors);
+}
+
+/// Whether the run shows what the code draws
+inline bool drawing() {
+    test::Calls& made = test::calls();
+    std::lock_guard<std::mutex> lock(made.mutex);
+    return made.drawing;
+}
+
+namespace test {
+/// A drawing command as vexsim's header words it: "<shape> <layer> <numbers...> <color>"
+inline void draw(const std::string& command) {
+    Calls& made = calls();
+    std::lock_guard<std::mutex> lock(made.mutex);
+    if (made.drawing) made.drawn.push_back(command);
+}
+inline void draw(const char* shape, const std::string& layer, std::initializer_list<double> numbers, Color color) {
+    static const char* const colors[] = {"violet", "blue",  "orange", "aqua", "yellow",
+                                         "magenta", "green", "red",    "ink",  "muted"};
+    std::string command = std::string(shape) + " " + layer;
+    char number[32];
+    for (const double n : numbers) {
+        std::snprintf(number, sizeof number, " %.6g", n);
+        command += number;
+    }
+    draw(command + " " + colors[static_cast<int>(color)]);
+}
+}  // namespace test
+
+/// Empty a drawing layer, to draw it afresh
+inline void draw_clear(const std::string& layer) {
+    test::draw("clear " + layer);
+}
+
+inline void draw_line(const std::string& layer, double x1, double y1, double x2, double y2, Color color = Color::violet) {
+    test::draw("line", layer, {x1, y1, x2, y2}, color);
+}
+
+inline void draw_circle(const std::string& layer, double x, double y, double radius, Color color = Color::violet) {
+    test::draw("circle", layer, {x, y, radius}, color);
 }
 
 struct SettingInfo {
