@@ -16,3 +16,9 @@ temp.errors
 *.ini
 .d/
 tests/build/
+
+# vexsim: what it keeps of its runs (the saved runs and sweeps are kept)
+.vexsim/*
+!.vexsim/launch.yaml
+!.vexsim/sweeps.yaml
+bench_*/

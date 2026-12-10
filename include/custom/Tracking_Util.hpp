@@ -1,23 +1,27 @@
 #ifndef TRACKING_UTIL_HPP
 #define TRACKING_UTIL_HPP
 
-#include <chrono>
+#include <cstdint>
 #include <math.h>
+
+#include "pros/rtos.hpp"
 
 // FBLib port: the angle conversions and constants that used to be here (vexToStd, stdToVex, botToTrig,
 // degToRad, mmToInch, INV_PI, FIELD_HALF_LENGTH, ...) are FBLib's now: FBLIB::vexToStdRad(),
 // FBLIB::stdRadToVexDeg(), FBLIB::botHeadingToTrig(), FBLIB::degToRad(), FBLIB::MM_TO_INCH,
 // FBLIB::Field::FIELD_HALF_WALL. Only the Timer is left, for the MCL log and benchmark.
 
-// Timer
+// Timer, on the brain's clock (pros::micros()), which is the simulated one in the vexsim simulator.
+// (It read std::chrono's clock, which agrees with the brain's on the robot and is the computer's
+// wall clock in a simulation.)
 enum class TimeUnit { SECOND, MILLISECOND };
 
 class Timer {
     public:
-        Timer(float timeoutMs_ = 0) : timeoutMs(timeoutMs_), startTime(std::chrono::high_resolution_clock::now()) {};
+        Timer(float timeoutMs_ = 0) : timeoutMs(timeoutMs_), startTime(pros::micros()) {};
 
         void reset() {
-            startTime = std::chrono::high_resolution_clock::now();
+            startTime = pros::micros();
         };
 
         void hardReset(float newTimeoutMs) {
@@ -41,11 +45,10 @@ class Timer {
         };
 
         float timeoutMs;
-        std::chrono::high_resolution_clock::time_point startTime;
+        std::uint64_t startTime;  // microseconds
 
         float elapsedMs() const {
-            auto dt = std::chrono::high_resolution_clock::now() - startTime;
-            return std::chrono::duration<float, std::milli>(dt).count();
+            return (pros::micros() - startTime) * 0.001f;
         };
 };
 

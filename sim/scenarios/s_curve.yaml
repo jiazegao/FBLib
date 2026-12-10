@@ -1,0 +1,33 @@
+# An S-shaped path (moveRAMSETE) with a shove halfway, its top speed and gain varied.
+#   vexsim bench sim/scenarios/s_curve.yaml --seeds 30
+version: 1
+name: An S-curve, shoved halfway
+description: >
+  Follow an S through four waypoints on the six-bar robot as the team's logs show it; 1.2 s
+  in, another robot shoves ours sideways for 0.3 s. This robot has no sideways tracking
+  wheel, so its odometry can't see the shove, nor a slide in a fast bend. FBLib's RAMSETE
+  slows for a bend as far as max_accel says (half of it sideways: speed squared times
+  curvature); max_speed is how fast it may go at all (127 is flat out).
+robot: ../robot.yaml
+start: {x: -40, y: -20, heading: 0}
+noise: default
+time_limit_s: 10
+task:
+  type: follow
+  waypoints: [[-40, -20], [-10, -20], [10, 10], [40, 10]]
+  tolerance_in: 2.0
+disturbances:
+  - {type: push, at_s: 1.2, duration_s: 0.3, force_n: [0, 25]}
+randomize:
+  start_xy_in: 0.5
+  start_heading_deg: 1.0
+  battery_soc: [0.6, 1.0]
+localizers: [tracking wheels + IMU]
+controllers:
+  - {name: vexsim's pure pursuit (Python), kind: pure_pursuit}
+  - {name: FBLib as it is, kind: pros, project: ../..}
+  - {name: FBLib speed 90, kind: pros, project: ../.., options: {max_speed: 90}}
+  - {name: FBLib speed 90 b_bar 4, kind: pros, project: ../.., options: {max_speed: 90, b_bar: 4}}
+  - {name: FBLib speed 70, kind: pros, project: ../.., options: {max_speed: 70}}
+  - {name: FBLib speed 70 b_bar 4, kind: pros, project: ../.., options: {max_speed: 70, b_bar: 4}}
+  - {name: FBLib speed 50, kind: pros, project: ../.., options: {max_speed: 50}}

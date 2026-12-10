@@ -84,6 +84,32 @@ TEST(Rcl_IgnoresReadingsWithAnObstacleInTheWay) {
     CHECK(r.chassis.resetFromSensor(FRONT_R).first == CoordType::X);
 }
 
+// The field's elements (set by FieldObstacles, or here directly): a reading
+// whose beam passes within the margin of one is skipped while its group is
+// present and its sensor sees it
+TEST(Rcl_FieldBlockersFollowTheirGroupsAndSensors) {
+    TestRobot r(at({40.0f, 0.0f, 0.0f}));
+    RclTracking& rcl = r.chassis.rcl();
+    const float beamY = 5.694f;  // the front-left sensor's beam
+    rcl.setFieldBlockers({{60.0f, beamY + 1.2f, 0.0f, 0.0f, 0.5f, 5, 0xFF}}, 1.0f);  // a post 0.7" + 1" off it
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::INVALID);
+    rcl.setFieldGroup(5, false);
+    CHECK(!rcl.fieldGroupPresent(5));
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::X);
+    rcl.setFieldGroup(5, true);
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::INVALID);
+    // Only the sensors that see it: not FRONT_L (slot 0)
+    rcl.setFieldBlockers({{60.0f, beamY + 1.2f, 0.0f, 0.0f, 0.5f, 5, 0xFE}}, 1.0f);
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::X);
+    // A margin it keeps clear of: 0.7" is room enough with none
+    rcl.setFieldBlockers({{60.0f, beamY + 1.2f, 0.0f, 0.0f, 0.5f, 5, 0xFF}}, 0.0f);
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::X);
+    // clearObstacles() leaves the field's elements alone
+    rcl.setFieldBlockers({{55.0f, beamY - 1.0f, 65.0f, beamY + 1.0f, -1.0f, -1, 0xFF}}, 0.0f);  // across the beam
+    rcl.clearObstacles();
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::INVALID);
+}
+
 // In the south-east corner, facing east: the front sensors give X, the right
 // one Y.
 TEST(Rcl_FixesOnlyWithinMaxDeltaAndBeyondMinDelta) {

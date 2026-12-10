@@ -1,0 +1,76 @@
+# Run configurations for `vexsim ui`: pick one in the run bar to fill it in.
+# Each takes what `vexsim run` does; paths are relative to the folder vexsim ui opened.
+# The app rewrites this file when you save from it (comments here aren't kept).
+#
+# The routines run as the selector runs them: FBLIB_AUTON names one of AutonCollection's
+# (L_5P, L_5P_E, L_5P_A, L_4P, L_4P_E, R_5P, ...), and FBLib runs it as if an alliance color had
+# been picked. The robot starts where the team puts it, a few inches nearer the wall than the
+# routines' setPose (RCL's front reset finds it at x ~ 62 in the team's logs).
+version: 1
+configurations:
+  - name: L_5P
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    start: [62, 6.5, 0]
+    env: {FBLIB_AUTON: L_5P}
+
+  - name: R_5P
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    start: [6.5, 62, 90]
+    env: {FBLIB_AUTON: R_5P}
+
+  - name: L_4P_E
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    start: [62, 6.5, 0]
+    env: {FBLIB_AUTON: L_4P_E}
+
+  # skills() by its name, in the skills period: with the selector's Match/Skills button off, so
+  # the lift's heights are the match's, as on this robot file (motor 19 alone)
+  - name: Skills
+    robot: sim/robot.yaml
+    program: .
+    routine: skills
+    field: sim/field.yaml
+    mode: skills
+    start: [62, 6.5, 0]
+
+  - name: Driver control
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    mode: driver
+    start: [62, 6.5, 0]
+
+  # A real robot's MCL log, replayed through this code (vexsim run --follow LOG, vexsim sweep
+  # --follow LOGS, or pick a log in the app): a virtual driver drives the simulated robot along
+  # the logged path with the sticks, and MCL starts where the log does (the setting `localize`).
+  - name: Replay an MCL log
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    mode: driver
+    follow: {curve: [15, 20, 1.05]}
+    env: {FBLIB_LOCALIZE: 'on'}
+
+  # The same for a log of a left or right routine: that side's exclusion lines (the beams MCL
+  # ignores), as the routine sets them, and the drive holding as it does in autonomous
+  - name: Replay a left routine's MCL log
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    mode: driver
+    follow: {curve: [15, 20, 1.05]}
+    env: {FBLIB_LOCALIZE: left, FBLIB_BRAKE: hold}
+
+  - name: Replay a right routine's MCL log
+    robot: sim/robot.yaml
+    program: .
+    field: sim/field.yaml
+    mode: driver
+    follow: {curve: [15, 20, 1.05]}
+    env: {FBLIB_LOCALIZE: right, FBLIB_BRAKE: hold}

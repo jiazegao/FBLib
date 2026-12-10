@@ -6,6 +6,7 @@
 #include <memory>
 #include <numbers>
 #include <queue>
+#include <string>
 
 #include "pros/misc.h"
 #include "pros/motors.h"
@@ -81,6 +82,18 @@ public:
 
     FBLIB::MotionOutput update(const Pose& pose, float dt, const FBLIB::MotionContext& ctx) override {
         return mMotion->update(pose, dt, ctx);
+    }
+
+    // What it aims for, for the motion reports (the vexsim simulator's, and FBLib's logs): the
+    // motion it chose once started (moveDistance's end along the heading, or moveToPoint's
+    // point), else the point
+    FBLIB::MotionGoal goal() const override {
+        if (mMotion) return mMotion->goal();
+        FBLIB::MotionGoal goal;
+        goal.name = "moveToPoint";
+        goal.x = mX;
+        goal.y = mY;
+        return goal;
     }
 
 private:
@@ -290,6 +303,11 @@ void startMcl(float x, float y, float vexTheta, bool resetFront, bool resetLeft,
     if (chassis.isDryRun()) return;  // a selector preview only simulates the route
     if (!distanceSensorsEnabled) return;  // no distance sensors: odom only
 
+    // In the vexsim simulator a run can leave out the wall resets or MCL (the setting `tracking`), to
+    // see what each is worth; on the robot both run
+    const std::string tracking = trackingMode();
+    if (tracking.find("rcl") == std::string::npos) resetFront = resetLeft = resetBack = resetRight = false;
+
     // Perform RCL Resets
     if (resetFront) chassis.resetFromSensor(FRONT);
     if (resetLeft) chassis.resetFromSensor(LEFT);
@@ -300,7 +318,7 @@ void startMcl(float x, float y, float vexTheta, bool resetFront, bool resetLeft,
 	chassis.mcl().setPose(chassis.getPose());
 
     // Start MCL Tracking
-    chassis.mcl().startTracking();
+    if (tracking.find("mcl") != std::string::npos) chassis.mcl().startTracking();
 }
 
 void initLocalization() {
@@ -319,10 +337,24 @@ void setMclObstacles(std::vector<Line_>* newLineObstaclesPtr, std::vector<Circle
 void setPinAndCupDisability(int index, bool disabled) {
     if (chassis.isDryRun()) return;
     chassis.mcl().setFieldGroup(PIN_GROUP + index, !disabled);
+    // In the vexsim simulator the field's pin or cup leaves with the robot, as MCL's map says (the
+    // simulated mechanisms pick nothing up); nothing on the robot
+    FBLIB::simulator::setElement("pin or cup " + std::to_string(index), !disabled);
 }
 void setAllianceBaseScored(int index, bool scored) {
     if (chassis.isDryRun()) return;
     chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
+    FBLIB::simulator::setElement("scored alliance base " + std::to_string(index), scored);  // (as above)
+}
+
+std::string trackingMode() {
+    return FBLIB::simulator::choice("tracking", {"rcl+mcl", "rcl", "mcl", "odom"}, "rcl+mcl");
+}
+std::string replayLocalization() {
+    return FBLIB::simulator::choice("localize", {"off", "on", "left", "right"}, "off");
+}
+std::string driverBrakeMode() {
+    return FBLIB::simulator::choice("brake", {"coast", "hold", "brake"}, "coast");
 }
 void stopMclSyncing() {
     if (chassis.isDryRun()) return;

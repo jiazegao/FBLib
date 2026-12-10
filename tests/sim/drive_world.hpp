@@ -111,6 +111,7 @@ struct DriveSpec {
 /// A round object the distance sensors see (inches)
 struct Disc {
     double x, y, r;
+    int group{-1};  // a field element's group (setFieldGroup); -1: always there
 };
 
 class DriveWorld {
@@ -136,6 +137,10 @@ public:
     /// the best description of the real field there is: high sensors see its
     /// high and universal elements, low sensors its low and universal ones.
     void setField(const FBLIB::MclTracking::FieldMap& map);
+    /// Put a group of the field map's elements on the field or take it off,
+    /// as MclTracking::setFieldGroup() says the real field changed. All are
+    /// on it at first.
+    void setFieldGroup(int group, bool present);
     /// Other objects every sensor sees, e.g. a robot in the way
     void setObjects(const std::vector<Disc>& objects);
 
@@ -145,7 +150,9 @@ public:
 private:
     struct Segment {
         double x1, y1, x2, y2;
+        int group{-1};
     };
+    bool present(int group) const;
 
     void step(double dt);
     void keepInsideWalls(double dt);
@@ -170,6 +177,7 @@ private:
     double mSinceDistanceMs{0.0};
     std::vector<Segment> mHighSegments, mLowSegments, mSegments;  // high only, low only, every height
     std::vector<Disc> mHighDiscs, mLowDiscs, mDiscs;
+    std::uint64_t mAbsentGroups{0};  // field groups taken off the field
     std::vector<Disc> mObjects;
     struct PastPose {
         double t, x, y, theta;

@@ -97,6 +97,7 @@ class TurnToHeadingMotion : public Motion {
 public:
     TurnToHeadingMotion(float targetHeadingRad, const TurntoHeadingParams& params);
     MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) override;
+    MotionGoal goal() const override;
 
 private:
     float mTarget;
@@ -109,6 +110,7 @@ class TurnToPointMotion : public Motion {
 public:
     TurnToPointMotion(float x, float y, const TurnToPointParams& params);
     MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) override;
+    MotionGoal goal() const override;
 
 private:
     float mTargetX;
@@ -122,6 +124,7 @@ class SwingMotion : public Motion {
 public:
     SwingMotion(float targetHeadingRad, SwingSide side, const SwingParams& params);
     MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) override;
+    MotionGoal goal() const override;
 
 private:
     float mTarget;

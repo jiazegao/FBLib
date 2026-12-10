@@ -1,0 +1,85 @@
+# The 2026-27 field as this robot's distance sensors see it, as the vexsim simulator models it
+# (https://github.com/jiazegao/vexsim).
+# Copied from vexsim's examples/fields/1239e_six_bar_as_logged.yaml (its commit 1d14dbd). The
+# notes below are that file's, and the "PLAN.md", "docs/" and other files they name are
+# vexsim's. Copy it again when vexsim's model of this field changes. sim/README.md says how
+# it is used.
+#
+# The six-bar's field (1239e_six_bar.yaml) as team 1239E's distance sensors see it (PLAN.md
+# section 21, phase 25.6), for the robot as logged (examples/robots/1239e_six_bar_as_logged.yaml).
+# Everything of 1239e_six_bar.yaml's is here, and a test keeps it so; on top:
+# - The eight wall stacks MCL's map has (a face 2.8 in off the wall, 11 in wide, at +/-23.5 on
+#   each wall). On the review's bench (the packet, 5.2), square to the wall: at 12 in a stack's
+#   cups read 3.0-3.2 in in front of the wall, and at 24 in they are lost and the wall reads,
+#   unless the middle cup holds a pin, which reads 2.6 in in front of it. So each stack is its
+#   cups' face, 3.1 in deep, which distance sensors see within 18 in (assumed: between 12 and
+#   24), and a pin in its middle cup, 2.6 in deep and 1 in wide, seen from anywhere (every
+#   stack is assumed to hold one).
+# - The pins and cups leave the field when the code says they're picked up
+#   (setPinAndCupDisability, changes: true), and each alliance base, once the code scores it
+#   (setAllianceBaseScored), has the pins stacked on it, a post 1.5 in across seen from
+#   anywhere, named by MCL's index (alliance_bases: 0 leftmost, 1 downmost, 2 rightmost,
+#   3 upmost). The mapped 5 in box would read 2.5 in short of it: the logs read the scored
+#   bases 2.45-3.0 in past the box.
+# - 25.7: each element's reflectivity, against a wall's, from the median object sizes the logs
+#   have for it (the packet, 4.8: walls 89, stacks 58, loaders 49, pins and cups 37, alliance
+#   bases 20); the neutral bases and the center weren't measured, and stay a wall's.
+#
+version: 1
+name: 2026-27 field (1239E six-bar), as the sensors see it
+size_in: [140.4, 140.4]         # FIELD_HALF_LENGTH = 70.2: their field, measured
+elements:
+  # Match loaders against the side walls, 4 x 4 in (MCL's match_loaders)
+  - {type: obstacle, name: match loader 1, shape: rect, pos_in: [ 68.35,  58.75], size_in: [3.7, 4], color: "#6b6b6b", reflectivity: 0.55}
+  - {type: obstacle, name: match loader 2, shape: rect, pos_in: [-68.35,  58.75], size_in: [3.7, 4], color: "#6b6b6b", reflectivity: 0.55}
+  - {type: obstacle, name: match loader 3, shape: rect, pos_in: [-68.35, -58.75], size_in: [3.7, 4], color: "#6b6b6b", reflectivity: 0.55}
+  - {type: obstacle, name: match loader 4, shape: rect, pos_in: [ 68.35, -58.75], size_in: [3.7, 4], color: "#6b6b6b", reflectivity: 0.55}
+  # Center: a pole every sensor sees (high_center_base), on a square base (low_center_base)
+  - {type: obstacle, name: center base, shape: rect, pos_in: [0, 0], size_in: [5.611, 5.611], height_in: 5, solid: false, color: "#9a9a9a"}
+  - {type: obstacle, name: center pole, shape: circle, pos_in: [0, 0], diameter_in: 3.187, color: "#6b6b6b"}
+  # Neutral bases, 5 x 5 in (neutral_bases)
+  - {type: obstacle, name: neutral base 1, shape: rect, pos_in: [-47, 23.5], size_in: [5, 5], height_in: 5.8, solid: false, color: "#9a9a9a"}
+  - {type: obstacle, name: neutral base 2, shape: rect, pos_in: [-23.5, 47], size_in: [5, 5], height_in: 5.8, solid: false, color: "#9a9a9a"}
+  - {type: obstacle, name: neutral base 3, shape: rect, pos_in: [47, -23.5], size_in: [5, 5], height_in: 5.8, solid: false, color: "#9a9a9a"}
+  - {type: obstacle, name: neutral base 4, shape: rect, pos_in: [23.5, -47], size_in: [5, 5], height_in: 5.8, solid: false, color: "#9a9a9a"}
+  # Alliance bases, 5 x 5 in (alliance_bases)
+  - {type: obstacle, name: alliance base 1, shape: rect, pos_in: [23.5, 47], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4", reflectivity: 0.22}
+  - {type: obstacle, name: alliance base 2, shape: rect, pos_in: [47, 23.5], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4", reflectivity: 0.22}
+  - {type: obstacle, name: alliance base 3, shape: rect, pos_in: [-23.5, -47], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4", reflectivity: 0.22}
+  - {type: obstacle, name: alliance base 4, shape: rect, pos_in: [-47, -23.5], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4", reflectivity: 0.22}
+  # Pins and cups (pins_and_cups), in the map's order: setPinAndCupVisibility(i, ...)
+  # names the i-th here
+  - {type: obstacle, name: pin or cup 0,  pos_in: [-47.5,  47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 1,  pos_in: [-23.5,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 2,  pos_in: [ 47.5,  47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 3,  pos_in: [ 23.5,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 4,  pos_in: [-47.5, -47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 5,  pos_in: [-23.5, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 6,  pos_in: [ 47.5, -47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 7,  pos_in: [ 23.5, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 8,  pos_in: [  0.0,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 9,  pos_in: [  0.0, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 10, pos_in: [ 23.5,   0.0], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 11, pos_in: [-23.5,   0.0], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
+  # Wall stacks (phase 25.6): each stack's cups (seen within 18 in) and the pin in its middle cup
+  - {type: obstacle, name: top wall stack at -23.5 cups, shape: rect, pos_in: [-23.5, 68.65], size_in: [11, 3.1], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
+  - {type: obstacle, name: top wall stack at -23.5 pin, shape: rect, pos_in: [-23.5, 68.9], size_in: [1, 2.6], solid: false, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: top wall stack at +23.5 cups, shape: rect, pos_in: [23.5, 68.65], size_in: [11, 3.1], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
+  - {type: obstacle, name: top wall stack at +23.5 pin, shape: rect, pos_in: [23.5, 68.9], size_in: [1, 2.6], solid: false, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: bottom wall stack at -23.5 cups, shape: rect, pos_in: [-23.5, -68.65], size_in: [11, 3.1], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
+  - {type: obstacle, name: bottom wall stack at -23.5 pin, shape: rect, pos_in: [-23.5, -68.9], size_in: [1, 2.6], solid: false, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: bottom wall stack at +23.5 cups, shape: rect, pos_in: [23.5, -68.65], size_in: [11, 3.1], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
+  - {type: obstacle, name: bottom wall stack at +23.5 pin, shape: rect, pos_in: [23.5, -68.9], size_in: [1, 2.6], solid: false, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: right wall stack at -23.5 cups, shape: rect, pos_in: [68.65, -23.5], size_in: [3.1, 11], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
+  - {type: obstacle, name: right wall stack at -23.5 pin, shape: rect, pos_in: [68.9, -23.5], size_in: [2.6, 1], solid: false, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: right wall stack at +23.5 cups, shape: rect, pos_in: [68.65, 23.5], size_in: [3.1, 11], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
+  - {type: obstacle, name: right wall stack at +23.5 pin, shape: rect, pos_in: [68.9, 23.5], size_in: [2.6, 1], solid: false, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: left wall stack at -23.5 cups, shape: rect, pos_in: [-68.65, -23.5], size_in: [3.1, 11], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
+  - {type: obstacle, name: left wall stack at -23.5 pin, shape: rect, pos_in: [-68.9, -23.5], size_in: [2.6, 1], solid: false, color: "#d4a017", reflectivity: 0.42}
+  - {type: obstacle, name: left wall stack at +23.5 cups, shape: rect, pos_in: [-68.65, 23.5], size_in: [3.1, 11], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
+  - {type: obstacle, name: left wall stack at +23.5 pin, shape: rect, pos_in: [-68.9, 23.5], size_in: [2.6, 1], solid: false, color: "#d4a017", reflectivity: 0.42}
+  # Scored alliance bases (phase 25.6): the pins stacked on a base once the code scores it, by MCL's index
+  - {type: obstacle, name: scored alliance base 0, shape: circle, pos_in: [-47, -23.5], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6", reflectivity: 0.22}
+  - {type: obstacle, name: scored alliance base 1, shape: circle, pos_in: [-23.5, -47], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6", reflectivity: 0.22}
+  - {type: obstacle, name: scored alliance base 2, shape: circle, pos_in: [47, 23.5], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6", reflectivity: 0.22}
+  - {type: obstacle, name: scored alliance base 3, shape: circle, pos_in: [23.5, 47], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6", reflectivity: 0.22}

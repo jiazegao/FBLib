@@ -56,6 +56,7 @@ struct TaskCtl {
 
 struct MutexCtl {
     TaskCtl* owner{nullptr};
+    int depth{0};  // RecursiveMutex: takes not yet given back
     std::deque<TaskCtl*> waiters;
 };
 
@@ -342,5 +343,53 @@ void Mutex::lock() { take(TIMEOUT_MAX); }
 void Mutex::unlock() { give(); }
 
 bool Mutex::try_lock() { return take(0); }
+
+RecursiveMutex::RecursiveMutex() : mCtl(new MutexCtl) {}
+
+RecursiveMutex::~RecursiveMutex() { delete static_cast<MutexCtl*>(mCtl); }
+
+bool RecursiveMutex::take() { return take(TIMEOUT_MAX); }
+
+bool RecursiveMutex::take(std::uint32_t timeout) {
+    auto* mx = static_cast<MutexCtl*>(mCtl);
+    Lock lk(fakepros::K().m);
+    TaskCtl* me = fakepros::current(lk);
+    if (mx->owner == me) {
+        mx->depth++;
+        return true;
+    }
+    const std::uint64_t deadline = fakepros::deadlineFor(timeout);
+    while (mx->owner != nullptr) {
+        if (fakepros::K().nowUs >= deadline) return false;
+        mx->waiters.push_back(me);
+        fakepros::block(lk, me, State::WaitMutex, deadline);
+        auto& w = mx->waiters;
+        w.erase(std::remove(w.begin(), w.end(), me), w.end());
+    }
+    mx->owner = me;
+    mx->depth = 1;
+    return true;
+}
+
+bool RecursiveMutex::give() {
+    auto* mx = static_cast<MutexCtl*>(mCtl);
+    Lock lk(fakepros::K().m);
+    if (mx->owner == nullptr) return false;
+    if (--mx->depth > 0) return true;
+    mx->owner = nullptr;
+    for (TaskCtl* waiter : mx->waiters) {
+        if (waiter->state == State::WaitMutex) {
+            fakepros::wake(waiter);
+            break;
+        }
+    }
+    return true;
+}
+
+void RecursiveMutex::lock() { take(TIMEOUT_MAX); }
+
+void RecursiveMutex::unlock() { give(); }
+
+bool RecursiveMutex::try_lock() { return take(0); }
 
 }  // namespace pros

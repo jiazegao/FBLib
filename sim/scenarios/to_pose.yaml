@@ -1,0 +1,25 @@
+# Drive to a pose (moveBoomerang), with its top speed and lead varied.
+#   vexsim bench sim/scenarios/to_pose.yaml --seeds 30
+version: 1
+name: To a pose
+description: >
+  From the origin facing +x to (30, 30) facing +y, on the six-bar robot as the team's logs
+  show it. FBLib's boomerang doesn't slow for the curve by itself: max_speed is how fast it
+  may go (127 is flat out).
+robot: ../robot.yaml
+noise: default
+time_limit_s: 6
+task: {type: move_to_pose, x: 30, y: 30, heading: 90}
+randomize:
+  start_xy_in: 0.5
+  start_heading_deg: 1.0
+  battery_soc: [0.6, 1.0]
+localizers: [tracking wheels + IMU]
+controllers:
+  - {name: vexsim's boomerang (Python), kind: boomerang}
+  - {name: FBLib as it is, kind: pros, project: ../..}
+  - {name: FBLib speed 100, kind: pros, project: ../.., options: {max_speed: 100}}
+  - {name: FBLib speed 80, kind: pros, project: ../.., options: {max_speed: 80}}
+  - {name: FBLib speed 60, kind: pros, project: ../.., options: {max_speed: 60}}
+  - {name: FBLib speed 60 lead 0.3, kind: pros, project: ../.., options: {max_speed: 60, lead: 0.3}}
+  - {name: FBLib speed 40, kind: pros, project: ../.., options: {max_speed: 40}}
