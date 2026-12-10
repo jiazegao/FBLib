@@ -71,7 +71,7 @@ The last line is the autonomous win point's perimeter rule (SC8): how long `auto
 
 The template's routes keep 1239E's LemLib timeline, so most motions are cut off by their timeout while still moving, by design: the next motion takes over. Read those rows for where the robot was at each hand-over.
 
-**In the app.** `vexsim ui` in this folder opens vexsim's browser app. Its run bar has "Left 5 pin AWP", "Right 5 pin AWP" and "Driver control" ([.vexsim/launch.yaml](../.vexsim/launch.yaml)). It draws the field, the robot where it really is and where FBLib thinks it is, the distance sensors' beams, and plots of anything the run records. A finished run can be scrubbed back and forth. The app's Sweeps page has the sweeps below, and its Bench page the four benchmarks.
+**In the app.** `vexsim ui` in this folder opens vexsim's browser app. Its run bar has "Left 5 pin AWP", "Right 5 pin AWP" and "Driver control" ([.vexsim/launch.yaml](../.vexsim/launch.yaml)). It draws the field, the robot where it really is and where FBLib thinks it is, the distance sensors' beams (faint where MCL left the reading out, and its readout of the sensors says why), the route's exclusion lines in red, and plots of anything the run records. A finished run can be scrubbed back and forth. The app's Sweeps page has the sweeps below, and its Bench page the four benchmarks.
 
 - **Motions**, under the field, is the table above as the run makes it. In a finished run, a motion's number takes the playhead to the moment that motion ended.
 - **Settings**, in the run bar, is a form of every [setting](#settings) once the project has run: the routine and the alliance to pick, and each gain and constant with the value the code has for it. What you fill in is that run's; a box left empty keeps the code's value. The library tells vexsim which settings it reads, so the form follows the code.
@@ -242,6 +242,8 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 
 - **Reports its pose** every odometry update. vexsim draws it beside the true pose and measures the difference.
 - **Reports each motion:** its target when it starts (`Motion::goal()`), and its `MotionExit` when it ends. A custom motion that doesn't override `goal()` is listed by its timing alone.
+- **Reports which readings MCL used** after each update, each sensor by its port: `used`, or why not (`obstacle`, `out_of_range`, `low_confidence`, `wall_angle`, `near_cut` or `disabled`, its `MclTracking::SensorStatus`). vexsim draws the beams of the ones left out fainter and gives the word in its readout of the sensors. Stopping MCL clears it. A vexsim from before this (its `sim.hpp` has no `VEXSIM_SENSOR_USE`) is told nothing.
+- **Draws MCL's disabling obstacles** (`MclTracking::setObstacles()`, which `FieldObstacles::setExclusions()` calls with a route's exclusion lines) on the field in red, in the drawing layer `mcl_obstacles`. Each set takes the place of the last, and none clears it.
 - **Takes the run's settings** when the `Chassis` is constructed.
 - **Tells vexsim which settings it reads,** each with the value the code has for it and the heading it goes under, and for the routine the names the selector has registered. That is what the app's *Settings* form is made from. A setting is told the first time it is read (`simulator::number()`, `flag()`, `text()`, `choice()`), so read the ones a run can give as the program starts.
 - **Lets the run choose the routine** (`AutonSelector::select()`, also usable on the robot).
