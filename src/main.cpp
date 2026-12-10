@@ -5,7 +5,7 @@
 //   include/robot/config.hpp      ports, sensors, gains, season field data
 //   src/robot/mechanisms.cpp      front intake, claw, six-bar lift, wedge
 //   src/robot/driver.cpp          driver control (button map in driver.hpp)
-//   src/robot/autons.cpp          autonomous routes + localization helpers
+//   src/robot/autons.cpp          autonomous routines + localization helpers
 //   src/robot/field_image.c       field picture behind the path preview
 //
 // This file only wires them into the PROS competition lifecycle.
@@ -14,6 +14,8 @@
 #include "main.h"
 
 #include <cstdio>
+#include <string>
+#include <vector>
 
 #include "FBLib/FB_API.hpp"
 #include "robot/autons.hpp"
@@ -45,9 +47,18 @@ void initialize() {
 
     selector.registerAuton("Left 5 pin AWP", left5pinAWP);
     selector.registerAuton("Right 5 pin AWP", right5pinAWP);
+    // init() lists the routines registered in their own files after these
+    // (FBLIB_AUTON, as robot/autons.cpp's "Left 2 pin" is)
     selector.init();
     preview.init(&robot_field_image);
     selector.enableDryRun(chassis, preview);
+
+    // In the vexsim simulator, opcontrol() reads this setting; reading it here
+    // too tells vexsim's app of it as the program starts, with the library's
+    // (nothing on the robot: see FBLib/Simulator.hpp)
+    simulator::group("MCL");
+    simulator::choice("localize", {"off", "on", "left", "right"}, "off");
+    simulator::group("");
 }
 
 /// Runs while disabled (before and between matches). The selector screen
@@ -58,6 +69,9 @@ void disabled() {}
 void competition_initialize() {}
 
 void autonomous() {
+    // In the vexsim simulator, a benchmark gives the robot one motion to make
+    // in place of a routine (nothing on the robot: see FBLib/Simulator.hpp)
+    if (simulator::runBenchmark(chassis)) return;
     startAutonomous();
     selector.runSelected();
 }
@@ -74,6 +88,20 @@ void opcontrol() {
                     static_cast<unsigned long>(mcl.collapses));
     }
     startDriverControl();
+    // In the vexsim simulator, a real robot's log can be replayed through
+    // this code: a virtual driver drives the simulated robot along the logged
+    // path with the sticks (`vexsim run --follow LOG`), and with the setting
+    // `localize` MCL starts where the log does, as if a route had started it:
+    // `left` or `right` with that route's exclusion lines (a log of that
+    // route), `on` with none. (Nothing on the robot: see FBLib/Simulator.hpp.)
+    Pose replayStart;
+    const std::string localize = simulator::choice("localize", {"off", "on", "left", "right"}, "off");
+    if (localize != "off" && simulator::startPose(replayStart)) {
+        const std::vector<MclTracking::LineObstacle>* lines = nullptr;
+        if (localize == "left") lines = &leftAutonObstacles;
+        if (localize == "right") lines = &rightAutonObstacles;
+        startLocalization(replayStart, lines, -1);
+    }
     while (true) {
         driverControlStep();
         pros::delay(20);

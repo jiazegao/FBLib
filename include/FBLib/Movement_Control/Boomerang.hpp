@@ -42,6 +42,7 @@ public:
     BoomerangMotion(float x, float y, float thetaRad, const BoomerangParams& params);
 
     MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) override;
+    MotionGoal goal() const override;
 
 private:
     float mTargetX;

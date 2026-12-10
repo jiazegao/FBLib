@@ -22,6 +22,17 @@ constexpr float BOOMERANG_BLEND_RANGE = 12.0f;   // inches, start blending to th
 BoomerangMotion::BoomerangMotion(float x, float y, float thetaRad, const BoomerangParams& params)
     : mTargetX(x), mTargetY(y), mTargetTheta(thetaRad), mParams(params) {}
 
+MotionGoal BoomerangMotion::goal() const {
+    MotionGoal goal;
+    goal.name = "moveBoomerang";
+    goal.x = mTargetX;
+    goal.y = mTargetY;
+    goal.theta = mTargetTheta;
+    goal.tolerance = mParams.targetTolerance;
+    goal.headingTolerance = mParams.headingTolerance;
+    return goal;
+}
+
 MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     float dx = mTargetX - pose.x;
     float dy = mTargetY - pose.y;

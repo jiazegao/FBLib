@@ -32,7 +32,10 @@ namespace FBLIB {
 //
 // A reading is only used when the sensor points within angleTolerance of
 // square to a wall, reads at most 2000 mm (with confidenceThreshold beyond
-// 200 mm), and no obstacle (e.g. a goal base) lies between it and the wall.
+// 200 mm), no obstacle (e.g. a goal base) lies between it and the wall, its
+// beam passes no visible field element too closely, and it crosses no
+// exclusion zone. FieldObstacles (Field_Obstacles.hpp) gives RCL the field's
+// elements and exclusion zones, and keeps them in step with MCL's.
 //
 // For a one-off correction at a known spot, such as the start of a route, use
 // Chassis::resetFromSensor(), which also re-centres MCL on the result.
@@ -135,7 +138,46 @@ public:
     /// Add an obstacle that can block sensor lines-of-sight
     void addLineObstacle(float x1, float y1, float x2, float y2, float lifetimeMs = 0.0f);
     void addCircleObstacle(float x, float y, float radius, float lifetimeMs = 0.0f);
+    /// Remove the obstacles added above (not the field's elements or the
+    /// exclusion zones below)
     void clearObstacles();
+
+    // ========================================================================
+    // The field's elements and exclusion zones. FieldObstacles sets these and
+    // keeps them in step with MCL's (Field_Obstacles.hpp); set them here only
+    // without one.
+    // ========================================================================
+
+    static constexpr int MAX_FIELD_GROUPS = 64;
+
+    /// A field element as RCL sees it: a segment from (x1, y1) to (x2, y2),
+    /// or, with a radius of 0 or more, a circle around (x1, y1). A reading is
+    /// ignored while its beam, from the sensor to the wall, passes within the
+    /// field margin of an element that is present and that its sensor sees.
+    struct FieldBlocker {
+        float x1{0.0f}, y1{0.0f};
+        float x2{0.0f}, y2{0.0f};
+        float radius{-1.0f};         // >= 0: a circle around (x1, y1)
+        int group{-1};               // 0-63: counts only while the group is present
+        std::uint8_t sensors{0xFF};  // bit i: the sensor in slot i sees it
+    };
+
+    /// Replace the field's elements; `margin` (inches) is how close a beam may
+    /// pass one, for the error in the pose that places the beam
+    void setFieldBlockers(const std::vector<FieldBlocker>& blockers, float margin);
+
+    /// As MclTracking::setFieldGroup(): elements tagged with a group (0-63)
+    /// count only while it is present. All are present at first.
+    void setFieldGroup(int group, bool present);
+    bool fieldGroupPresent(int group) const;
+
+    /// Exclusion zones: a reading is ignored while its beam, out to `range`
+    /// inches from the sensor (past the wall, so lines drawn on or behind a
+    /// wall count), crosses one. With MCL's maxSensorRange this is
+    /// MclTracking::setObstacles()'s test, each filter placing the beam by its
+    /// own idea of the pose (RCL by its estimate, or the pose a reset is given).
+    void setExclusions(const std::vector<LineObstacle>& lines, const std::vector<CircleObstacle>& circles,
+                       float range);
 
     // ========================================================================
     // Core RCL operations
@@ -240,8 +282,10 @@ private:
     void placeSensorUnlocked(int index, const Pose& robotPose);
     /// Range and confidence: what a reading alone can tell
     bool readingUsable(int mm, int confidence) const;
-    /// Pointing square at a wall with no obstacle in between
+    /// Pointing square at a wall with no obstacle in between, no field
+    /// element near the beam and no exclusion zone across it
     bool viewClearUnlocked(int index) const;
+    bool presentUnlocked(int group) const;
     bool isValidReadingUnlocked(int index) const;
     std::pair<CoordType, float> coordUnlocked(int index, float readingInch) const;
     std::pair<CoordType, float> botCoordUnlocked(int index) const;
@@ -289,6 +333,14 @@ private:
     std::array<SensorCalibration, MAX_DISTANCE_SENSORS> mCalibration{};
     std::vector<LineObstacle> mLineObstacles;
     std::vector<CircleObstacle> mCircleObstacles;
+
+    // The field's elements (setFieldBlockers) and exclusion zones
+    std::vector<FieldBlocker> mFieldBlockers;
+    float mFieldMargin{0.0f};
+    std::uint64_t mAbsentGroups{0};
+    std::vector<LineObstacle> mExclusionLines;
+    std::vector<CircleObstacle> mExclusionCircles;
+    float mExclusionRange{0.0f};
 
     // The estimate is mFix + (odometry - mOdomAtFix), per axis
     Pose mFix;

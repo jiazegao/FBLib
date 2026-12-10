@@ -1,0 +1,24 @@
+# A straight 48 in drive, with FBLib's distance gains varied.
+#   vexsim bench sim/scenarios/drive_48.yaml --seeds 30
+version: 1
+name: A 48 in drive
+description: >
+  Drive 48 in straight ahead and stop, on the six-bar robot as the team's logs show it. The
+  template's distance gains are kP 10, kD 0.2; the others are tries around them.
+robot: ../robot.yaml
+noise: default
+time_limit_s: 5
+task: {type: drive, distance_in: 48}
+randomize:
+  start_xy_in: 0.5
+  start_heading_deg: 1.0
+  battery_soc: [0.6, 1.0]
+localizers: [tracking wheels + IMU]
+controllers:
+  - {name: vexsim's profiled drive (Python), kind: profiled_trapezoid}
+  - {name: FBLib as it is, kind: pros, project: ../..}
+  - {name: FBLib kP 7 kD 0.2, kind: pros, project: ../.., options: {lateral_kp: 7, lateral_kd: 0.2}}
+  - {name: FBLib kP 10 kD 0.6, kind: pros, project: ../.., options: {lateral_kp: 10, lateral_kd: 0.6}}
+  - {name: FBLib kP 14 kD 0.2, kind: pros, project: ../.., options: {lateral_kp: 14, lateral_kd: 0.2}}
+  - {name: FBLib kP 14 kD 0.6, kind: pros, project: ../.., options: {lateral_kp: 14, lateral_kd: 0.6}}
+  - {name: FBLib kP 14 kD 1.0, kind: pros, project: ../.., options: {lateral_kp: 14, lateral_kd: 1.0}}

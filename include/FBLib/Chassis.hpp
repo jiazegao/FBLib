@@ -212,6 +212,8 @@ public:
     // Construction
     // ========================================================================
 
+    /// In the vexsim simulator, a run's settings take the place of `config`'s
+    /// values (see Simulator.hpp); on the robot it is used as it is.
     Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
             const ChassisConfig& config = {});
 
@@ -283,6 +285,16 @@ public:
     /// Follow a path of poses using RAMSETE
     MotionResult moveRAMSETE(const std::vector<Pose>& path, float timeout = 0, const RAMSETEParams& params = {}, bool async = false);
 
+    /// Drive through `points` (their x and y) along a smooth path, using
+    /// RAMSETE. The path is made when the motion starts, from where the robot
+    /// is then and the way it faces (pathThrough(), RAMSETE.hpp): after a
+    /// motion that left it an inch off, it starts where the robot is, and
+    /// there is no list of poses to keep in step with the motions before it.
+    ///   chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4});
+    ///   chassis.moveThrough({{24, 60}, {48, 48}}, 3000, {}, {.endHeading = 180});
+    MotionResult moveThrough(const std::vector<Pose>& points, float timeout = 0, const RAMSETEParams& params = {},
+                             const PathParams& path = {}, bool async = false);
+
     /// Swing turn using one side of the drive
     /// @param thetaDeg  target heading in VEX degrees (0–360, clockwise positive)
     MotionResult swingToHeading(float thetaDeg, SwingSide side, float timeout = 0, const SwingParams& params = {}, bool async = false);
@@ -318,6 +330,12 @@ public:
     /// lastResult(). Print them after a run to see where a routine loses time
     /// or accuracy.
     std::vector<MotionResult> recentResults() const;
+
+    /// The id of the motion issued most recently, by any task, previews
+    /// included (0: none yet). Ids count up in the order motions are issued
+    /// (MotionResult::id), so the ids after one reading and up to the next
+    /// are the motions issued in between: what one part of a routine started.
+    std::uint32_t lastMotionId() const;
 
     // ========================================================================
     // Finishing autonomous off the field perimeter
@@ -398,7 +416,8 @@ public:
     // and setPose()/getPose() act on the simulated pose. Every other task
     // (autonomous, driver control) keeps controlling the real robot.
 
-    /// Enable dry-run mode for the calling task
+    /// Enable dry-run mode for the calling task (FBLIB::wait() then skips
+    /// its pauses in that task)
     void setDryRun(bool enabled);
     /// True when the calling task is in dry-run mode
     bool isDryRun() const;
@@ -411,6 +430,10 @@ public:
     void resetDryRunPath();
 
 private:
+    /// The public constructor's work, with the config as it will be used
+    struct Configured {};
+    Chassis(Drivetrain& drivetrain, const OdomSensors& sensors, const ChassisConfig& config, Configured);
+
     // ========================================================================
     // Motion task
     // ========================================================================

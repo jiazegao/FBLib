@@ -25,6 +25,15 @@ void MoveDistanceMotion::start(const Pose& pose, const MotionContext& ctx) {
     mTargetY = pose.y + travel * std::sin(mHeading);
 }
 
+MotionGoal MoveDistanceMotion::goal() const {
+    MotionGoal goal;
+    goal.name = "moveDistance";
+    goal.x = mTargetX;
+    goal.y = mTargetY;
+    goal.tolerance = std::max(mParams.targetTolerance, mParams.earlyExitRange);
+    return goal;
+}
+
 MotionOutput MoveDistanceMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     // Signed distance still to go along the held heading (+ = ahead of the robot)
     float remaining = (mTargetX - pose.x) * std::cos(mHeading) +
@@ -62,6 +71,15 @@ MotionOutput MoveDistanceMotion::update(const Pose& pose, float dt, const Motion
 
 MoveToPointMotion::MoveToPointMotion(float x, float y, const MoveToPointParams& params)
     : mTargetX(x), mTargetY(y), mParams(params) {}
+
+MotionGoal MoveToPointMotion::goal() const {
+    MotionGoal goal;
+    goal.name = "moveToPoint";
+    goal.x = mTargetX;
+    goal.y = mTargetY;
+    goal.tolerance = std::max(mParams.targetTolerance, mParams.earlyExitRange);
+    return goal;
+}
 
 namespace {
 /// Inside MOTION_CLOSE_RANGE the heading is only locked once the robot points

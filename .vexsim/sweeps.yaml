@@ -1,0 +1,95 @@
+# Sweeps for `vexsim ui`: each runs saved runs (.vexsim/launch.yaml) once per variation of
+# their environment variables and per seed, puts the robot down a little off its start
+# (placement_sd: x, y in inches, heading in degrees), and measures how far the robot
+# code's pose is from the truth. The app rewrites this file when you save from it
+# (comments here aren't kept).
+version: 1
+sweeps:
+  - name: Routes
+    description: 'Both routes, 8 times each, the robot put down a little off its start: how each motion ended against where the robot really was, the time, the perimeter'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    seeds: 8
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'Routes: MCL on and off'
+    description: 'What MCL is worth on each route: with it, and on odometry from the start''s wall reset alone'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL: ['on', 'off']
+    seeds: 8
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'Left: lateral gains'
+    description: 'The left route with the drive''s distance gains varied (the template''s are kP 10, kD 0.2)'
+    runs:
+      - Left 5 pin AWP
+    vary:
+      FBLIB_LATERAL_KP: [7, 10, 14]
+      FBLIB_LATERAL_KD: [0.2, 0.6]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'Left: angular gains'
+    description: 'The left route with the turning gains varied (the template''s are kP 171.9, kD 11.17)'
+    runs:
+      - Left 5 pin AWP
+    vary:
+      FBLIB_ANGULAR_KP: [120, 171.9, 240]
+      FBLIB_ANGULAR_KD: [8, 11.17, 16]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  # MCL's constants, ranked by how far FBLib's position is from the truth (`vexsim sweep`
+  # prints the ranking). Replay your own robot's logs with the same settings:
+  #   vexsim sweep "MCL: sensor lag" --runs "Replay an MCL log" --follow /path/to/mcl_log*.1239e
+  - name: 'MCL: sensor lag'
+    description: 'How old MCL takes a reading to be (the template: 20 ms), on both routes'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL_SENSOR_LAG_MS: [0, 10, 20, 30, 40]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'MCL: particles'
+    description: 'How many particles (the template: 2048). Computing time is free in the simulator: check it on the Brain'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL_PARTICLES: [128, 256, 512, 1024, 2048]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'MCL: readings the map does not explain'
+    description: 'What a reading nothing on the map explains costs a particle (faultTolerance; the template: 0.2)'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL_FAULT_TOLERANCE: [0.05, 0.1, 0.2, 0.4, 0.8]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30
+
+  - name: 'MCL: how hard it pulls odometry'
+    description: 'The share of the gap odometry is pulled each update while driving (the template: 0.35)'
+    runs:
+      - Left 5 pin AWP
+      - Right 5 pin AWP
+    vary:
+      FBLIB_MCL_SYNC_PROP_DRIVING: [0.1, 0.2, 0.35, 0.5, 0.8]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30

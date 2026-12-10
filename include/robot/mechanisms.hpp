@@ -64,6 +64,9 @@ bool bothLiftMotorsInstalled();
 /// LIFT_MAX_DEG). Both are halved when both lift motors are fitted.
 void setLift(LiftHeight height, float maxSpeed = 127.0f);
 void setLift(float degrees, float maxSpeed = 127.0f);
+/// setLift(height) under a name of its own, for a route made in vexsim's
+/// autonomous maker: a step can't call an overloaded function
+void liftTo(LiftHeight height, float maxSpeed = 127.0f);
 /// Hold the lift on its target (on), or leave it to raiseLift()/lowerLift()
 void setLiftHold(bool hold);
 /// Drive the lift down until it stalls on the bottom (or 1.5 s), call that 0

@@ -230,6 +230,10 @@ void setLift(float degrees, float maxSpeed) {
     state.liftTarget = std::min(degrees, LIFT_MAX_DEG);
     state.liftMaxSpeed = std::clamp(maxSpeed, 0.0f, 127.0f);
 }
+
+void liftTo(LiftHeight height, float maxSpeed) {
+    setLift(height, maxSpeed);
+}
 void setLiftHold(bool hold) {
     if (previewing()) return;
     std::lock_guard<pros::Mutex> lock(stateMutex);

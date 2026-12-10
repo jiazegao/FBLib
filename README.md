@@ -5,6 +5,7 @@ A C++ robotics library for VEX V5RC, built on the PROS kernel. It provides:
 - **Localization:** odometry (IMU + tracking wheels or drive encoders), Monte Carlo localization (MCL) and wall-distance localization (RCL) with V5 distance sensors.
 - **Motion control:** move a distance, move to a point, turn to a heading or point, swing turns, arcs, boomerang curves to a pose, and RAMSETE path following, all with blocking or async calls.
 - **Autonomous selector:** an LVGL touchscreen menu that previews each routine's path on the brain screen by simulating it.
+- **Simulation:** the project runs as it is in the [vexsim](https://github.com/jiazegao/vexsim) simulator, which lists each motion against where the robot really was, sweeps gains and settings over many runs without a rebuild, and draws routes on the field that it exports as routines for the selector ([sim/](sim/README.md)).
 
 **Target:** VEX V5 Brain, PROS kernel 4.2.2 · **Language:** C++20 or newer (the PROS template builds with gnu++26) · **Namespace:** `FBLIB`
 
@@ -73,7 +74,8 @@ Convert with `vexToStdRad()` and `stdRadToVexDeg()` when you work with `Pose.the
 | `swingToHeading(deg, side, …)` | Turns by pivoting on one side: `SwingSide::Left` keeps the left wheels still (they brake, so the brake mode holds them). |
 | `moveArc(x, y, radius, …)` | Follows the circle of `radius` through the start position and the target: positive = counter-clockwise, always the shorter arc, 0 = straight line. |
 | `moveBoomerang(x, y, deg, …)` | Curves into a pose, arriving at heading `deg`. Inside 7.5" it only drives along the final heading, so it can't fix a sideways offset there: for a target that close and off to one side, use `moveToPoint` then `turnToHeading`. |
-| `moveRAMSETE(path, …)` | Follows a list of poses; each `theta` is the direction of travel, in radians. Within `lookaheadDist` of the end it stops tracking and settles on the last pose, unless it's chained. If the end is out of tolerance to the side (say a localization fix moved the pose late in the path), it turns to face it, drives there and turns to the final heading; after an overshoot it backs up. |
+| `moveRAMSETE(path, …)` | Follows a list of poses; each `theta` is the direction of travel, in radians. It speeds up with the time since the start as well as the distance covered, so it leaves the start whatever its top speed; it slows for a bend, and for the end as every other motion does (the lateral PID on the distance left). Over the last `approachDist` (12") it steers with the angular PID at the path a little ahead, then at the end point itself, so it arrives on the point; within `lookaheadDist` of the end it settles on the last pose and turns to its heading, unless it's chained. If the end is still out of tolerance to the side once the robot is at rest (say a localization fix moved the pose in the last inches), it turns to face it, drives there and turns to the final heading; after an overshoot it backs up. At rest outside its tolerance it pushes harder until it moves (`settlePush`). |
+| `moveThrough(points, timeout, params, path, async)` | A smooth path through `points`, made as the motion starts from where the robot is then and the way it faces (`pathThrough()`), and followed as `moveRAMSETE` follows one. It ends the way its last stretch goes, or facing `PathParams::endHeading` (VEX degrees). Forwards only. `chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4});` |
 | `runMotion(motion, timeout, async)` | Runs your own `Motion` subclass (see [Custom motions](#custom-motions)). |
 
 ### Parameters
@@ -98,7 +100,9 @@ chassis.moveToPoint(24, 24, 2000, {.forwards = false, .maxSpeed = 80});
 | `leadDecay` | 0 | fraction of that offset dropped while far away | boomerang |
 | `bBar`, `zeta` | 2.0, 0.7 | RAMSETE gains. The correction for a sideways error is b = `bBar` / track width², so one `bBar` suits any robot. The old metre-based `b` still works for one release: its old default of 2 was `bBar` 0.14 on a 10.4" track, far too soft. | RAMSETE |
 | `lookaheadDist` | 2" | reference point this far ahead along the path | RAMSETE |
-| `useVelocityProfile`, `maxAccel` | `true`, 100 in/s² | the speed along the path: accelerate into it, slow down at the end | RAMSETE |
+| `useVelocityProfile`, `maxAccel` | `true`, 100 in/s² | the speed along the path: how fast it rises and falls, and how fast a bend is taken (speed² × curvature stays under half of `maxAccel`). Lower it if the robot runs wide in bends | RAMSETE |
+| `settlePush` | 100 /s | how fast the output grows while the robot sits at rest outside its tolerance, in motor units a second, up to half of `maxSpeed`; 0 = never | RAMSETE |
+| `approachDist` | 12" | the last stretch of the path, steered with the angular PID at the path ahead and then at the end point. A path shorter than it is steered that way from its start; 0 = RAMSETE's steering to the end | RAMSETE |
 
 `MoveToPointParams::lead` and `ArcParams::lead` have no effect. Use `moveBoomerang()` for a curved approach.
 
@@ -190,6 +194,8 @@ chassis.runMotion(std::make_unique<DriveForTime>(0.5f));
 - `distanceError`, `headingError`: copied into the result.
 - `brakeLeft`, `brakeRight`: hold that side with its brake mode instead of driving it, as a swing's pivot side does.
 
+A motion can also say what it aims for by overriding `goal()`, which returns a `MotionGoal`: a name, the target position or heading, and the tolerances. The built-in motions do. Nothing on the robot reads it; in the [simulator](#simulating-with-vexsim) it is what each motion's true error is measured against.
+
 The helpers in Motion.hpp mix lateral and angular commands into left/right (`mixDrive`, positive angular = counter-clockwise) and apply a minimum speed (`applyMinSpeed`; given the direction of the target, it also turns a braking command into `minSpeed` toward it, as the built-in motions do when chained).
 
 ## Localization
@@ -262,15 +268,37 @@ Wall resets need no tracking task:
 
 Field geometry:
 - **Walls:** the 140.4" × 140.4" perimeter is built in.
-- **MCL field map:** `chassis.mcl().setFieldMap(map)` sets the season's elements, as lines and circles. A particle expects each reading to end at the first thing the beam hits, searched in tiers, each only if the one before hits nothing:
-  1. elements at the sensor's height: `highLines`/`highCircles` for the sensors set in `mclConfig.highSensors` (bit i = slot i), `lowLines`/`lowCircles` for the rest. A low goal base passes under a high sensor's beam.
-  2. `universalLines`/`universalCircles`, which every sensor sees.
-  3. the walls.
+- **The season's elements, for MCL and RCL at once:** `FieldObstacles` ([Field_Obstacles.hpp](include/FBLib/Tracking/Field_Obstacles.hpp)). Declare the elements once, as lines and circles, each with the sensors that see it and the group it comes and goes with. Attach them to the chassis, then change what the sensors can see with `setVisible(group, visible)`:
 
-  An earlier tier's hit counts even when a later tier's is nearer, so the universal tier suits elements against the walls, such as match loaders. [config.hpp](include/robot/config.hpp) has the 2026-27 map, and `chassis.mcl().expectedReading(pose, slot)` gives what a sensor should read at a pose, for checking a map against real readings.
-- **Elements that come and go:** give an element a `group` (0-63) and `chassis.mcl().setFieldGroup(group, present)` adds or removes it mid-match: an alliance base that only blocks the beams once scored, a pin taken off the field.
-- **MCL disabling obstacles:** `chassis.mcl().setObstacles(&lines, &circles)` sets obstacles that disqualify any sensor whose beam crosses one, for that update. Use them, for example, to keep the sensors on the robot's own side of the field.
-- **RCL obstacles:** a reading only counts if no obstacle lies between the sensor and its wall, wherever the reading ends. Add them, such as the goal bases, with `chassis.rcl().addLineObstacle(...)` or `addCircleObstacle(...)`. A lifetime in ms makes one temporary.
+  ```cpp
+  FieldObstacles::Layout layout;
+  layout.defineGroup(0, "scored alliance base 0", false);  // seen once scored; also vexsim's element
+  layout.addRect(-47.0f, -23.5f, 5.0f, 5.0f, {.group = 0});
+  layout.addCircle(0.0f, 0.0f, 1.594f);                   // always there, every sensor
+  layout.addPolyline({{70.5f, 56.75f}, {66.5f, 56.75f}, {66.5f, 60.75f}, {70.5f, 60.75f}}, false,
+                     {.seenBy = FieldSeenBy::Universal});  // a match loader against a wall
+  FieldObstacles field(layout);
+
+  field.attach(chassis);      // in initialize()
+  field.setVisible(0, true);  // in a routine: something is scored on the base
+  field.resetVisibility();    // each group as it starts, at the start of autonomous
+  ```
+
+  Each change reaches all of these together, so MCL and RCL work from the same field:
+  - **MCL** gets the elements as its field map and each group as a field group. A particle expects each reading to end at the first thing the beam hits, searched in tiers, each only if the one before hits nothing:
+    1. elements at the sensor's height: those `SeenBy::All` (the default), and `SeenBy::High` ones for the sensors set in `mclConfig.highSensors` (bit i = slot i) or `SeenBy::Low` ones for the rest. A low goal base passes under a high sensor's beam.
+    2. `SeenBy::Universal` elements, which every sensor sees.
+    3. the walls.
+
+    An earlier tier's hit counts even when a later tier's is nearer, so the universal tier suits elements against the walls, such as match loaders. `chassis.mcl().expectedReading(pose, slot)` gives what a sensor should read at a pose, for checking the map against real readings.
+  - **RCL** only trusts readings of a wall. It skips a reading whose beam passes within `rclMargin` (1.5") of a visible element on its way to the wall: the beam is only placed as well as the pose that places it. An element only blocks the sensors that see it. (`blocksRcl = false` lets RCL read past one.)
+
+    MCL can afford a wrong guess about what a sensor sees: a reading its map can't explain costs each particle a bounded factor. RCL can't: it takes a reading of an element for the wall, and a wall reset moves the robot by all of it. So where the map assumes the sensors don't see something that is there, such as a low base they're thought to pass over, declare it for RCL alone (`inMclMap = false`): RCL keeps clear of it, and MCL's map stays as it is.
+  - **The vexsim simulator:** a group's name is the simulated field's element of that name, which leaves or returns with it. On the robot this does nothing.
+
+  `field.setExclusions(&lines, &circles)` gives both the same exclusion zones, tested the same way: each ignores a sensor whose beam (out to MCL's `maxSensorRange`, past the wall) crosses one, the beam placed by its own estimate. Use them, for example, to keep the readings on the robot's own side of the field. During a path preview, `setVisible()`, `resetVisibility()` and `setExclusions()` change nothing. Once it is attached, change the field only through it: the setters below change one filter and leave the other behind. [config.hpp](include/robot/config.hpp) declares the 2026-27 field this way.
+- **One filter at a time** (what FieldObstacles calls): `chassis.mcl().setFieldMap(map)` sets MCL's map (`lowLines`, `highLines`, `universalLines` and the same for circles; tiers as above). `chassis.mcl().setFieldGroup(group, present)` adds or removes the elements tagged with a `group` (0-63) mid-match, and `chassis.mcl().setObstacles(&lines, &circles)` sets MCL's exclusion zones. For RCL, `chassis.rcl().setFieldBlockers(...)`, `setFieldGroup(...)` and `setExclusions(...)` do the same.
+- **RCL obstacles of your own:** a reading only counts if no obstacle lies between the sensor and its wall, wherever the reading ends. Add them, such as a robot you know is parked there, with `chassis.rcl().addLineObstacle(...)` or `addCircleObstacle(...)`. A lifetime in ms makes one temporary. `clearObstacles()` removes these, and leaves the field's alone.
 
 Which readings MCL uses, and how much it trusts them (`ChassisConfig::mclConfig`):
 - **Ignored:** readings over 2000 mm (9999 means nothing in range; the sensor returns some readings out to about 2600 mm, but they're unreliable) or under 10 mm; over 200 mm with confidence under 20 (1239E found those a median 23" short); a beam meeting a wall more than `maxWallAngle` (50°) off square, which reads short; and per sensor, `nearCuts`: readings closer than some distance of something small, which is the robot itself (a claw or lift in front of the sensor). `chassis.mcl().sensorStatus()` says why each reading was or wasn't used.
@@ -280,6 +308,8 @@ Which readings MCL uses, and how much it trusts them (`ChassisConfig::mclConfig`
 - **Particles** off the field (past 65.2") or over `maxDistFromOdom` (14") from odometry can't be the robot. If no particle explains anything, the filter starts again around odometry (`collapseSpread`, 4").
 - **Cost:** each beam is only tested against the map pieces it can reach from where the particles are. One update of the template's route takes 0.09 ms at the median and 0.25 ms at worst on a desktop PC; 1239E's 2048-particle filter took 3.3-6.5 ms on the Brain. `chassis.mcl().stats()` reports the real update time (median, p95, max), the real period, N_eff, resamples and re-seeds: check them on your Brain (the template prints them to the terminal when driver control starts). The task always sleeps at least `minPauseMs` (15) between updates, so it can't starve odometry and the motions.
 - `chassis.mcl().setSyncing(false)` stops it pulling odometry (say, while pushing another robot), and the filter keeps running.
+- **A log of every update:** `chassis.mcl().startLog(MclLog::nextPath(), options)` writes each update to the SD card: every sensor's reading, confidence, object size and whether it was used, the estimate, and the filter's state (N_eff, resamples, the motion it applied). The format and the numbering (`mcl_log<N>.1239e`) are team 1239E's, so their visualizer reads FBLib's logs, and so does the [vexsim simulator](#simulating-with-vexsim): it plays a log beside a simulated run, replays its path, and `vexsim mcl-stats` scores the sensors and the filter from it. A task of the log's own does the writing, so an update only queues its entry. With no card in, `nextPath()` is empty: log nothing. `setLogMarker(n)` puts a number of yours in every update from then on, to find a moment of the routine ([MclLog.hpp](include/FBLib/Tracking/MclLog.hpp) has the format).
+- **Random numbers:** the filter seeds itself from the hardware, so no two runs draw the same particles. `mclConfig.seed` (any number but 0) makes it draw the same ones every time, for a test that must repeat. In the simulator the run's seed does that.
 
 **Calibrating distance sensors.** V5 distance sensors can read a few percent off, each its own way. Measure each sensor at three or more distances with a tape measure (a fit against MCL's own position is circular), then fit and enter it; MCL and RCL both use it:
 
@@ -319,10 +349,24 @@ The field preview fills the middle 240×240 square of the 480×240 screen. It sh
 - **Left column:** the routine name, a button that cycles through the routines, and a status line.
 - **Right column:** buttons for alliance color (none/red/blue), Match/Skills mode and Recal.
 
+A routine can also register itself from its own file, so that adding one changes only that file. Put `FBLIB_AUTON` after the function, at namespace scope in a `.cpp` file ([Routines.hpp](include/FBLib/Auton_Selector/Routines.hpp)):
+
+```cpp
+void rightSide() {
+    chassis.setPose({48, -60, vexToStdRad(0)});
+    chassis.moveToPoint(48, -24, 2000);
+    wait(500);  // FBLIB::wait(): skipped in a preview
+}
+FBLIB_AUTON("Right side", rightSide);
+```
+
+`init()` lists these after the routines `registerAuton()` gave it, in the order they were registered (within a file, top to bottom), and leaves out a name it already lists. The 16-routine limit counts both.
+
 How the controls behave:
 - **Recal:** recalibrates the IMU, which takes about 2 s. It needs the chassis passed to `enableDryRun()`.
 - **`runSelected()`:** does nothing until an alliance is chosen, unless Skills mode is on. The status line reminds you.
 - **`onSelectionChanged(callback)`:** runs your callback after every change.
+- **From code:** `select(index)` or `select("Left side")`, `setAlliance(Alliance::RED)` and `setSkills(true)` choose what the buttons choose, from any task; the screen and the preview follow. `select()` returns false if there is no such routine. Use them for a default, or a jumper on a three-wire port. In the simulator, where nobody can tap the screen, the run chooses ([sim/](sim/README.md#settings)).
 
 To preview, the selector calls your routine in **dry-run mode** from a background task. It does this at start-up and whenever the routine, color or mode changes, since a routine may read `getAlliance()` or `isSkills()` to mirror its path.
 - **Simulated, not executed:** its drive motions run against a simulated robot, and `setPose()` and `getPose()` act on the simulated pose.
@@ -332,7 +376,7 @@ To preview, the selector calls your routine in **dry-run mode** from a backgroun
 
 The routine itself really executes, so:
 - Anything that isn't a chassis motion, such as intake motors or pneumatics, really happens unless you guard it with `chassis.isDryRun()`.
-- A `pros::delay()` really waits, but only in the preview task, so the screen stays responsive.
+- A `pros::delay()` really waits, but only in the preview task, so the screen stays responsive. `wait(ms)` (`FBLIB::wait`) pauses like it, except in a preview, where it returns at once.
 - A loop that waits for a sensor (a game object in the intake, say) would never end in a preview. Guard it with `chassis.isDryRun()` too, or every later preview and Recal waits behind it.
 
 `PathPreview` also works on its own:
@@ -351,16 +395,17 @@ The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a
 
 | File | Contents |
 |---|---|
-| [config.hpp](include/robot/config.hpp) | Ports, sensor mounts and calibration, gains, drive curves, MCL/RCL settings and the season's field data: the field map (with the alliance bases and pins as field groups), the starts, and the MCL obstacles for each side's routes |
+| [config.hpp](include/robot/config.hpp) | Ports, sensor mounts and calibration, gains, drive curves, MCL/RCL settings and the season's field data: the field's elements for MCL and RCL (`fieldObstacles`, with the alliance bases and pins as groups), the starts, and the exclusion lines for each side's routes |
 | [mechanisms.cpp](src/robot/mechanisms.cpp) | Front intake, claw (homing, `clawListen`), lift (PID hold with a software hard stop, stall-detecting reset) and wedge, run by one task |
 | [driver.cpp](src/robot/driver.cpp) | Tank drive and the button map documented in [driver.hpp](include/robot/driver.hpp) |
-| [autons.cpp](src/robot/autons.cpp) | The left and right 5-pin AWP routes, `startLocalization()` and `startAutonomous()` |
+| [autons.cpp](src/robot/autons.cpp) | The left and right 5-pin AWP routes, a sample routine made in vexsim's autonomous maker (`left2Pin`, registered in its own file with `FBLIB_AUTON`), `startLocalization()` (which also starts MCL's log, if `LOG_MCL` in config.hpp says so and a card is in), `startAutonomous()`, and `setAllianceBaseScored()` and `setPinTaken()`, which tell MCL, RCL and the simulated field what the routine changed |
 | [field_image.c](src/robot/field_image.c) | The Override field picture behind the path preview |
 | [main.cpp](src/main.cpp) | The PROS lifecycle: the 5.5 W motors' gearing, calibration, the selector with its preview, autonomous and driver control |
+| [sim/](sim/README.md), [.vexsim/](.vexsim) | The robot and the 2026-27 field for the vexsim simulator, benchmarks of single motions, and the saved runs and sweeps of the routes |
 
-The mechanism functions do nothing during a selector preview, and the routes' waits are skipped there. A preview therefore takes milliseconds and moves only the simulated drivetrain.
+The mechanism functions do nothing during a selector preview, and the routes' waits (FBLib's `wait()`) are skipped there. A preview therefore takes milliseconds and moves only the simulated drivetrain.
 
-`startAutonomous()` starts the autonomous clock, puts the field groups back as they start (alliance bases unscored, every pin there) and arms `finishOffWallAt(14700)`. The routes keep 1239E's LemLib timeline, in which the last motion only starts at about 14.1 s (left) and 14.2 s (right): in the simulator the robot is still 5-9" from the neutral base when autonomous ends at 15 s. Tighten the routes' timeouts on the robot.
+`startAutonomous()` starts the autonomous clock, puts the field's groups back as they start (alliance bases unscored, every pin there, no exclusion lines) and arms `finishOffWallAt(14700)`. The routes keep 1239E's LemLib timeline, in which the last motion only starts at about 14.1 s (left) and 14.2 s (right): in the simulator the robot is still 5-9" from the neutral base when autonomous ends at 15 s. Tighten the routes' timeouts on the robot.
 
 Porting a LemLib route:
 - **Poses:** `chassis.setPose(x, y, deg)` becomes `chassis.setPose({x, y, vexToStdRad(deg)})`.
@@ -371,7 +416,7 @@ Porting a LemLib route:
 - **Drive curves:** `DriveCurve` uses LemLib's `ExpoDriveCurve` formula, so the same three numbers feel the same.
 - **Timing:** with LemLib exit ranges of 0, every motion ran for its full timeout, and a LemLib motion call first waited for the previous motion to end (an async one then returned 10 ms after starting). FBLib motions end once they settle at the target. The `Timeline` in [autons.cpp](src/robot/autons.cpp) keeps LemLib's schedule: each motion gets its whole timeout, and the robot holds still if it arrives early, so the mechanisms stay in step with the drive as tuned.
 - **Direct motor commands:** `leftMotors.move(-50); rightMotors.move(-50);` between motions becomes `drivetrain.setVoltage(-50, -50)` (the template's `drive()`, which skips it in a preview). During a motion they were overwritten by LemLib's motion loop and are overwritten by FBLib's too.
-- **Localization:** `startMcl(57, 6.75, 90, true, false, false, false)` with `MclMain.setObstacles(&leftAutonObstacles, nullptr)` becomes `startLocalization(leftStart, &leftAutonObstacles, FRONT)`, and `RclMain.updateBotPose(&left_rcl)` becomes `chassis.resetFromSensor(LEFT)`. `MclMain.setAllianceBaseScored(2, true)` becomes `setAllianceBaseScored(2, true)`, and `MclMain.setPinAndCupDisability(3, true)` becomes `setPinTaken(3, true)`.
+- **Localization:** `startMcl(57, 6.75, 90, true, false, false, false)` with `MclMain.setObstacles(&leftAutonObstacles, nullptr)` becomes `startLocalization(leftStart, &leftAutonObstacles, FRONT)`, and `RclMain.updateBotPose(&left_rcl)` becomes `chassis.resetFromSensor(LEFT)`. `MclMain.setAllianceBaseScored(2, true)` becomes `setAllianceBaseScored(2, true)`, and `MclMain.setPinAndCupDisability(3, true)` becomes `setPinTaken(3, true)`. These tell RCL too. 1239E's RCL keeps clear of every goal base, scored or not, but never of the pins and cups, which MCL's map has every sensor see. The template's RCL keeps clear of each pin while it is on the field, of the wall stacks, and still of every goal base: config.hpp declares the bases' outlines for RCL alone, as MCL's map may be wrong to think the low sensors pass over them.
 
 ## Tuning
 
@@ -382,7 +427,7 @@ PID errors are in inches (lateral) and radians (angular); outputs are motor unit
 3. **Check the results.** A motion only counts as settled once the robot is at rest inside its tolerance. If motions end `Stopped` a few degrees or inches off (`chassis.recentResults()`), friction is beating the P term at that error. Raise kP, or add kI. Turns need it most: in the simulator, with 1 V of friction, the default angular kP of 100 can't push the last 6°.
    - **Add `kI` if a motion stops short.** A small kI with `PIDOptions` keeps it to the last few inches or degrees (see [PID options](#pid-options)). Give it time to act: raise `ExitConditions::nearMs`, the time a robot stuck near the target is given before it ends `Stopped`. In the simulator, angular kI 600 with an 8° zone and sign-flip reset took the default gains from stopping 3.8° short to settling in 710 ms.
 4. **Gain changes apply to the next motion.** `setLateralGains()` and `setAngularGains()` don't affect a motion that is already running.
-5. **RAMSETE:** keep `lookaheadDist` short; long lookaheads cut corners. Raise `bBar` (2 to 4) to pull back onto the path harder, lower it if the robot weaves. The speed comes from `maxSpeed` and `maxAccel` alone.
+5. **RAMSETE:** keep `lookaheadDist` short; long lookaheads cut corners. Raise `bBar` (2 to 4) to pull back onto the path harder, lower it if the robot weaves. The speed comes from `maxSpeed` and `maxAccel`: it is held down in a bend, so lower `maxAccel` if the robot runs wide there. The stop is the lateral PID's and the last foot is steered with the angular PID, so the gains tuned with `moveDistance` and `turnToHeading` set how it arrives. RAMSETE's own steering fades with the speed: on a drive that turns reluctantly, a path at a low `maxSpeed` runs wide until that last foot, and a larger `approachDist` steers more of it with the angular PID.
    - **Simulation results:** from a start 3" off a straight path, `bBar` 2 was 0.25" off after 24", against 2" with the old default gain.
 6. **Boomerang:** raise `lead` for wider curves. Raising `leadDecay` straightens the approach, but leaves less room to line up the final heading.
 
@@ -423,10 +468,13 @@ FBLib/
 │   ├── Tracking/
 │   │   ├── Odom_Tracking.hpp     ← TrackingWheel, OdomSensors, OdomTracking
 │   │   ├── MCL_Tracking.hpp      ← Monte Carlo localization
-│   │   └── RCL_Tracking.hpp      ← wall-distance localization
+│   │   ├── MclLog.hpp            ← its log of every update, in 1239E's format
+│   │   ├── RCL_Tracking.hpp      ← wall-distance localization
+│   │   └── Field_Obstacles.hpp   ← FieldObstacles: the field's elements and what is visible, for MCL and RCL
 │   ├── Auton_Selector/
 │   │   ├── GUI.hpp               ← AutonSelector
 │   │   └── Path_Selector.hpp     ← PathPreview
+│   ├── Simulator.hpp             ← the library in the vexsim simulator: reports, settings per run
 │   └── Util/
 │       ├── Util.hpp              ← Pose, angle and unit helpers, Field constants
 │       ├── pid.hpp               ← PID controller, PIDOptions
@@ -435,6 +483,7 @@ FBLib/
 ├── include/robot/, src/robot/    ← competition template: config, mechanisms, driver, autons
 ├── src/FBLib/                    ← implementations, same layout as include/FBLib
 ├── src/main.cpp                  ← competition template: PROS lifecycle
+├── sim/, .vexsim/                ← for the vexsim simulator: robot, field, benchmarks, saved runs and sweeps
 └── tests/                        ← host tests: PROS stand-ins, simulated drivetrain, test cases
 ```
 
@@ -463,6 +512,29 @@ pros upload        # upload to the V5 Brain
 
 The Makefile builds an application (`IS_LIBRARY:=0`). To build a reusable library template instead, set `IS_LIBRARY:=1` and `LIBNAME:=FBLib`.
 
+## Simulating with vexsim
+
+[vexsim](https://github.com/jiazegao/vexsim) builds this project for a PC, unchanged, and runs it on a simulated robot that slides, lags and reads its sensors late, on the season's field. From this folder:
+
+```bash
+vexsim run sim/robot.yaml --program . --field sim/field.yaml --start 62,6.5,0 \
+    --env "FBLIB_AUTON=Left 5 pin AWP" --headless    # one run of a route: each motion against the truth
+vexsim sweep Routes                                 # both routes, 8 runs each
+vexsim sweep "Left: angular gains"                  # the left route with the turning gains varied
+vexsim bench sim/scenarios/turn_90.yaml --seeds 30  # one turn, 7 sets of gains, 30 trials each
+vexsim sweep "MCL: sensor lag"                      # MCL's constants, ranked by how well it localizes
+vexsim sweep --runs "Replay an MCL log" --follow ~/logs/mcl_log*.1239e   # your robot's logs, replayed
+vexsim route run . "Left 2 pin"                     # a routine run by its name, step by step
+vexsim ui                                           # the same in a browser, with the field drawn
+```
+
+- **Each motion against the truth:** a run lists every motion with its `MotionExit`, how far the robot really was from the target, and how far FBLib thought it was.
+- **No rebuild to try a value:** gains, exit conditions, MCL's constants and the benchmark motions' parameters are settings of the run (`--env FBLIB_LATERAL_KP=12`).
+- **Routines edited on the field:** the autonomous maker opens a routine of `src/robot/autons.cpp`, each of its statements a step, runs it as you change it, with FBLib's own dry run as its plan, and writes every change into the C++ in place. A new one goes in that file, registered there with `FBLIB_AUTON`.
+- **Nothing on the robot:** [Simulator.cpp](src/FBLib/Simulator.cpp) is the only file that knows about the simulator, and in a robot build its functions do nothing.
+
+[sim/README.md](sim/README.md) has the set-up, every setting, and what the first runs showed. How it differs from the tests below: they check the library's logic in milliseconds on an ideal drivetrain that can't slide sideways; vexsim says what the code does on a model of the real robot, over many runs.
+
 ## Tests
 
 The tests run on your computer, not the brain. They need `make` and g++ or clang++ with C++20; no PROS toolchain.
@@ -476,23 +548,28 @@ make -C tests SAN=thread               # with ThreadSanitizer
 
 They compile the library's own sources against stand-ins for the PROS API ([tests/fakepros](tests/fakepros)):
 - **Tasks** are real threads, so ThreadSanitizer sees real races.
-- **Time** is virtual and only moves forward when every task is waiting. A 15 s routine takes milliseconds and, MCL's random particles aside, runs the same way every time.
+- **Time** is virtual and only moves forward when every task is waiting. A 15 s routine takes milliseconds and, MCL's random particles aside (unless a test sets `mclConfig.seed`), runs the same way every time.
 - **A simulated drivetrain** ([tests/sim](tests/sim)) moves the fake motors, IMU and tracking wheels. Each side follows its voltage with a 0.1 s lag after 1 V of friction, and the motors and IMU report every 10 ms, like the real ones. `brake()` applies the brake mode (BRAKE and HOLD stop much faster than COAST); 0 V coasts, as PROS documents, unless `DriveSpec::zeroVoltsBrakes` says otherwise. A drive can mix in 5.5 W motors.
-- **A simulated field**, where a test asks for one: walls that stop the robot (its wheels stall), and V5 distance sensors that read the walls, the season's field elements at their height, and other objects. Readings follow what 1239E measured on the real sensor: confidence only beyond 200 mm, about 1% noise, a new reading every 36 ms, short readings off a wall met far off square, and an optional bias per sensor. Each describes the robot 4 ms before its refresh, which puts it 16-18 ms behind the odometry MCL compares it with (an estimated 15-20 ms on a robot). The simulated sensor is simpler than the real one: nothing past 2000 mm (a real one returns unreliable readings out to about 2600 mm), no misreadings unless a test puts an object in the beam, confidence that doesn't fall with distance, and every sensor refreshing at once. So the tests show that MCL behaves like 1239E's filter; they can't rank its constants.
+- **A simulated field**, where a test asks for one: walls that stop the robot (its wheels stall), and V5 distance sensors that read the walls, the season's field elements at their height (a group of them can leave the field and return), and other objects. Readings follow what 1239E measured on the real sensor: confidence only beyond 200 mm, about 1% noise, a new reading every 36 ms, short readings off a wall met far off square, and an optional bias per sensor. Each describes the robot 4 ms before its refresh, which puts it 16-18 ms behind the odometry MCL compares it with (an estimated 15-20 ms on a robot). The simulated sensor is simpler than the real one: nothing past 2000 mm (a real one returns unreliable readings out to about 2600 mm), no misreadings unless a test puts an object in the beam, confidence that doesn't fall with distance, and every sensor refreshing at once. So the tests show that MCL behaves like 1239E's filter; they can't rank its constants.
 
 | File | Covers |
 |---|---|
 | [test_chassis.cpp](tests/test_chassis.cpp) | Odometry against the simulated robot; the motion queue: blocking, async, cancel, timeout, stall; dry-run previews |
 | [test_drive.cpp](tests/test_drive.cpp) | How motions stop (braking in the brake mode), chained hand-overs, the swing pivot, encoder odometry on a mixed 11 W + 5.5 W drive, and backing off the wall at the end of autonomous |
 | [test_pid.cpp](tests/test_pid.cpp) | PID integral zone and limit, sign-flip reset, no carry-over between motions, derivative smoothing |
-| [test_ramsete.cpp](tests/test_ramsete.cpp) | RAMSETE gain scaling, no speed bias from the lookahead, offset correction, settling at the end (including a sideways jump in the estimate late in the path), chaining |
+| [test_ramsete.cpp](tests/test_ramsete.cpp) | RAMSETE gain scaling, no speed bias from the lookahead, offset correction, settling at the end (including a sideways jump in the estimate late in the path), chaining; leaving the start at any top speed, slowing for the end and for a bend, steering onto the end point over the last stretch, aiming only at rest, settling inside its tolerances against static friction; a path through points (`pathThrough`, held to the curve vexsim draws) and `moveThrough` starting it where the robot is |
 | [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits (a chained motion never brakes below `minSpeed`); progress restarting for a new phase; `MotionResult` and the result logs |
 | [test_mcl.cpp](tests/test_mcl.cpp) | MCL: fresh motion noise; culled ray casts match the whole map; field groups; correcting odometry from wall readings, with a robot in one beam; the wall-angle gate and near cuts; re-seeding when odometry leaves every particle; sensor lag compensation while driving; sensor calibration |
-| [test_rcl.cpp](tests/test_rcl.cpp) | One-off wall resets; readings with an obstacle in the way; the `minDelta`/`maxDelta` gate; the estimate between fixes; the sync rate; accumulation |
+| [test_mcllog.cpp](tests/test_mcllog.cpp) | MCL's log: the format (1239E's, line by line), how its files are numbered, and what an update holds: none lost, the travel adding up to the drive, the field's groups and the marker as they stood |
+| [test_rcl.cpp](tests/test_rcl.cpp) | One-off wall resets; readings with an obstacle in the way; the field's elements by group, sensor and margin; the `minDelta`/`maxDelta` gate; the estimate between fixes; the sync rate; accumulation |
+| [test_field_obstacles.cpp](tests/test_field_obstacles.cpp) | FieldObstacles: each element where its sensors see it, in MCL's map and RCL's; groups and names; every change reaching MCL and RCL, and a listener; nothing changed by a preview; RCL skipping a wall reading past a pin until the pin is taken (RCL alone puts the robot 12" off), its margin, a low element not blocking a high sensor; exclusion zones in both |
 | [test_sim.cpp](tests/test_sim.cpp) | The simulation's distance sensors and walls |
-| [template/test_template.cpp](tests/template/test_template.cpp) | The template's routes: as path previews, and on the simulated field with the six-bar robot, its sensors and MCL, set down 1.5" off its start on both axes. At 15 s odometry must be within 1" of the truth (0.2-0.6"; 1.2-1.8" with MCL's correction off), and the robot must settle within 1.5" of its target |
+| [test_goals.cpp](tests/test_goals.cpp) | Every motion names its target (`Motion::goal()`); a seed makes MCL repeat |
+| [test_autons.cpp](tests/test_autons.cpp) | Routines registered with `FBLIB_AUTON`: listed by the selector after those `registerAuton()` gave it, once, and run by it; `wait()` skipping its pause in a preview, and only in the previewing task |
+| [simulator/test_simulator.cpp](tests/simulator/test_simulator.cpp) | The library as the vexsim simulator builds it (Simulator.cpp with `VEXSIM` defined, against a stand-in that records the calls): the settings it reads told to the simulator with the code's values, settings from the run, the pose and each motion reported, nothing reported by a preview, a benchmark's task run with FBLib's motion, the run's seed, MCL left off, FieldObstacles moving the simulated field's elements by their groups' names |
+| [template/test_template.cpp](tests/template/test_template.cpp) | The template's routes: as path previews, and on the simulated field with the six-bar robot, its sensors and MCL, set down 1.5" off its start on both axes, the field's pins and scored bases coming and going as the routine says. At 15 s odometry must be within 1" of the truth (0.2-0.6"; 1.2-1.8" with MCL's correction off), and the robot must settle within 1.5" of its target. `setAllianceBaseScored()`, `setPinTaken()` and `startAutonomous()` reaching MCL and RCL alike; a wall reset skipping a pin in the beam until it is taken |
 
-GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan. They don't cover the selector and path preview, which need the brain's display, and the simulation is idealized: passing tests don't replace tuning on the robot.
+GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs them on every push with g++, clang++, ASan+UBSan and TSan, and runs the template in the vexsim simulator ([sim/check.py](sim/check.py)). They don't cover the selector and path preview, which need the brain's display (vexsim builds and runs both against a stand-in screen that draws nothing), and the simulation is idealized: passing tests don't replace tuning on the robot.
 
 ## Design decisions
 

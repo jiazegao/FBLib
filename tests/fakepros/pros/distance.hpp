@@ -19,6 +19,7 @@ public:
     virtual std::int32_t get_distance() { return get(); }
     virtual std::int32_t get_confidence();  // 0-63
     virtual std::int32_t get_object_size(); // 0-400, roughly how big the target looks
+    virtual double get_object_velocity() { return 0.0; }  // m/s: the stand-in's targets don't move
     std::uint8_t get_port() const { return mPort; }
 
 private:

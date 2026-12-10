@@ -1,6 +1,7 @@
 #include "robot/autons.hpp"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "pros/rtos.hpp"
@@ -13,10 +14,7 @@ using namespace FBLIB;
 
 namespace {
 
-// A preview only needs the path, so it skips the waits
-void wait(uint32_t ms) {
-    if (!chassis.isDryRun()) pros::delay(ms);
-}
+// (A preview only needs the path: the routes pause with FBLib's wait(), which it skips)
 
 /// Drive both sides at fixed power (-127..127), as the routes' open-loop
 /// pushes do. Not in a preview, which only simulates motions.
@@ -55,6 +53,10 @@ private:
 
 Timeline timeline;
 
+// (A // vexsim: comment says how a helper moves the robot, for vexsim's autonomous maker to
+// draw a call of it, and drag its point)
+
+// vexsim: point(x, y)
 void moveTo(float x, float y, uint32_t ms, const MoveToPointParams& params = {}) {
     timeline.next(ms);
     chassis.moveToPoint(x, y, static_cast<float>(ms), params, true);
@@ -83,28 +85,52 @@ constexpr float BACK_TO = 180.0f;
 // ============================================================================
 
 void initLocalization() {
-    chassis.mcl().setFieldMap(fieldMap);
-    for (const auto& base : rclBlockers) {
-        chassis.rcl().addCircleObstacle(base.x, base.y, base.radius);
-    }
+    // MCL's map and RCL's view of the field, from the one declaration, with
+    // every group as it starts
+    fieldObstacles.attach(chassis);
 }
 
-void startLocalization(const Pose& start, const std::vector<MclTracking::LineObstacle>* mclObstacles,
+void startLocalization(const Pose& start, const std::vector<MclTracking::LineObstacle>* exclusions,
                        int wallSensor) {
     chassis.setPose(start);
     if (chassis.isDryRun()) return;  // the preview simulates from `start`
+    // From here on MCL and RCL both ignore beams across the route's exclusion
+    // lines, the wall reset's included
+    fieldObstacles.setExclusions(exclusions);
     // Also re-centres MCL's particles and the RCL estimate on the result
     if (wallSensor >= 0) chassis.resetFromSensor(wallSensor);
-    chassis.mcl().setObstacles(mclObstacles);
+    if (LOG_MCL && !chassis.mcl().isLogging()) {
+        // One log a run, from the first start. With no card in, nextPath() is
+        // empty and nothing is logged.
+        const std::string path = MclLog::nextPath();
+        MclTracking::LogOptions options;
+        options.absentGroup = PIN_GROUP;  // the log's "pins off" and "bases scored" masks
+        options.absentCount = 12;
+        options.presentGroup = ALLIANCE_BASE_GROUP;
+        options.presentCount = 4;
+        if (!path.empty()) chassis.mcl().startLog(path, options);
+    }
     chassis.mcl().startTracking();
 }
 
+void startLocalizationHere(RouteLines lines, int wallSensor) {
+    const std::vector<MclTracking::LineObstacle>* obstacles = nullptr;
+    if (lines == RouteLines::LEFT) obstacles = &leftAutonObstacles;
+    if (lines == RouteLines::RIGHT) obstacles = &rightAutonObstacles;
+    startLocalization(chassis.getPose(), obstacles, wallSensor);
+}
+
+// (fieldObstacles tells MCL, RCL and, where the route runs in the vexsim
+// simulator, its field; in a path preview nothing changes)
+
 void setAllianceBaseScored(int index, bool scored) {
-    if (!chassis.isDryRun()) chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
+    if (index < 0 || index >= ALLIANCE_BASES) return;
+    fieldObstacles.setVisible(ALLIANCE_BASE_GROUP + index, scored);
 }
 
 void setPinTaken(int index, bool taken) {
-    if (!chassis.isDryRun()) chassis.mcl().setFieldGroup(PIN_GROUP + index, !taken);
+    if (index < 0 || index >= PINS) return;
+    fieldObstacles.setVisible(PIN_GROUP + index, !taken);
 }
 
 void startAutonomous() {
@@ -112,8 +138,10 @@ void startAutonomous() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
     setLiftHold(true);
     setClawPosition(CLAW_START);
-    for (int i = 0; i < 4; i++) setAllianceBaseScored(i, false);
-    for (int i = 0; i < 12; i++) setPinTaken(i, false);
+    // The field as a match starts: the alliance bases unscored, every pin and
+    // cup in place, and no route's exclusion lines yet
+    fieldObstacles.resetVisibility();
+    fieldObstacles.setExclusions(nullptr);
     // The autonomous win point needs the robot off the field perimeter at
     // 15 s: if a route runs long and the robot is near a wall, stop it and
     // back off at 14.7 s
@@ -330,5 +358,22 @@ void right5pinAWP() {
     wait(1000);
     setLift(800.0f);
 }
+
+void left2Pin() {
+    chassis.setPose({57.0f, 6.75f, vexToStdRad(90.0f)});
+    robot::startLocalizationHere(RouteLines::LEFT, 0);
+    chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false});
+    chassis.turnToPoint(23.5f, 23.5f, 1000, {.offset = 180.0f});
+    robot::openClaw(150.0f, 127);
+    chassis.moveToPoint(23.5f, 23.5f, 1200, {.forwards = false, .maxSpeed = 50.0f});
+    robot::setPinTaken(3, true);
+    robot::liftTo(LiftHeight::SECOND_STACK);
+    wait(300);
+    chassis.turnToHeading(240.0f, 800);
+    chassis.moveToPoint(47.0f, 23.5f, 2500, {.forwards = false, .maxSpeed = 60.0f});
+    robot::setAllianceBaseScored(2, true);
+    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500);
+}
+FBLIB_AUTON("Left 2 pin", left2Pin);
 
 }  // namespace robot
