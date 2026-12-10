@@ -68,7 +68,7 @@ The difference between "really off" and "it thought" is the localization error a
 
 The last line is the autonomous win point's perimeter rule (SC8): how long `autonomous()` took, and how far the robot's outline was from the nearest wall when it returned.
 
-**In the app.** `vexsim ui` in this folder opens vexsim's browser app. Its run bar has the saved runs of [.vexsim/launch.yaml](../.vexsim/launch.yaml): L_5P, R_5P, L_4P_E, Skills, Driver control and the replays of a log. It draws the field, the robot where it really is and where FBLib thinks it is, the distance sensors' beams, and plots of anything the run records. *Motions*, under the field, is the table above as the run makes it; *Settings*, in the run bar, is a form of every [setting](#settings), each with the value the code has for it.
+**In the app.** `vexsim ui` in this folder opens vexsim's browser app. Its run bar has the saved runs of [.vexsim/launch.yaml](../.vexsim/launch.yaml): L_5P, R_5P, L_4P_E, Skills, Driver control and the replays of a log. It draws the field, the robot where it really is and where FBLib thinks it is, the distance sensors' beams (faint where MCL left the reading out, and its readout of the sensors says why), the routine's exclusion lines in red, and plots of anything the run records. *Motions*, under the field, is the table above as the run makes it; *Settings*, in the run bar, is a form of every [setting](#settings), each with the value the code has for it.
 
 ## Routines over many runs: sweeps
 
@@ -197,6 +197,8 @@ In the app they are a form: the run bar's *Settings*. Each box shows the value t
 
 - **FBLib reports its pose** every odometry update. vexsim draws it beside the true pose and measures the difference.
 - **FBLib reports each motion:** its target when it starts (`Motion::goal()`), and its `MotionExit` when it ends. The program's own `moveToPoint()` motion says what it aims for too: the motion it chose once it starts, `moveDistance`'s end along the heading within 7.5" or the point.
+- **FBLib reports which readings MCL used** after each update, each sensor by its port: `used`, or why not (`obstacle`, `out_of_range`, `low_confidence`, `wall_angle`, `near_cut` or `disabled`, its `MclTracking::SensorStatus`). vexsim draws the beams of the ones left out fainter and gives the word in its readout of the sensors. Stopping MCL clears it. A vexsim from before this (its `sim.hpp` has no `VEXSIM_SENSOR_USE`) is told nothing.
+- **FBLib draws MCL's disabling obstacles** on the field in red, in the drawing layer `mcl_obstacles`: the exclusion lines a routine sets with `setMclObstacles()` (`MclTracking::setObstacles()`), each set in place of the last.
 - **FBLib takes the run's settings** when the `Chassis` is constructed, and tells vexsim which it reads, each with the value the code has; the program reads its own as it starts ([main.cpp](../src/main.cpp)), so the app's form has them before a run.
 - **FBLib lets the run choose the routine** (`AutonSelector::select()`), and **runs a routine by its name in the selected one's place**: `runSelected()`, which `runAuton()` calls, asks the simulator first (`simulator::runRoute()`).
 - **FBLib finishes its first preview before `initialize()` returns.** A simulated autonomous starts the moment `initialize()` returns, where a field leaves the robot disabled for a while.
