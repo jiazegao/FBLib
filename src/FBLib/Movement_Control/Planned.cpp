@@ -351,14 +351,16 @@ PlannedMotion::Command PlannedMotion::track(const Pose& pose, const PlanState& w
         // And with a large one it would turn right round, or stop where its terms cancel: it
         // comes back to the path at most so steeply, and the rest is held to what the gains are
         // good for.
-        constexpr double STEEPEST = 1.2, FAR = 0.3;  // rad, m
+        constexpr double STEEPEST = 1.2, FAR = 0.3, SMALL = 1.5 * M_PER_IN;  // rad, m, m
         const double most = std::max(1e-6, STEEPEST * std::fabs(u.wh));
-        // For a slide to come it would back up first where a bend is near and tight, by inches.
-        // And in a bend it would put an error to the side right by going ahead or behind until
-        // the bend has turned that into the other: past the end of a short arc by an inch or two,
-        // and to and fro where MCL's corrections move the pose about.
-        const double ready = std::clamp(u.v, -0.5 * std::fabs(speed), 0.5 * std::fabs(speed));
-        const double shunt = std::clamp(u.vy * aside, -0.25 * std::fabs(speed), 0.25 * std::fabs(speed));
+        // For a slide to come it would back up first where a bend is near and tight, by inches
+        const double pace = std::fabs(speed), ready = std::clamp(u.v, -0.5 * pace, 0.5 * pace);
+        // And in a bend it would put an error to the side right by going ahead or behind, until
+        // the bend has turned the one into the other. For a small one that isn't worth much: it
+        // took a grippy robot past the end of a short arc by an inch, and where MCL's corrections
+        // move the pose about, to and fro all the way.
+        const double shunt = std::clamp(u.vy * aside, -0.25 * pace, 0.25 * pace) +
+                             u.vy * (aside - std::clamp(aside, -SMALL, SMALL));
         // Where the plan all but waits for it, it doesn't turn on with the plan either: that
         // and its way back can cancel out, and it stood there
         const double turning = std::min(1.0, 2.0 * mRate) * (want.omega + u.w);
