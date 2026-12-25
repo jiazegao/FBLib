@@ -398,6 +398,21 @@ TEST(Curve_APathDrivenBackwards) {
 // The path through points
 // ============================================================================
 
+// With the robot at its end already, a path is the turn to its end heading, or
+// nothing at all
+TEST(Curve_APathWithNowhereToGoTurnsToItsEnd) {
+    for (bool forwards : {true, false}) {
+        TestRobot r;  // at the origin, facing +Y
+        MotionResult result = r.chassis.moveThrough({{0.2f, 0.2f}}, 3000, {.forwards = forwards}, {.endHeading = 90.0f});
+        CHECK(result.exit == MotionExit::Settled);
+        CHECK_LT(r.trueHeadingErrorDeg(90.0f), 4.0f);
+        CHECK_LT(r.trueDistanceTo(0.0f, 0.0f), 1.0f);
+        result = r.chassis.moveThrough({{0.2f, 0.2f}}, 3000, {.forwards = forwards});
+        CHECK(result.exit == MotionExit::Finished);
+        CHECK_LT(result.durationMs, 20.0f);
+    }
+}
+
 // Points that nearly coincide are one: a curve between two of them would be a
 // loop the size of the gap
 TEST(PathThrough_PointsThatNearlyCoincideAreOne) {
