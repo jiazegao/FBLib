@@ -103,11 +103,12 @@ struct SettleParams {
 //
 // The end. With the plan over, the robot takes up what's left along its
 // heading and turns to the way the plan ends. If it's out of tolerance to the
-// side by then, it turns to its target, drives there and turns back, four times
-// at most, and only with the time for it before the timeout. A robot with its grip or its weight at one end turns about a point
-// off its middle, and each turn moves its middle aside: that point is measured
-// and allowed for too. Before it turns on the spot the robot comes to rest,
-// since nothing stops one on four omni wheels that slides while it turns.
+// side by then, it turns to its target, drives there and turns back, four
+// times at most, and only with the time for it before the timeout. A robot
+// with its grip or its weight at one end turns about a point off its middle,
+// and each turn moves its middle aside: that point is measured and allowed for
+// too. Before it turns on the spot the robot comes to rest, since nothing
+// stops one on four omni wheels that slides while it turns.
 // Chassis ends the motion as it does any other (ExitConditions).
 //
 // In a preview the plan is the robot's, and the ideal drive follows it.

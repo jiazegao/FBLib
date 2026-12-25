@@ -461,8 +461,8 @@ PlannedMotion::Command PlannedMotion::comeToRest(const Pose& pose, double dt, co
     if (std::fabs(toFace) <= ON_COURSE && away > 0.3 * near) {
         command.v = std::clamp(PER_INCH * along, -FASTEST, FASTEST) * std::cos(3.0 * toFace);
     }
-    const double toTurn = std::fabs(toFace) + (mAiming && mFaces ? std::fabs(std::remainder(turn - toFace, TURN)) : 0.0);
-    out.remaining = static_cast<float>(out.distanceError + toTurn * ctx.trackWidth / 2.0);
+    const double turnBack = mAiming && mFaces ? std::fabs(std::remainder(turn - toFace, TURN)) : 0.0;
+    out.remaining = static_cast<float>(out.distanceError + (std::fabs(toFace) + turnBack) * ctx.trackWidth / 2.0);
 
     // Driven while it turns harder than its wheels hold it, it would swing round the point.
     // (They hold twice what a plan asks of them in a bend.)
