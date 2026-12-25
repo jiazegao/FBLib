@@ -37,7 +37,7 @@ constexpr double MOST_SLIDE = 0.12, LEARNING_S = 0.25;
 constexpr double PIVOT_CHANGED = 0.5;               // inches: the gains are worked out again
 
 // Coming to rest
-constexpr double NEAR = 0.6, NEAREST = 0.5;     // what it goes for: this share of the tolerance, and no
+constexpr double CLOSE = 0.6, CLOSEST = 0.5;    // what it goes for: this share of the tolerance, and no
                                                 // more than so many inches
 constexpr double PER_INCH = 9.0;                // in/s for each inch still to go...
 constexpr double FASTEST = 24.0;                // ... at most
@@ -259,7 +259,7 @@ MotionOutput PlannedMotion::update(const Pose& pose, float dt, const MotionConte
         }
         command = track(pose, want);
     } else {
-        if (std::fabs(end.v) > 1e-6 || !mParams.settle) {
+        if (mLimits.endSpeed > 0.0 || !mParams.settle) {
             out.done = true;
             out.exit = MotionExit::Passed;
             return out;
@@ -351,7 +351,7 @@ PlannedMotion::Command PlannedMotion::track(const Pose& pose, const PlanState& w
         // And with a large one it would turn right round, or stop where its terms cancel: it
         // comes back to the path at most so steeply, and the rest is held to what the gains are
         // good for.
-        constexpr double STEEPEST = 1.2, FAR = 0.3, SMALL = 1.5 * M_PER_IN;  // rad, m, m
+        constexpr double STEEPEST = 1.2, FURTHEST = 0.3, SMALL = 1.5 * M_PER_IN;  // rad, m, m
         const double most = std::max(1e-6, STEEPEST * std::fabs(u.wh));
         // For a slide to come it would back up first where a bend is near and tight, by inches
         const double pace = std::fabs(speed), ready = std::clamp(u.v, -0.5 * pace, 0.5 * pace);
@@ -360,13 +360,13 @@ PlannedMotion::Command PlannedMotion::track(const Pose& pose, const PlanState& w
         // took a grippy robot past the end of a short arc by an inch, and where MCL's corrections
         // move the pose about, to and fro all the way.
         const double shunt = std::clamp(u.vy * aside, -0.25 * pace, 0.25 * pace) +
-                             u.vy * (aside - std::clamp(aside, -SMALL, SMALL));
+                             u.vy * (std::clamp(aside, -FURTHEST, FURTHEST) - std::clamp(aside, -SMALL, SMALL));
         // Where the plan all but waits for it, it doesn't turn on with the plan either: that
         // and its way back can cancel out, and it stood there
         const double turning = std::min(1.0, 2.0 * mRate) * (want.omega + u.w);
         command.v = (speed * std::cos(eh) + ready + shunt + u.vx * ex + u.vh * std::clamp(heading, -1.0, 1.0)) /
                     M_PER_IN;
-        command.w = turning + u.wx * std::clamp(ex, -FAR, FAR) + u.wh * heading +
+        command.w = turning + u.wx * std::clamp(ex, -FURTHEST, FURTHEST) + u.wh * heading +
                     most * std::tanh(u.wy * aside / most);
     }
     // Catching up, it isn't asked for speed and turning together beyond what holds it: that
@@ -388,7 +388,7 @@ PlannedMotion::Command PlannedMotion::comeToRest(const Pose& pose, double dt, co
                                                  MotionOutput& out) {
     Command command;
     const PlanState& goal = mPlan.back();
-    const double tolerance = mParams.targetTolerance, near = std::min(NEAR * tolerance, NEAREST);
+    const double tolerance = mParams.targetTolerance, near = std::min(CLOSE * tolerance, CLOSEST);
     const double turn = mFaces ? std::remainder(goal.heading - pose.theta, TURN) : 0.0;
     const double c = std::cos(pose.theta), s = std::sin(pose.theta);
     if (!mArrived) {
@@ -414,7 +414,7 @@ PlannedMotion::Command PlannedMotion::comeToRest(const Pose& pose, double dt, co
         return std::fabs(first) + (mFaces ? std::fabs(std::remainder(turn - first, TURN)) : 0.0);
     };
     if (mAiming) {
-        if (away < NEAR * near || (away <= near && ctx.speed < STILL) || mElapsed >= mAimBy) {
+        if (away < CLOSE * near || (away <= near && ctx.speed < STILL) || mElapsed >= mAimBy) {
             mAiming = false;  // there, or it won't get there: it has yet to turn back
             out.restartProgress = true;
         }
