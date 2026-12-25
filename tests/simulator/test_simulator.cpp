@@ -342,6 +342,33 @@ TEST(Simulator_ABenchmarkRunsAnyMotionByItsName) {
     back.options["backwards"] = "on";
     CHECK(ran("moveThrough", back, {-16.0f, -24.0f, 0.0f}, 90.0f) == "moveThrough");
 
+    // The planned ones tell vexsim their plan as they drive it, a place a tick
+    // from the start to the target
+    const auto planned = [&](const std::string& motion, const vexsim::Task& given, const Pose& end, float headingDeg) {
+        CHECK(ran(motion, given, end, headingDeg) == motion);
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        const auto& plan = calls().plan;  // (seconds, x and y of each)
+        REQUIRE(plan.size() > 50);
+        CHECK_NEAR(plan.front()[1], 0.0, 0.5);
+        CHECK_NEAR(plan.front()[2], 0.0, 0.5);
+        CHECK_NEAR(plan.back()[1], end.x, 0.5);
+        CHECK_NEAR(plan.back()[2], end.y, 0.5);
+        CHECK_NEAR(plan[50][0] - plan[0][0], 0.5, 0.05);
+    };
+    planned("movePlanned", path, {16.0f, 24.0f, 0.0f}, 90.0f);
+    vexsim::Task arc = pose;
+    arc.options["radius"] = "20", arc.options["degrees"] = "90";  // (its own way of saying the arc above)
+    planned("movePlannedArc", arc, {20.0f, 20.0f, 0.0f}, 90.0f);
+    vexsim::Task line;
+    line.type = "drive";
+    line.distance = -30.0;
+    planned("movePlannedDistance", line, {0.0f, -30.0f, 0.0f}, 0.0f);
+    vexsim::Task near;
+    near.type = "move_to_point";
+    near.x = 2.0, near.y = 2.0;
+    near.options["heading"] = "0";
+    CHECK(ran("settleAt", near, {2.0f, 2.0f, 0.0f}, 0.0f) == "settleAt");
+
     vexsim::Task turn;
     turn.type = "turn_to_heading";
     turn.theta = 90.0;
