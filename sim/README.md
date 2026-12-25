@@ -111,6 +111,7 @@ vexsim bench sim/scenarios/turn_90.yaml --seeds 30
 vexsim bench sim/scenarios/drive_48.yaml --seeds 30
 vexsim bench sim/scenarios/to_pose.yaml --seeds 30
 vexsim bench sim/scenarios/s_curve.yaml --seeds 30
+vexsim bench sim/scenarios/paths.yaml --seeds 30
 ```
 
 | Scenario | Task | FBLib motion |
@@ -119,8 +120,9 @@ vexsim bench sim/scenarios/s_curve.yaml --seeds 30
 | [drive_48.yaml](scenarios/drive_48.yaml) | drive 48" and stop | `moveDistance` |
 | [to_pose.yaml](scenarios/to_pose.yaml) | from the origin to (30, 30) facing +y | `moveBoomerang` |
 | [s_curve.yaml](scenarios/s_curve.yaml) | an S through four waypoints, shoved sideways on the way | `moveRAMSETE` |
+| [paths.yaml](scenarios/paths.yaml) | the same S, not shoved | `moveThrough`, `movePurePursuit` and `movePlanned` |
 
-A controller's `motion` runs another of the chassis's motions for the task, by its name: `moveThrough`, `movePurePursuit` or `movePlanned` along a path, `moveArc` to a pose, `swingToHeading` to a heading. What the task doesn't say (an arc's radius, a swing's side) is an option too ([settings](#settings)). So motions are compared on the same task and seeds:
+A controller's `motion` runs another of the chassis's motions for the task, by its name: `moveThrough`, `movePurePursuit` or `movePlanned` along a path, `moveArc` to a pose, `swingToHeading` to a heading. What the task doesn't say (an arc's radius, a swing's side) is an option too ([settings](#settings)). So motions are compared on the same task and seeds, as [paths.yaml](scenarios/paths.yaml) does ([what it shows](#what-the-motions-that-curve-show)):
 
 ```yaml
 controllers:  # a path through the task's waypoints, three ways
@@ -276,7 +278,7 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 |---|---|
 | [robot.yaml](robot.yaml) | 1239E's six-bar robot as vexsim models it: the drive with its two 5.5 W motors, the mass, the tracking wheel, the six distance sensors with the errors the team's SD-card logs show. A copy of vexsim's `examples/robots/1239e_six_bar_as_logged.yaml`; its header says from which commit |
 | [field.yaml](field.yaml) | The 2026-27 field: walls, bases, and the pins and scored bases a routine can take away or add |
-| [scenarios/](scenarios) | The four benchmarks |
+| [scenarios/](scenarios) | The five benchmarks |
 | [check.py](check.py) | What a push has to keep true in the simulator (below) |
 | [../.vexsim/launch.yaml](../.vexsim/launch.yaml), [sweeps.yaml](../.vexsim/sweeps.yaml) | The saved runs (the two routes, driver control, and the replay of a log) and sweeps (routes, gains, MCL's constants), for the commands above and the app |
 
@@ -314,12 +316,31 @@ These are simulation results on vexsim's model of the six-bar robot (6 December 
 |---|---|---|
 | Turn 90° | ends `Stopped` 3.6° off every time (0.68 s); 3% within 2° | kD 8 in place of 11.17: `Settled` every time, 1.3° off, 0.55 s, 87% within 2°. Or kP 240: 1.2° off, 0.67 s |
 | Drive 48" | 0.7" off (1.1" at the 95th percentile), 87% within 1" | kD 0.6: 0.4" off, 100%. kP 14, kD 1.0: 0.2" off, 100% |
-| Boomerang to (30, 30) | flat out: 3.7" off, and odometry 3.9" off, because the robot slides in the curve | `maxSpeed` 100: 1.5" off, 73% within 2" and 3°. At 60 and below it times out or stalls 7-24" short |
+| Boomerang to (30, 30) | flat out: 3.7" off, and odometry 3.9" off, because the robot slides in the curve (it has a [bend limit](#what-the-motions-that-curve-show) since) | `maxSpeed` 100: 1.5" off, 73% within 2" and 3°. At 60 and below it times out or stalls 7-24" short |
 | RAMSETE S-curve with a shove | flat out: `Settled` every time in 3.5 s, 1.8" off at the end, which is how far off its own position is (no sideways wheel: it slides 6.0" wide in the bends and can't see it) | `maxSpeed` 90 with `bBar` 4: strays 3.1", `Settled` in 3.9 s, 1.3" off at the end |
 
 Two things in the first results looked like the library's, not the robot's:
 - **The stall exit could end a motion that was moving.** RAMSETE did, at 17 in/s on the S-curve; it slows for the end now and settles ([below](#what-the-makers-first-routes-showed)). The boomerang still does at `maxSpeed` 40, at 5 in/s and 24" short.
 - **The boomerang and RAMSETE don't finish at low speed limits** (boomerang at 60 and below, RAMSETE at 50): they time out short of the target. For RAMSETE this is the robot: `maxSpeed` caps the output a side gets, this drive needs about 4 V between its sides to turn at all, and at 50 (4.7 V) a bend leaves it 6 in/s.
+
+## What the motions that curve show
+
+25 December 2026, with the bend limit (`maxLateralAccel`) and the newer motions: [to_pose.yaml](scenarios/to_pose.yaml) and [paths.yaml](scenarios/paths.yaml), 30 trials a row, on odometry alone. The template sets no limit; vexsim works out 32 in/s² for this robot.
+
+| Motion | Bend limit | Time | Off its target, in truth | Furthest from its path |
+|---|---|---|---|---|
+| `moveBoomerang` to (30, 30) | none | 1.9 s | 3.7" | |
+| | 32 | 2.4 s | 1.4" | |
+| | 15 | 3.4 s | 1.1" | |
+| `moveThrough` along the S | 32 | 4.6 s | 1.5" | 3.6" |
+| | 15 | 7.1 s | 1.5" | 5.0" |
+| `movePurePursuit` | 32 | 4.8 s | 1.7" | 2.5" |
+| | 15 | 9.7 s | 1.5" | 3.4" |
+| `movePlanned` | 32 | 4.0 s | 1.5" | 1.5" |
+| | 15 | 4.8 s | 1.5" | 1.5" |
+
+- **What's left at the end of a path is the odometry's:** 1.4 of those 1.5 inches. No sideways wheel, and no MCL in these runs, so nothing sees the robot slide.
+- **A slow bend is hard for this robot.** It takes nearly 5 V between its sides to turn at all, so in one RAMSETE and pure pursuit run wide, and take their time coming back. The plan knows that (`drive_kt`), and loses 0.8 s to the lower limit where they lose 2.5 and 4.8. The six-bar as its CAD has it turns more easily, and there the three are close ([README](../README.md#which-one-for-a-path)).
 
 ## What the maker's first routes showed
 

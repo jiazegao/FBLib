@@ -190,6 +190,8 @@ In the simulator, on 1239E's six-bar with its limit of 13 in/s² and with tracti
 | `movePurePursuit` | 4.0 s, 0.8", 0.9" | 2.0 s, 0.5", 0.6" |
 | `movePlanned` | 3.1 s, 0.9", 0.7" | 2.0 s, 0.4", 0.4" |
 
+On a robot that turns reluctantly the plan is further ahead, since its drive model knows (`kT`): on this one as its logs show it, a slow S-curve takes `movePlanned` 4.8 s and `moveThrough` 7.1 ([sim/README.md](sim/README.md#what-the-motions-that-curve-show)).
+
 `moveRAMSETE` follows a list of poses you made some other way.
 
 ### Blocking, async and when a motion ends
