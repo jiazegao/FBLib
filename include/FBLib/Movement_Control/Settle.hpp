@@ -32,6 +32,11 @@ namespace FBLIB {
 // there is held or shoved, and the motion ends Stopped or Stalled, with the
 // miss it has.
 //
+// Rolling while it turns, it keeps to the motion's bend limit: it turns first
+// and drives then. A motion that hands over with a long turn still to make
+// says `there` (start()): then the robot drives to the point first and turns
+// there, at rest. Turning on the way, it slid off by inches.
+//
 // It turns about a point that may not be its tracking centre (TurningPoint,
 // Motion.hpp). So what it lines up with the target, and drives there, is that
 // point: to where the turn to the final heading then leaves the tracking
@@ -55,13 +60,15 @@ public:
         float targetTolerance{1.0f};    // inches
         float headingTolerance{2.0f};   // degrees
         float push{100.0f};             // motor units per second (see above); 0 = never
+        float maxLateralAccel{0.0f};    // in/s² sideways as it rolls and turns; 0 = no limit
     };
 
     static constexpr float TURN_SPEED = 70.0f;  // motor units
     static constexpr int TRIES = 4;
 
-    /// Settle on `end`: its position, facing its theta
-    void start(const Pose& end, const Options& options);
+    /// Settle on `end`: its position, facing its theta. `there`: drive to it
+    /// first, whichever way that is, and turn there.
+    void start(const Pose& end, const Options& options, bool there = false);
 
     /// One control tick, with the errors, the proximity and the wheel travel
     /// still to go filled in
@@ -92,6 +99,7 @@ private:
     Options mOptions;
     Phase mPhase{Phase::Turn};
     int mTried{0};
+    bool mArriving{false};         // Drive: on its way there first (start())
     bool mBackwards{false};        // Aim/Drive: backing onto the target
     float mAiming{0.0f};           // Aim: for so long (seconds)
     float mHeading{0.0f};          // Drive: the heading it was aimed with

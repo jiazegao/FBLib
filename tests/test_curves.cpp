@@ -135,16 +135,16 @@ TEST(Curve_KeepsItsBendsToTheLimit) {
                                     name, robots.hardest, robots.seconds, own.hardest, own.seconds, none.hardest, none.seconds));
         // An arc and a path know their bends ahead. The other two steer at a
         // point with the angular PID, whose turns the drive follows a tenth
-        // of a second late: for a moment they go further
+        // of a second late: for a moment they go further, to twice as hard
         const bool knows = std::string(name) == "moveArc" || std::string(name) == "moveThrough";
-        CHECK_LT(robots.hardest, 25.0f * (knows ? 1.3f : 2.5f));
+        CHECK_LT(robots.hardest, 25.0f * (knows ? 1.3f : 2.25f));
         CHECK_GT(own.hardest, robots.hardest);
-        CHECK_LT(own.hardest, 60.0f * (knows ? 1.3f : 2.5f));
+        CHECK_LT(own.hardest, 60.0f * (knows ? 1.3f : 2.0f));
         CHECK_GT(none.hardest, own.hardest);
         CHECK_GT(robots.seconds, none.seconds);  // what it costs
         // No limit anywhere is as before there was one. moveThrough has always
         // had one of its own, half of maxAccel
-        if (std::string(name) != "moveThrough") CHECK_NEAR(unlimited.hardest, none.hardest, 20.0f);
+        if (std::string(name) != "moveThrough") CHECK_NEAR(unlimited.hardest, none.hardest, 8.0f);
         else CHECK_LT(unlimited.hardest, none.hardest);
     }
 }
@@ -285,6 +285,118 @@ TEST(Curve_ABoomerangArrivesHoweverFarItHasToTurn) {
         }
     }
     fbtest::note(fbtest::format("%d poses", runs));
+}
+
+// A pose that faces back the way the robot came: it drives to it and turns
+// there. Turning on the way, at the lateral PID's speed, it slid off by five
+// inches, which its odometry didn't see.
+TEST(Curve_ABoomerangFacingBackTurnsOnItsTarget) {
+    for (float limit : {13.0f, 30.0f}) {
+        for (const Pose& at : {Pose{36.0f, 0.0f}, Pose{24.0f, 0.0f}, Pose{40.0f, 10.0f}}) {
+            for (bool forwards : {true, false}) {
+                const float side = forwards ? 1.0f : -1.0f;  // (backwards, to one behind it)
+                TestRobot r(facingX(limit));
+                r.chassis.moveBoomerang(side * at.x, side * at.y, 270.0f, 9000, {.forwards = forwards}, true);
+                if (!forwards) {
+                    r.chassis.cancelMotion();
+                    r.chassis.moveBoomerang(side * at.x, side * at.y, 270.0f, 9000, {.forwards = false}, true);
+                }
+                const Bend b = watchBends(r);
+                const MotionResult result = r.chassis.lastResult();
+                fbtest::note(fbtest::format("limit %.0f, (%.0f, %.0f)%s: %s after %.0f ms, %.0f in/s² at the hardest, %.2f in off", limit,
+                                            side * at.x, side * at.y, forwards ? "" : " backwards", toString(result.exit), result.durationMs,
+                                            b.hardest, r.trueDistanceTo(side * at.x, side * at.y)));
+                CHECK(result.exit == MotionExit::Settled);
+                CHECK_LT(b.hardest, 2.0f * limit);
+                CHECK_LT(r.trueDistanceTo(side * at.x, side * at.y), 1.2f);
+            }
+        }
+    }
+}
+
+// A chained one that has gone past the carrot turns to its target before it
+// drives there. Doing both at full power it could go round it for good, in one
+// run of six from here.
+TEST(Curve_AChainedBoomerangDoesntGoRoundItsTarget) {
+    float longest = 0.0f;
+    for (bool forwards : {true, false}) {
+        for (int run = 0; run < 30; run++) {
+            RobotOptions o;  // facing +Y
+            o.config.maxLateralAccel = 13.0f;
+            TestRobot r(o);
+            const float side = forwards ? -1.0f : 1.0f;
+            const MotionResult result =
+                r.chassis.moveBoomerang(side * 20.0f, side * -16.0f, 90.0f, 0, {.forwards = forwards, .minSpeed = 40.0f});
+            CHECK(result.exit == MotionExit::Passed);
+            longest = std::max(longest, result.durationMs);
+        }
+    }
+    fbtest::note(fbtest::format("60 runs, the longest %.0f ms", longest));
+    CHECK_LT(longest, 5000.0f);
+}
+
+// An arc whose radius isn't the one along the robot's heading begins with a
+// turn onto it, a much tighter bend than the arc's own
+TEST(Curve_AnArcIsTurnedOntoFirst) {
+    for (const Pose& at : {Pose{30.0f, 10.0f}, Pose{-30.0f, 20.0f}, Pose{20.0f, 10.0f}, Pose{-20.0f, 30.0f}}) {
+        RobotOptions o;  // facing +Y
+        o.config.maxLateralAccel = 13.0f;
+        TestRobot r(o);
+        const float radius = 0.75f * std::hypot(at.x, at.y) * (at.x < 0.0f ? 1.0f : -1.0f);
+        r.chassis.moveArc(at.x, at.y, radius, 8000, {}, true);
+        const Bend b = watchBends(r);
+        fbtest::note(fbtest::format("(%.0f, %.0f), radius %.0f: %.0f in/s² at the hardest, %.2f s", at.x, at.y, radius, b.hardest, b.seconds));
+        CHECK(r.chassis.lastResult().exit == MotionExit::Settled);
+        CHECK_LT(b.hardest, 2.7f * 13.0f);
+    }
+}
+
+// The tolerance says when the robot is there, not how far it follows its path
+TEST(Curve_AWideToleranceDoesntCutAPathShort) {
+    float sum = 0.0f, worst = 0.0f;
+    int n = 0;
+    for (float x : {-30.0f, -15.0f, 15.0f, 30.0f}) {
+        for (float y : {20.0f, 50.0f}) {
+            for (float endHeading : {0.0f, 60.0f, 300.0f}) {
+                TestRobot r;
+                const MotionResult result = r.chassis.moveThrough({{x, y}}, 0, {.targetTolerance = 6.0f}, {.endHeading = endHeading});
+                CHECK(result.exit == MotionExit::Settled);
+                const float off = r.trueDistanceTo(x, y);
+                sum += off;
+                worst = std::max(worst, off);
+                n++;
+            }
+        }
+    }
+    fbtest::note(fbtest::format("%.2f in off on average, %.2f at most", sum / n, worst));
+    CHECK_LT(sum / n, 0.5f);
+    CHECK_LT(worst, 1.5f);
+}
+
+// Kept from its target by a wall it gives up as it always has. What was left
+// at the least isn't forgotten, or creeping along the wall counts as getting
+// nearer, for half a minute.
+TEST(Curve_APathGivesUpAtAWall) {
+    for (float limit : {0.0f, 20.0f}) {
+        for (float y : {65.0f, 68.0f}) {
+            RobotOptions o;
+            o.start = {0.0f, 20.0f, HALF_PI};
+            o.drive.walls = true;
+            o.config.maxLateralAccel = limit;
+            TestRobot r(o);
+            r.chassis.moveThrough({{10.8f, 45.0f}, {18.0f, y}}, 0, {}, {}, true);
+            float waited = 0.0f;
+            while (!r.chassis.isSettled() && waited < 20.0f) {
+                pros::delay(10);
+                waited += 0.01f;
+            }
+            const bool over = r.chassis.isSettled();
+            r.chassis.cancelMotion();
+            fbtest::note(fbtest::format("limit %.0f, y = %.0f: %s after %.1f s", limit, y, over ? toString(r.chassis.lastResult().exit) : "going on", waited));
+            CHECK(over);
+            CHECK_LT(waited, 8.0f);
+        }
+    }
 }
 
 // The speed a bend may be taken at can be less than friction leaves of its
@@ -464,10 +576,12 @@ TEST(Curve_APreviewDoesWhatTheRobotDoes) {
     const std::vector<std::pair<const char*, Go>> motions = {
         {"moveBoomerang", [](Chassis& c, float x, float y, float h) { return c.moveBoomerang(x, y, h, 0); }},
         {"moveThrough", [](Chassis& c, float x, float y, float h) { return c.moveThrough({{x, y}}, 0, {}, {.endHeading = h}); }},
+        {"movePurePursuit", [](Chassis& c, float x, float y, float h) { return c.movePurePursuit({{x, y}}, 0, {}, {.endHeading = h}); }},
+        {"movePlanned", [](Chassis& c, float x, float y, float h) { return c.movePlanned({{x, y}}, 0, {}, {.endHeading = h}); }},
     };
     for (const auto& [name, go] : motions) {
         float most = 0.0f;
-        for (const Pose& at : {Pose{0.0f, 24.0f}, Pose{8.0f, 24.0f}, Pose{16.0f, 12.0f}, Pose{24.0f, 36.0f}}) {
+        for (const Pose& at : {Pose{0.0f, 24.0f}, Pose{8.0f, 24.0f}, Pose{16.0f, 12.0f}, Pose{24.0f, 36.0f}, Pose{0.0f, 12.0f}}) {
             for (float heading = 0.0f; heading < 360.0f; heading += 60.0f) {
                 TestRobot driven, previewed;
                 const MotionResult real = go(driven.chassis, at.x, at.y, heading);

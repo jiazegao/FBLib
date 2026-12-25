@@ -29,10 +29,11 @@ void checkHonestSettle(const TestRobot& r, const MotionResult& result, float dis
     CHECK_LT(result.exitSpeed, exits.stopSpeed);
     CHECK_LT(result.exitTurnSpeed, exits.stopTurnSpeed);
     // The true speeds a moment later. The exit measures odometry over a 30 ms
-    // window that lags the truth by 10-20 ms, so allow some slack: the bug
-    // this catches ended turns still spinning at over 100 deg/s.
+    // window that lags the truth by 10-20 ms, so allow some slack (one run in
+    // 400 is still at 21 deg/s): the bug this catches ended turns still
+    // spinning at over 100 deg/s.
     CHECK_LT(std::fabs(r.world.speed()), exits.stopSpeed + 2.0);
-    CHECK_LT(std::fabs(radToDeg(static_cast<float>(r.world.turnRate()))), exits.stopTurnSpeed + 7.0f);
+    CHECK_LT(std::fabs(radToDeg(static_cast<float>(r.world.turnRate()))), exits.stopTurnSpeed + 10.0f);
     if (!std::isnan(result.distanceError)) CHECK_LT(result.distanceError, distTol);
     if (!std::isnan(result.headingError)) CHECK_LT(result.headingError, headingTolDeg);
 }
@@ -366,6 +367,32 @@ TEST(Exit_RestartProgressForANewPhase) {
 
 // moveToPoint holds the heading it locked onto, so a knock near the end
 // doesn't send it off sideways (the README always said it did).
+/// A robot on a way round: what's left grows from 10 to 20 inches while it is
+/// underway, and falls back to 12
+class WayRound : public Motion {
+public:
+    MotionOutput update(const Pose&, float dt, const MotionContext&) override {
+        mTime += dt;
+        MotionOutput out;
+        out.underway = mTime < 2.0f;
+        out.remaining = mTime < 0.5f ? 15.0f - 10.0f * mTime : out.underway ? 20.0f : std::max(20.0f - 5.0f * (mTime - 2.0f), 12.0f);
+        return out;
+    }
+
+private:
+    float mTime{0.0f};
+};
+
+// A motion that is underway gets the time for it. But what it had left at the
+// least counts all the same: coming nearer than it is now isn't progress.
+TEST(Exit_UnderwayWaitsAndForgetsNothing) {
+    TestRobot r;
+    const MotionResult result = r.chassis.runMotion(std::make_unique<WayRound>());
+    fbtest::note(fbtest::format("%s after %.0f ms", toString(result.exit), result.durationMs));
+    CHECK(result.exit == MotionExit::Stalled);
+    CHECK_NEAR(result.durationMs, 3000.0f, 100.0f);  // stallTimeoutMs after it stopped being so
+}
+
 TEST(Exit_MoveToPointHoldsLockedHeading) {
     TestRobot r;  // facing +Y
     r.chassis.moveToPoint(0.0f, 7.0f, 3000, {}, true);  // inside 7.5": locked from the start

@@ -2,15 +2,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace FBLIB {
 
 namespace {
 /// Aim: facing the target within this, start driving to it
 constexpr float AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
-/// Aiming goes on for no longer than this (seconds): where the robot turns
-/// about isn't known to the inch, and so close to its target the way there may
-/// turn as the robot does
+/// Aiming goes on for no longer than this (seconds), and as long as the way
+/// takes: where the robot turns about isn't known to the inch, and so close to
+/// its target the way there may turn as the robot does
 constexpr float AIMS_S = 1.5f;
 /// The push: it starts once the robot has been at rest this long, and stops
 /// this far inside the tolerance
@@ -27,12 +28,20 @@ constexpr float AHEAD_CHANGED = 0.5f;
 /// each in/s it rolls along its heading. A robot whose weight is ahead of the
 /// point it turns about is thrown forwards as it does.
 constexpr float HOLD = 3.0f;
+/// On its way to the target first, it steers at it as it drives if it is no
+/// further off than the first (else it turns first: too slow a turn would have
+/// it go round the target), and until so near (inches): from there on, the way
+/// to it swings with every tenth of an inch
+constexpr float STEERS_IN = 30.0f * DEG_TO_RAD;
+constexpr float STEERS_TO = 4.0f;
 }  // namespace
 
-void PoseSettle::start(const Pose& end, const Options& options) {
+void PoseSettle::start(const Pose& end, const Options& options, bool there) {
     mEnd = end;
     mOptions = options;
-    mPhase = Phase::Turn;  // (it aims, if it has to, once it is at rest)
+    mPhase = there ? Phase::Drive : Phase::Turn;  // (it aims, if it has to, once it is at rest)
+    mArriving = there;
+    mHeading = std::numeric_limits<float>::quiet_NaN();
     mTried = 0;
     mRestartProgress = true;  // the settle counts turning, which what led to it may not have
     mDrivePush = {};
@@ -51,6 +60,7 @@ void PoseSettle::aim(float along, const MotionContext& ctx) {
 
 void PoseSettle::turnBack(const MotionContext& ctx) {
     mPhase = Phase::Turn;
+    mArriving = false;
     mDrivePush = {};
     mTurnPush = {};
     ctx.angularPID.reset();
@@ -94,6 +104,16 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     const float sideways = way * std::sin(offAxis);
     const float halfTrack = ctx.trackWidth * 0.5f;
 
+    if (mArriving && std::isnan(mHeading)) {  // it sets off to the target
+        mBackwards = along < 0.0f;
+        mHeading = pose.theta;
+        ctx.angularPID.reset();  // (what it steered at until now was another way)
+        if (std::fabs(angleDiffRad(mBackwards ? pose.theta + PI : pose.theta, bearing)) > STEERS_IN) {
+            mArriving = false;
+            aim(along, ctx);
+        }
+    }
+
     // Out of tolerance, and not for what's left along the heading: aim. Inside
     // the tolerance this can't trigger, so it doesn't dither; and only at rest,
     // with the time for it (see the header).
@@ -106,7 +126,7 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     }
     // Swung onto it while aiming, or no nearer to facing it: back
     mAiming = mPhase == Phase::Aim ? mAiming + dt : 0.0f;
-    if (mPhase == Phase::Aim && (way < 0.5f * tol || mAiming > AIMS_S)) turnBack(ctx);
+    if (mPhase == Phase::Aim && (way < 0.5f * tol || mAiming > AIMS_S + way / DRIVES_AT)) turnBack(ctx);
     // Or out of time: the heading first
     if (mPhase != Phase::Turn && std::fabs(headingError) / TURNS_AT + 0.5f * RESTS_S > ctx.timeLeft) {
         mTried = TRIES;
@@ -116,6 +136,7 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     // Turning on the spot: the PID's command within TURN_SPEED, and what a
     // robot that this doesn't move needs on top
     const float turnMost = std::min(TURN_SPEED, mOptions.maxSpeed);
+    const float rollMost = turningSpeed(mOptions.maxLateralAccel, ctx);  // (as it turns now)
     auto turn = [&](float error, float tolerance) {
         return clamp(ctx.angularPID.update(error, dt), -turnMost, turnMost) +
                push(mTurnPush, error, tolerance, ctx.atRest, dt);
@@ -142,16 +163,19 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         }
     }
     if (mPhase == Phase::Drive) {
-        lateral = ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt);
+        if (mArriving && way > STEERS_TO) mHeading = mBackwards ? wrapRad(bearing + PI) : bearing;
+        lateral = clamp(ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt), -rollMost, rollMost);
         angular = ctx.angularPID.update(angleDiffRad(pose.theta, mHeading), dt);
-        remaining = way + std::fabs(headingError) * halfTrack;
+        if (mArriving) angular = clamp(angular, -turnMost, turnMost);
+        // (it may have to turn to it first, away from the final heading)
+        remaining = way + (std::fabs(angleDiffRad(pose.theta, mHeading)) + std::fabs(angleDiffRad(mHeading, mEnd.theta))) * halfTrack;
         // Reached it, or drew level with it: what's left is along the heading.
         // Or at rest beside it, nearer along the heading than the push works
         // (a localization fix moved the pose on the way): it aims again.
         const bool level = mBackwards ? along >= 0.0f : along <= 0.0f;
         if (way <= tol || level || (ctx.atRest && std::fabs(along) <= PUSH_INSIDE * tol)) turnBack(ctx);
     } else if (mPhase == Phase::Turn) {
-        lateral = ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt);
+        lateral = clamp(ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt), -rollMost, rollMost);
         angular = turn(headingError, degToRad(mOptions.headingTolerance));
         remaining = std::fabs(along) + std::fabs(headingError) * halfTrack;
     }

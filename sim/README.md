@@ -316,12 +316,12 @@ These are simulation results on vexsim's model of the six-bar robot (6 December 
 |---|---|---|
 | Turn 90° | ends `Stopped` 3.6° off every time (0.68 s); 3% within 2° | kD 8 in place of 11.17: `Settled` every time, 1.3° off, 0.55 s, 87% within 2°. Or kP 240: 1.2° off, 0.67 s |
 | Drive 48" | 0.7" off (1.1" at the 95th percentile), 87% within 1" | kD 0.6: 0.4" off, 100%. kP 14, kD 1.0: 0.2" off, 100% |
-| Boomerang to (30, 30) | flat out: 3.7" off, and odometry 3.9" off, because the robot slides in the curve (it has a [bend limit](#what-the-motions-that-curve-show) since) | `maxSpeed` 100: 1.5" off, 73% within 2" and 3°. At 60 and below it times out or stalls 7-24" short |
+| Boomerang to (30, 30) | flat out: 3.7" off, and odometry 3.9" off, because the robot slides in the curve (it has a [bend limit](#what-the-motions-that-curve-show) since) | `maxSpeed` 100: 1.5" off, 80% within 2" and 3°. At 60 it is 1.0" off when its 6 s are over, and at 40 it goes by, 24" to the side |
 | RAMSETE S-curve with a shove | flat out: `Settled` every time in 3.5 s, 1.8" off at the end, which is how far off its own position is (no sideways wheel: it slides 6.0" wide in the bends and can't see it) | `maxSpeed` 90 with `bBar` 4: strays 3.1", `Settled` in 3.9 s, 1.3" off at the end |
 
-Two things in the first results looked like the library's, not the robot's:
-- **The stall exit could end a motion that was moving.** RAMSETE did, at 17 in/s on the S-curve; it slows for the end now and settles ([below](#what-the-makers-first-routes-showed)). The boomerang still does at `maxSpeed` 40, at 5 in/s and 24" short.
-- **The boomerang and RAMSETE don't finish at low speed limits** (boomerang at 60 and below, RAMSETE at 50): they time out short of the target. For RAMSETE this is the robot: `maxSpeed` caps the output a side gets, this drive needs about 4 V between its sides to turn at all, and at 50 (4.7 V) a bend leaves it 6 in/s.
+Two things in the first results looked like the library's:
+- **The stall exit could end a motion that was moving.** RAMSETE did, at 17 in/s on the S-curve; it slows for the end now and settles ([below](#what-the-makers-first-routes-showed)).
+- **The boomerang and RAMSETE don't finish at low speed limits** (boomerang at 60 and below, RAMSETE at 50). That is the robot: `maxSpeed` caps the output a side gets, and this drive needs about 4 V between its sides to turn at all. At 50 (4.7 V) a bend leaves RAMSETE 6 in/s. At 40 (3.8 V) the boomerang hardly turns: it drives past its target, and stalls once it gets no nearer.
 
 ## What the motions that curve show
 

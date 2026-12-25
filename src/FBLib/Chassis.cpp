@@ -723,6 +723,9 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
             lastProgressMs = elapsedMs;
             nearSinceMs = -1.0f;
             nearBest = std::numeric_limits<float>::infinity();
+        } else if (out.underway) {  // (it only gets the time)
+            lastProgressMs = elapsedMs;
+            nearSinceMs = -1.0f;
         }
 
         if (simulate) {

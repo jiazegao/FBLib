@@ -77,6 +77,9 @@ namespace {
 constexpr float ARC_CORRECTION_DIST = 8.0f;  // inches
 /// The last of the arc, over which it settles on the target
 constexpr float ARC_SETTLE_DIST = 2.0f;  // inches
+/// It is turning onto the arc, not going round it, while it turns harder than
+/// its limit by this
+constexpr float TURNS_IN = 1.5f;
 }  // namespace
 
 ArcMotion::ArcMotion(float x, float y, float radius, const ArcParams& params)
@@ -163,8 +166,10 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
     }
     if (!(mParams.minSpeed > 0.0f) && remaining < ARC_SETTLE_DIST) {
         mSettling = true;
-        mSettle.start({mTargetX, mTargetY, endHeading()},
-                      {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance});
+        mSettle.start({mTargetX, mTargetY, endHeading()}, {.maxSpeed = mParams.maxSpeed,
+                                                           .targetTolerance = mParams.targetTolerance,
+                                                           .headingTolerance = mParams.headingTolerance,
+                                                           .maxLateralAccel = bendLimit(mParams.maxLateralAccel, ctx)});
         return mSettle.update(pose, dt, ctx);
     }
 
@@ -177,9 +182,12 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
 
     // Speed along the direction of travel (negative = backing up after an overshoot)
     float travel = clamp(ctx.lateralPID.update(remaining, dt), -mParams.maxSpeed, mParams.maxSpeed);
-    const float most = bendSpeed(bendLimit(mParams.maxLateralAccel, ctx), 1.0f / mR, ctx);
+    // It knows its bend. But an arc that doesn't leave along the robot's
+    // heading begins with a turn onto it, and that is a much tighter one.
+    const float limit = bendLimit(mParams.maxLateralAccel, ctx);
+    const float bend = bendSpeed(limit, 1.0f / mR, ctx), now = turningSpeed(TURNS_IN * limit, ctx);
     const float ahead = mParams.forwards ? 1.0f : -1.0f;
-    travel = ahead * mHold.within(ahead * travel, most, 1.0f, dt, ctx);
+    travel = ahead * mHold.within(ahead * travel, std::min(bend, now), bend <= now ? 1.0f : 0.5f, dt, ctx);
     travel = applyMinSpeed(ahead * mSlew(ahead * travel, mParams.slew, dt, ctx), mParams.minSpeed, 1.0f);
     travel *= std::max(std::cos(angularError), 0.0f);  // turn first if facing away from the arc
 
