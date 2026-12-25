@@ -66,15 +66,18 @@ const std::vector<std::pair<const char*, Start>>& curvedMotions() {
 /// The motions that come to rest on a pose, each with the position of its target
 struct Settling {
     const char* name;
-    Start start;
+    std::function<void(Chassis&, float timeout)> start;
     Pose target;
 };
 
 const std::vector<Settling>& settlingMotions() {
     static const std::vector<Settling> motions = {
-        {"moveArc", curvedMotions()[0].second, {20.0f, 20.0f}},
-        {"moveBoomerang", curvedMotions()[1].second, {30.0f, 30.0f}},
-        {"moveThrough", curvedMotions()[3].second, {30.0f, 30.0f}},
+        {"moveArc", [](Chassis& c, float ms) { c.moveArc(20.0f, 20.0f, 20.0f, ms, {}, true); }, {20.0f, 20.0f}},
+        {"moveBoomerang", [](Chassis& c, float ms) { c.moveBoomerang(30.0f, 30.0f, 0.0f, ms, {}, true); }, {30.0f, 30.0f}},
+        {"moveThrough", [](Chassis& c, float ms) { c.moveThrough({{20.0f, 6.0f}, {30.0f, 30.0f}}, ms, {}, {}, true); }, {30.0f, 30.0f}},
+        {"moveThrough, backwards",
+         [](Chassis& c, float ms) { c.moveThrough({{-20.0f, 6.0f}, {-30.0f, 30.0f}}, ms, {.forwards = false}, {}, true); },
+         {-30.0f, 30.0f}},
     };
     return motions;
 }
@@ -83,7 +86,7 @@ const std::vector<Settling>& settlingMotions() {
 /// must settle, on the target in truth but for that jump, and facing as it should
 void getsBack(const Settling& c, const RobotOptions& options, float aside) {
     TestRobot r(options);
-    c.start(r.chassis, 0.0f);
+    c.start(r.chassis, 8000.0f);
     bool jumped = false;
     Pose by;  // how far the estimate is off the truth since
     while (!r.chassis.isSettled()) {
@@ -191,13 +194,7 @@ TEST(Curve_GoesBackOnlyWithTheTimeForIt) {
     for (const Settling& c : settlingMotions()) {
         auto jumpsAside = [&](float timeout, float aside) {
             TestRobot r(facingX(40.0f));
-            if (std::string(c.name) == "moveArc") {
-                r.chassis.moveArc(c.target.x, c.target.y, 20.0f, timeout, {}, true);
-            } else if (std::string(c.name) == "moveBoomerang") {
-                r.chassis.moveBoomerang(c.target.x, c.target.y, 0.0f, timeout, {}, true);
-            } else {
-                r.chassis.moveThrough({{20.0f, 6.0f}, c.target}, timeout, {}, {}, true);
-            }
+            c.start(r.chassis, timeout);
             bool jumped = false;
             while (!r.chassis.isSettled()) {
                 const Pose p = r.chassis.getPose();

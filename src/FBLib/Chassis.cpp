@@ -661,7 +661,10 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
     measureWheels();  // (a motion that takes over from a chained one starts at speed)
     const Pose from = simulate ? simulatedPose() : mOdom.getPose();
     TurningPoint turnsAbout;
-    if (!simulate) turnsAbout.start(from, mSlides.ahead);
+    if (!simulate) {
+        ctx.ahead = mAhead;
+        turnsAbout.start(from, mAhead);
+    }
     req.motion->start(from, ctx);
     if (!simulate) simulator::motionStarted(req.seq, req.motion->goal());  // (nothing on the robot)
 
@@ -706,7 +709,7 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         if (iteration > 0) measureWheels();
         if (!simulate) {
             turnsAbout.update(pose, dt);
-            mSlides.ahead = turnsAbout.ahead();
+            ctx.ahead = mAhead = turnsAbout.ahead();
         }
         MotionOutput out = req.motion->update(pose, dt, ctx);
         if (out.restartProgress) {

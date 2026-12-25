@@ -16,8 +16,8 @@ constexpr float AIMS_S = 1.5f;
 /// this far inside the tolerance
 constexpr float PUSH_WAIT_S = 0.1f;
 constexpr float PUSH_INSIDE = 0.75f;
-/// About how long that takes: turns (rad/s), the way (in/s), and coming to
-/// rest in between (seconds)
+/// About how long going back to the target takes: the turns there and back
+/// (rad/s), the way (in/s), and coming to rest in between (seconds)
 constexpr float TURNS_AT = 2.5f;
 constexpr float DRIVES_AT = 15.0f;
 constexpr float RESTS_S = 0.4f;
@@ -76,7 +76,7 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     const float tol = mOptions.targetTolerance;
     const float dist = distanceToPoint(pose, mEnd.x, mEnd.y);
     const float headingError = angleDiffRad(pose.theta, mEnd.theta);
-    const float ahead = ctx.slides != nullptr ? ctx.slides->ahead : 0.0f;
+    const float ahead = ctx.ahead;
     if (std::fabs(ahead - mAhead) > AHEAD_CHANGED) {  // what's left is another way now: no lack of progress
         mAhead = ahead;
         mRestartProgress = true;
@@ -130,8 +130,8 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         angular = turn(aimError, AIM_TOLERANCE);
         const float rolling = 0.5f * (ctx.leftSpeed + ctx.rightSpeed);
         lateral = std::isfinite(rolling) ? -HOLD * rolling : 0.0f;
-        const float turnBack = angleDiffRad(wrapRad(bearing + (mBackwards ? PI : 0.0f)), mEnd.theta);
-        remaining = way + (std::fabs(aimError) + std::fabs(turnBack)) * halfTrack;
+        const float back = angleDiffRad(wrapRad(bearing + (mBackwards ? PI : 0.0f)), mEnd.theta);
+        remaining = way + (std::fabs(aimError) + std::fabs(back)) * halfTrack;
         if (std::fabs(aimError) < AIM_TOLERANCE && ctx.atRest) {
             mPhase = Phase::Drive;
             mRestartProgress = true;  // (it may have been shoved further off as it turned)

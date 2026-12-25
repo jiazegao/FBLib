@@ -591,7 +591,8 @@ private:
     PIDGains mAngularGains;
     ExitConditions mExits;
     float mMaxLateralAccel{0.0f};
-    SlideEstimate mSlides;             // (the motion task's alone)
+    SlideEstimate mSlides;             // (these two are the motion task's alone)
+    float mAhead{0.0f};                // MotionContext::ahead, kept from motion to motion
 
     // The brake modes of the motors of a side that is held (holdSide())
     pros::Mutex mHoldMutex;

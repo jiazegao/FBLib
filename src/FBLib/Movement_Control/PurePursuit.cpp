@@ -55,14 +55,7 @@ void PurePursuitMotion::start(const Pose& pose, const MotionContext& ctx) {
 
 MotionOutput PurePursuitMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     if (mParams.forwards) return pursue(pose, dt, ctx);
-    MotionContext turned = turnedRound(ctx);
-    SlideEstimate slides;  // (what is ahead of the robot's middle is behind it, for one turned round)
-    if (ctx.slides != nullptr) {
-        slides = *ctx.slides;
-        slides.ahead = -slides.ahead;
-        turned.slides = &slides;
-    }
-    return turnedRound(pursue(turnedRound(pose), dt, turned));
+    return turnedRound(pursue(turnedRound(pose), dt, turnedRound(ctx)));
 }
 
 void PurePursuitMotion::plan(const Pose& pose, const MotionContext& ctx) {

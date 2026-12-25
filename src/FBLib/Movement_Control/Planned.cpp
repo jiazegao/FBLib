@@ -145,7 +145,7 @@ PlanLimits PlannedMotion::limits(const MotionContext& ctx) const {
 
 void PlannedMotion::start(const Pose& pose, const MotionContext& ctx) {
     mLast = pose;
-    mSlides = ctx.slides != nullptr ? *ctx.slides : SlideEstimate{0.0f, 0.0f, 0.0f};
+    mSlides = ctx.slides != nullptr ? *ctx.slides : SlideEstimate{0.0f, 0.0f};
     mLimits = limits(ctx);
 
     // A line's sign is the way it goes, as moveDistance()'s is
@@ -195,7 +195,6 @@ void PlannedMotion::start(const Pose& pose, const MotionContext& ctx) {
 // ============================================================================
 
 void PlannedMotion::measure(const Pose& pose, double dt, const MotionContext& ctx) {
-    if (ctx.slides != nullptr) mSlides.ahead = ctx.slides->ahead;
     if (!(dt > 0.0)) return;
     const double turned = angleDiffRad(mLast.theta, pose.theta), mid = mLast.theta + turned / 2.0;
     const double dx = pose.x - mLast.x, dy = pose.y - mLast.y, c = std::cos(mid), s = std::sin(mid);
@@ -399,7 +398,7 @@ PlannedMotion::Command PlannedMotion::comeToRest(const Pose& pose, double dt, co
 
     // It's the point it turns about that has a way to go: in line with the target or, if
     // it has a way to face, to where that turn leaves its tracking centre on it.
-    const double ahead = mSlides.ahead;
+    const double ahead = ctx.ahead;
     const double tx = goal.x - pose.x + ahead * (c - (mFaces ? std::cos(goal.heading) : 0.0));
     const double ty = goal.y - pose.y + ahead * (s - (mFaces ? std::sin(goal.heading) : 0.0));
     const double away = mFaces ? std::hypot(tx, ty) : out.distanceError;

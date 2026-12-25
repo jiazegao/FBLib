@@ -51,8 +51,6 @@ struct SlideEstimate {
     float slide{0.06f};  // seconds: how long it slides before it follows its nose round a bend
     float pivot{0.0f};   // inches: how far ahead of its tracking centre the point is that it turns
                          // about in one
-    float ahead{0.0f};   // inches: how far its tracking centre is ahead of the point it turns about
-                         // on the spot
 };
 
 /// What a motion needs besides the pose. Supplied by Chassis every tick.
@@ -77,6 +75,8 @@ struct MotionContext {
     float turnRate{0.0f};     // radians/second, counter-clockwise positive (likewise)
     float leftSpeed{std::numeric_limits<float>::quiet_NaN()};   // inches/second each side's wheels
     float rightSpeed{std::numeric_limits<float>::quiet_NaN()};  // go, from the drive motors (NaN: unknown)
+    float ahead{0.0f};        // inches its tracking centre is ahead of the point it turns about on the
+                              // spot (TurningPoint, below)
     SlideEstimate* slides{nullptr};  // the robot's, for a motion to use and improve (null in a preview,
                               // whose ideal drive doesn't slide)
 };
@@ -241,7 +241,7 @@ private:
 // no longer on it.
 
 /// How far ahead of the point it turns about on the spot the robot's tracking
-/// centre is (SlideEstimate::ahead), measured from its poses while it turns
+/// centre is (MotionContext::ahead), measured from its poses while it turns
 /// there: how fast the centre goes sideways for the robot's turning, once that
 /// is steady (until then the robot still slides from a push or a bend).
 /// Odometry has to see it go sideways: with a sideways tracking wheel. Chassis

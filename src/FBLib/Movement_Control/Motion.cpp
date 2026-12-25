@@ -91,6 +91,7 @@ MotionContext turnedRound(const MotionContext& ctx) {
     MotionContext turned = ctx;
     turned.leftSpeed = -ctx.rightSpeed;
     turned.rightSpeed = -ctx.leftSpeed;
+    turned.ahead = -ctx.ahead;
     return turned;
 }
 
