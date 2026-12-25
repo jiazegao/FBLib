@@ -77,9 +77,11 @@ std::vector<Point> stops(double x, double y, const std::vector<Pose>& points) {
     if (points.empty()) return q;
     for (std::size_t i = 0; i + 1 < points.size(); i++) {
         const Point next{points[i].x, points[i].y};
+        if (!std::isfinite(next.x) || !std::isfinite(next.y)) continue;
         if (apart(q.back(), next) >= (q.size() < 2 ? MERGE_START : MERGE)) q.push_back(next);
     }
     const Point last{points.back().x, points.back().y};
+    if (!std::isfinite(last.x) || !std::isfinite(last.y)) return {q.front()};  // no way to go
     while (q.size() > 1 && apart(q.back(), last) < MERGE) q.pop_back();
     if (apart(q.back(), last) >= MERGE) q.push_back(last);
     return q;

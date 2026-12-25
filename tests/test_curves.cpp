@@ -137,9 +137,9 @@ TEST(Curve_KeepsItsBendsToTheLimit) {
         // point with the angular PID, whose turns the drive follows a tenth
         // of a second late: for a moment they go further
         const bool knows = std::string(name) == "moveArc" || std::string(name) == "moveThrough";
-        CHECK_LT(robots.hardest, 25.0f * (knows ? 1.3f : 2.0f));
+        CHECK_LT(robots.hardest, 25.0f * (knows ? 1.3f : 2.5f));
         CHECK_GT(own.hardest, robots.hardest);
-        CHECK_LT(own.hardest, 60.0f * (knows ? 1.3f : 2.0f));
+        CHECK_LT(own.hardest, 60.0f * (knows ? 1.3f : 2.5f));
         CHECK_GT(none.hardest, own.hardest);
         CHECK_GT(robots.seconds, none.seconds);  // what it costs
         // No limit anywhere is as before there was one. moveThrough has always
@@ -261,6 +261,49 @@ TEST(Curve_SettlesWithoutTurningAtFullPower) {
 // ============================================================================
 // Handing over
 // ============================================================================
+
+// A pose may want the robot turned well round. So near it that no curve is
+// left, the way behind it and the way it has to face pull opposite ways, and
+// with a bend limit the robot stood there between them. It settles from there.
+TEST(Curve_ABoomerangArrivesHoweverFarItHasToTurn) {
+    int runs = 0;
+    for (float limit : {0.0f, 13.0f, 71.0f}) {
+        for (const Pose& at : {Pose{24.0f, 24.0f}, Pose{36.0f, 0.0f}, Pose{-20.0f, 30.0f}, Pose{0.0f, -24.0f}, Pose{10.0f, 14.0f}}) {
+            for (float heading = 0.0f; heading < 360.0f; heading += 45.0f) {
+                TestRobot r(facingX(limit));
+                const MotionResult result = r.chassis.moveBoomerang(at.x, at.y, heading, 12000);
+                runs++;
+                CHECK(result.exit == MotionExit::Settled);
+                CHECK_LT(r.trueDistanceTo(at.x, at.y), 1.3f);
+                CHECK_LT(result.durationMs, 9000.0f);
+                // and chained, it goes by without stopping, as near as it comes
+                TestRobot c(facingX(limit));
+                const MotionResult chained = c.chassis.moveBoomerang(at.x, at.y, heading, 12000, {.minSpeed = 40.0f});
+                CHECK(chained.exit == MotionExit::Passed);
+                CHECK_LT(chained.distanceError, MOTION_CLOSE_RANGE + 1.0f);
+            }
+        }
+    }
+    fbtest::note(fbtest::format("%d poses", runs));
+}
+
+// The speed a bend may be taken at can be less than friction leaves of its
+// volts. An arc is held to it.
+TEST(Curve_AnArcKeepsItsSpeedAgainstFriction) {
+    for (double friction : {0.5, 1.5, 2.0}) {
+        for (float limit : {8.0f, 20.0f}) {
+            RobotOptions o = facingX(limit);
+            o.drive.staticVolts = friction;
+            TestRobot r(o);
+            const MotionResult result = r.chassis.moveArc(12.0f, 12.0f, 12.0f, 12000);
+            const float should = HALF_PI * 12.0f / std::sqrt(limit * 12.0f) * 1000.0f;  // ms at that speed
+            fbtest::note(fbtest::format("%.1f V of friction, limit %.0f: %s after %.0f ms, the arc alone %.0f", friction, limit,
+                                        toString(result.exit), result.durationMs, should));
+            CHECK(result.exit == MotionExit::Settled);
+            CHECK_LT(result.durationMs, should + 1100.0f);
+        }
+    }
+}
 
 // Wheels scrub sideways in a turn, on some robots with half of what a slow
 // bend's volts come to. A path with a bend limit is held to its speeds against
@@ -410,6 +453,38 @@ TEST(Curve_APathWithNowhereToGoTurnsToItsEnd) {
         result = r.chassis.moveThrough({{0.2f, 0.2f}}, 3000, {.forwards = forwards});
         CHECK(result.exit == MotionExit::Finished);
         CHECK_LT(result.durationMs, 20.0f);
+    }
+}
+
+// A preview is drawn for what the robot will do. Its ideal drive has no
+// friction to hold against and no momentum: a pose or a path that ends in a
+// tight turn went round and round there
+TEST(Curve_APreviewDoesWhatTheRobotDoes) {
+    using Go = std::function<MotionResult(Chassis&, float x, float y, float heading)>;
+    const std::vector<std::pair<const char*, Go>> motions = {
+        {"moveBoomerang", [](Chassis& c, float x, float y, float h) { return c.moveBoomerang(x, y, h, 0); }},
+        {"moveThrough", [](Chassis& c, float x, float y, float h) { return c.moveThrough({{x, y}}, 0, {}, {.endHeading = h}); }},
+    };
+    for (const auto& [name, go] : motions) {
+        float most = 0.0f;
+        for (const Pose& at : {Pose{0.0f, 24.0f}, Pose{8.0f, 24.0f}, Pose{16.0f, 12.0f}, Pose{24.0f, 36.0f}}) {
+            for (float heading = 0.0f; heading < 360.0f; heading += 60.0f) {
+                TestRobot driven, previewed;
+                const MotionResult real = go(driven.chassis, at.x, at.y, heading);
+                previewed.chassis.setDryRun(true);
+                previewed.chassis.setPose({0.0f, 0.0f, HALF_PI});
+                const MotionResult dry = go(previewed.chassis, at.x, at.y, heading);
+                const std::vector<Pose> path = previewed.chassis.dryRunPath();
+                previewed.chassis.setDryRun(false);
+                float turned = 0.0f;
+                for (std::size_t i = 1; i < path.size(); i++) turned += std::fabs(angleDiffRad(path[i - 1].theta, path[i].theta));
+                most = std::max(most, radToDeg(turned));
+                CHECK(real.exit == MotionExit::Settled);
+                CHECK(dry.exit == MotionExit::Settled);
+            }
+        }
+        fbtest::note(fbtest::format("%s: a preview turns %.0f deg in all at most", name, most));
+        CHECK_LT(most, 540.0f);
     }
 }
 

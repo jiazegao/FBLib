@@ -87,6 +87,7 @@ private:
     MoveToPointParams mParams;
     bool mLocked{false};         // aimed at the target inside MOTION_CLOSE_RANGE: heading held
     float mLockedHeading{0.0f};  // the heading held once locked (rad)
+    SpeedHold mHold;             // on its way round to the point at the bend limit
     Slew mSlew;
 };
 

@@ -97,6 +97,7 @@ private:
     float mSweep{0.0f};      // total arc angle to travel (rad)
     float mProgress{0.0f};   // arc angle travelled so far (rad, signed)
     float mPrevAngle{0.0f};  // robot's angle around the center on the last tick
+    SpeedHold mHold;         // round the bend at its limit
     Slew mSlew;
 };
 

@@ -167,6 +167,7 @@ MotionOutput PurePursuitMotion::pursue(const Pose& pose, float dt, const MotionC
     drive.distanceError = distToEnd;
     drive.headingError = headingError;
     report(drive, pose, error * halfTrack);
+    if (mSpeed.underway(drive.remaining, pose, dt)) drive.restartProgress = true;
     return drive;
 }
 

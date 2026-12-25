@@ -75,7 +75,7 @@ Convert with `vexToStdRad()` and `stdRadToVexDeg()` when you work with `Pose.the
 | `swingToHeading(deg, side, …)` | Turns by pivoting on one side: `SwingSide::Left` holds the left wheels still, whatever the brake mode. |
 | `swingToPoint(x, y, side, …)` | The same, until the robot faces a point from where the swing has taken it (`offset` 180: its back to it). |
 | `moveArc(x, y, radius, …)` | Follows the circle of `radius` through the start position and the target: positive = counter-clockwise, always the shorter arc, 0 = straight line. It ends on the target, facing the way the arc goes there. |
-| `moveBoomerang(x, y, deg, …)` | Curves into a pose, arriving at heading `deg`. Inside 7.5" it only drives along the final heading. |
+| `moveBoomerang(x, y, deg, …)` | Curves into a pose, arriving at heading `deg`. Inside 7.5" it only drives along the final heading. A pose that wants the robot turned well round leaves no curve to arrive by: within a foot of it, it drives to the point and turns there. |
 | `moveRAMSETE(path, …)` | Follows a list of poses; each `theta` is the direction of travel, in radians. It speeds up with the time since the start as well as the distance covered, so it leaves the start whatever its top speed, and goes on from the speed the robot already has; it slows for a bend, and for the end as every other motion does (the lateral PID on the distance left). Over the last `approachDist` (12") it steers with the angular PID at the path a little ahead, then at the end point itself, so it arrives on the point; within `lookaheadDist` of the end it settles on the last pose and turns to its heading, unless it's chained. At rest outside its tolerance it pushes harder until it moves (`settlePush`). |
 | `moveThrough(points, timeout, params, path, async)` | A smooth path through `points`, made as the motion starts from where the robot is then and the way it faces (`pathThrough()`), and followed as `moveRAMSETE` follows one. It ends the way its last stretch goes, or facing `PathParams::endHeading` (the robot's heading, VEX degrees). `chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4});` |
 | `movePurePursuit(points, timeout, params, path, async)` | The path `moveThrough` drives, followed by steering at the point of it `lookahead` (8") ahead: simple, with one number to tune. It slows for its bends and for the end as `moveRAMSETE` does, and settles as it does. `chassis.movePurePursuit({{40, 29}, {38, 38}}, 2500, {.lookahead = 6});` |
@@ -137,9 +137,9 @@ It trades time for accuracy, and how much depends on the wheels. In the simulato
 
 | | Six omni, no limit | 20 in/s² | 13 in/s² | Traction, no limit | 71 in/s² |
 |---|---|---|---|---|---|
-| `moveArc` | 10.6" in 1.0 s | 1.1" in 1.7 s | 0.8" in 2.1 s | 1.1" in 0.9 s | 0.7" in 1.0 s |
-| `moveBoomerang` | 7.2" in 1.4 s | 0.8" in 2.5 s | 0.4" in 2.9 s | 0.6" in 1.4 s | 0.3" in 1.5 s |
-| `moveToPoint` | 2.3" in 1.2 s | 0.9" in 1.2 s | 0.7" in 1.2 s | 1.0" in 1.2 s | 0.9" in 1.2 s |
+| `moveArc` | 10.6" in 1.0 s | 1.6" in 1.5 s | 0.9" in 1.8 s | 1.1" in 0.9 s | 0.8" in 1.0 s |
+| `moveBoomerang` | 7.2" in 1.4 s | 0.9" in 2.4 s | 0.4" in 2.6 s | 0.6" in 1.4 s | 0.4" in 1.5 s |
+| `moveToPoint` | 2.3" in 1.2 s | 1.0" in 1.2 s | 0.7" in 1.2 s | 1.0" in 1.2 s | 0.9" in 1.2 s |
 | `moveThrough` | 5.7" in 2.2 s | 1.2" in 2.8 s | 0.6" in 3.3 s | 0.5" in 2.1 s | 0.5" in 1.9 s |
 
 (13 and 71 are what vexsim works out for the two. Means of 15 to 24 runs a cell, over 5 to 8 targets. By the robot's own odometry the misses average an inch or less in every cell: it doesn't see the rest.)
@@ -181,6 +181,8 @@ A side whose wheels go v in/s and speed up at a in/s² takes kS + kV v + kA a vo
 - **`moveThrough`** is the one to start with. Its gains are those that turns and drives are tuned with, and it needs nothing else from the config but a bend limit.
 - **`movePlanned`** keeps nearest to the path, and takes about as long each time, whatever the robot's friction. It wants a drive model.
 - **`movePurePursuit`** is the easiest to understand, with one number. A short `lookahead` keeps closer to the path, a long one cuts corners.
+
+A path sets off the way the robot faces, so one to a point behind it starts with a loop no robot can follow. Turn first, or drive it backwards. (`movePlanned` and `movePurePursuit` swing round to it and get there; `moveThrough` may stop at its start.)
 
 In the simulator, on 1239E's six-bar with its limit of 13 in/s², with traction wheels in its middle (71), and as its logs show it (heavier, and with rollers that grip and scrub more: 32); 24 runs of 8 paths each, on odometry alone. The time, how far it really ended from its target, and how far it strayed from the path on the way (the mean of each run's worst):
 

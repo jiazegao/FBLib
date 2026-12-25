@@ -37,6 +37,52 @@ float steeringSpeed(float limit, float distance, float error, const MotionContex
     return std::min(most, 127.0f * limit / turning / ctx.maxSpeedInPerSec);
 }
 
+namespace {
+
+/// The most a SpeedHold adds up against scrub or friction (motor units): 5 V
+constexpr float MOST_HELD = 50.0f;
+/// ... against friction, for each unit the robot goes slower, a second
+constexpr float FRICTION = 5.0f;
+
+/// Motor units for an in/s of the wheels; 0 where they aren't to be compared
+/// with what they're told (see SpeedHold)
+float unitsPerSpeed(const MotionContext& ctx) {
+    const bool known = std::isfinite(ctx.leftSpeed) && std::isfinite(ctx.rightSpeed);
+    return !ctx.preview && known && ctx.maxSpeedInPerSec > 1e-3f ? 127.0f / ctx.maxSpeedInPerSec : 0.0f;
+}
+
+}  // namespace
+
+float SpeedHold::forward(float speed, const MotionContext& ctx) const {
+    const float units = unitsPerSpeed(ctx);
+    if (!(units > 0.0f)) return 0.0f;
+    const float goes = std::max(0.5f * (ctx.leftSpeed + ctx.rightSpeed) * units, 0.0f);
+    return std::max(speed - goes, 0.0f);
+}
+
+float SpeedHold::turning(float speed, float dt, const MotionContext& ctx) {
+    const float units = unitsPerSpeed(ctx);
+    if (!(units > 0.0f)) return 0.0f;
+    const float lacks = speed - 0.5f * (ctx.rightSpeed - ctx.leftSpeed) * units;
+    if (mAdded * speed < 0.0f) mAdded = 0.0f;  // the other way now: scrub is against that as well
+    mAdded = clamp(mAdded + mScrub * lacks * dt, -MOST_HELD, MOST_HELD);
+    return mTurning * lacks + mAdded;
+}
+
+float SpeedHold::within(float command, float most, float share, float dt, const MotionContext& ctx) {
+    const float asked = std::fabs(command);
+    const float units = unitsPerSpeed(ctx);
+    if (asked <= most) {
+        mFriction = 0.0f;
+        return command;
+    }
+    const float way = command < 0.0f ? -1.0f : 1.0f;
+    if (!(units > 0.0f)) return way * most;
+    const float lacks = share * most - way * 0.5f * (ctx.leftSpeed + ctx.rightSpeed) * units;
+    mFriction = clamp(mFriction + FRICTION * lacks * dt, 0.0f, MOST_HELD);
+    return way * std::min(asked, most + std::max(lacks, 0.0f) + mFriction);
+}
+
 float Slew::operator()(float command, float own, float dt, const MotionContext& ctx) {
     if (!mStarted) {
         mStarted = true;

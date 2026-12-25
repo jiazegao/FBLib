@@ -203,7 +203,14 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
             mApproaching = true;
             ctx.angularPID.reset();
         }
-        const Pose aim = mSpeed.at(mPath, progress + std::max(2.0f * mParams.lookaheadDist, v_d * APPROACH_AIM_S));
+        const float at = progress + std::max(2.0f * mParams.lookaheadDist, v_d * APPROACH_AIM_S);
+        if (at >= total && distToEnd < mParams.targetTolerance) {
+            // On the end already, with a loop of the path still to go: from so
+            // near, the way to it turns as the robot does
+            settle();
+            return mSettle.update(pose, dt, ctx);
+        }
+        const Pose aim = mSpeed.at(mPath, at);
         const float aimError = angleDiffRad(pose.theta, std::atan2(aim.y - pose.y, aim.x - pose.x));
         float lateral = std::min(v_d * toMotor * std::max(std::cos(aimError), 0.0f), speed.brake);
         lateral += mSpeed.push(ctx.atRest, dt);  // (sitting still short of the end)
@@ -212,6 +219,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         approach.distanceError = out.distanceError;
         approach.headingError = out.headingError;
         approach.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
+        approach.restartProgress = mSpeed.underway(approach.remaining, pose, dt);
         return approach;
     }
 
@@ -244,6 +252,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     track.distanceError = out.distanceError;
     track.headingError = out.headingError;
     track.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
+    track.restartProgress = mSpeed.underway(track.remaining, pose, dt);
     return track;
 }
 
