@@ -31,6 +31,8 @@ namespace {
 /// The approach: it steers at the path this many seconds of travel ahead (at
 /// least twice lookaheadDist)
 constexpr float APPROACH_AIM_S = 0.3f;
+/// How late a drive slows down for a bend (seconds)
+constexpr float LAG_S = 0.1f;
 }  // namespace
 
 RamseteMotion::RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params)
@@ -76,6 +78,11 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
     speed.minSpeed = mParams.minSpeed;
     speed.maxAccel = mParams.useVelocityProfile ? mParams.maxAccel : 0.0f;
     speed.maxLateralAccel = mParams.maxLateralAccel;
+    // With a limit for its bends, the robot's or its own, it slows for them as
+    // much earlier as the drive is late: it entered them too fast by as much as
+    // the limit is there to prevent. Without one it is maxAccel's share, which
+    // paths have been tuned with as it is.
+    speed.lag = bendLimit(mParams.maxLateralAccel, ctx) > 0.0f ? LAG_S : 0.0f;
     speed.push = mParams.settlePush;
     mSpeed.start(mPath, pose, speed, ctx);
 
