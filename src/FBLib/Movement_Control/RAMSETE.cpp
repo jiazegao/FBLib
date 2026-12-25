@@ -28,14 +28,9 @@ namespace FBLIB {
 // ============================================================================
 
 namespace {
-/// A bend: the share of maxAccel the path's speed may ask for sideways, where
-/// neither the motion nor the robot has a limit
-constexpr float BEND_SHARE = 0.5f;
 /// The approach: it steers at the path this many seconds of travel ahead (at
 /// least twice lookaheadDist)
 constexpr float APPROACH_AIM_S = 0.3f;
-/// The push along the path: it starts once the robot has been at rest this long
-constexpr float PUSH_WAIT_S = 0.1f;
 }  // namespace
 
 RamseteMotion::RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params)
@@ -76,43 +71,13 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
         if (!mParams.forwards) shape.endHeading += 180.0f;  // (the robot's; its back leads)
         mPath = pathThrough(pose, mPoints, shape);
     }
-    const size_t n = mPath.size();
-    mCumLen.assign(n, 0.0f);
-    for (size_t i = 1; i < n; ++i) {
-        mCumLen[i] = mCumLen[i - 1] + distance(mPath[i - 1].x, mPath[i - 1].y, mPath[i].x, mPath[i].y);
-    }
-    mTotalLen = n > 0 ? mCumLen.back() : 0.0f;
-    mCruise = ctx.maxSpeedInPerSec * clamp(mParams.maxSpeed, 0.0f, 127.0f) / 127.0f;
-    mClosest = std::max(closestPathIndex(mPath, pose), 0);
-
-    // The bends (see the header): at each point no faster than the limit
-    // allows sideways on the path's curvature there, then no faster than the robot can slow down to that from the
-    // point before, and speed up from it to the point after.
-    mBendSpeed.clear();
-    if (mParams.useVelocityProfile && mParams.maxAccel > 0.0f && n >= 3) {
-        const float accel = mParams.maxAccel;
-        const float limit = mParams.maxLateralAccel < 0.0f ? 0.0f
-                            : bendLimit(mParams.maxLateralAccel, ctx) > 0.0f ? bendLimit(mParams.maxLateralAccel, ctx)
-                                                                             : BEND_SHARE * accel;
-        const float floor = std::min(mCruise, 0.1f * mCruise + 1.0f);
-        mBendSpeed.assign(n, mCruise);
-        for (size_t i = 1; i + 1 < n; ++i) {
-            const float span = mCumLen[i + 1] - mCumLen[i - 1];
-            if (span < 1e-3f) continue;
-            const float curvature = std::fabs(angleDiffRad(mPath[i - 1].theta, mPath[i + 1].theta)) / span;
-            if (curvature > 1e-6f && limit > 0.0f) {
-                mBendSpeed[i] = clamp(std::sqrt(limit / curvature), floor, mCruise);
-            }
-        }
-        for (size_t i = n - 1; i-- > 0;) {
-            const float reach = std::sqrt(mBendSpeed[i + 1] * mBendSpeed[i + 1] + 2.0f * accel * (mCumLen[i + 1] - mCumLen[i]));
-            mBendSpeed[i] = std::min(mBendSpeed[i], reach);
-        }
-        for (size_t i = 1; i < n; ++i) {
-            const float reach = std::sqrt(mBendSpeed[i - 1] * mBendSpeed[i - 1] + 2.0f * accel * (mCumLen[i] - mCumLen[i - 1]));
-            mBendSpeed[i] = std::min(mBendSpeed[i], reach);
-        }
-    }
+    PathSpeed::Options speed;
+    speed.maxSpeed = mParams.maxSpeed;
+    speed.minSpeed = mParams.minSpeed;
+    speed.maxAccel = mParams.useVelocityProfile ? mParams.maxAccel : 0.0f;
+    speed.maxLateralAccel = mParams.maxLateralAccel;
+    speed.push = mParams.settlePush;
+    mSpeed.start(mPath, pose, speed, ctx);
 
     // Gain on sideways error, rad²/in² (see above); the old meter-based b,
     // if set, keeps its exact old meaning.
@@ -121,12 +86,9 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
                           : std::max(mParams.bBar, 0.0f) / (width * width);
     mSettling = false;
     mApproaching = false;
-    // As fast as it goes already, along the path (a chained motion before it)
-    const float going = 0.5f * (ctx.leftSpeed + ctx.rightSpeed);
-    mRisen = std::isfinite(going) ? clamp(going, 0.0f, mCruise) : 0.0f;
-    mTrackPush = {};
 
     // Direction of travel at the end: last segment with non-zero length.
+    const size_t n = mPath.size();
     mEndTangent = n > 0 ? mPath.back().theta : 0.0f;
     for (size_t i = n; i >= 2; --i) {
         float dx = mPath[i - 1].x - mPath[i - 2].x;
@@ -138,40 +100,6 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
     }
 }
 
-float RamseteMotion::progressAlongPath(const Pose& pose) const {
-    // Project onto the segment after the closest point (or before it, if the
-    // robot hasn't reached that point yet) for progress that moves smoothly
-    // between points instead of jumping at each one.
-    const int n = static_cast<int>(mPath.size());
-    auto project = [&](int a) {
-        const Pose& p0 = mPath[a];
-        const Pose& p1 = mPath[a + 1];
-        float sx = p1.x - p0.x, sy = p1.y - p0.y;
-        float len2 = sx * sx + sy * sy;
-        if (len2 < 1e-9f) return mCumLen[a];
-        float t = ((pose.x - p0.x) * sx + (pose.y - p0.y) * sy) / len2;
-        return mCumLen[a] + clamp(t, 0.0f, 1.0f) * std::sqrt(len2);
-    };
-    if (mClosest + 1 < n) {
-        float ahead = project(mClosest);
-        if (ahead > mCumLen[mClosest] || mClosest == 0) return ahead;
-    }
-    if (mClosest > 0) return project(mClosest - 1);
-    return mCumLen[mClosest];
-}
-
-float RamseteMotion::bendSpeedAt(float progress) const {
-    if (mBendSpeed.empty()) return mCruise;
-    const int n = static_cast<int>(mPath.size());
-    int i = clamp(mClosest, 0, n - 1);
-    while (i + 1 < n && mCumLen[i + 1] < progress) ++i;
-    while (i > 0 && mCumLen[i] > progress) --i;
-    if (i + 1 >= n) return mBendSpeed[n - 1];
-    const float span = mCumLen[i + 1] - mCumLen[i];
-    const float t = span > 1e-6f ? clamp((progress - mCumLen[i]) / span, 0.0f, 1.0f) : 0.0f;
-    return mBendSpeed[i] + t * (mBendSpeed[i + 1] - mBendSpeed[i]);
-}
-
 MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContext& ctx) {
     MotionOutput out;
     const int n = static_cast<int>(mPath.size());
@@ -181,19 +109,9 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         return out;
     }
 
-    // — Progress: the closest point only moves forward, searched within a
-    //   lookahead-sized window, so a path that passes near itself can't make
-    //   progress jump ahead or back. —
-    float bestDist = distanceToPoint(pose, mPath[mClosest].x, mPath[mClosest].y);
-    for (int i = mClosest + 1; i < n; ++i) {
-        float d = distanceToPoint(pose, mPath[i].x, mPath[i].y);
-        if (d < bestDist) {
-            bestDist = d;
-            mClosest = i;
-        }
-        if (mCumLen[i] - mCumLen[mClosest] > mParams.lookaheadDist) break;
-    }
-    float progress = progressAlongPath(pose);
+    // — Progress: searched within a lookahead-sized window —
+    const float progress = mSpeed.place(mPath, pose, mParams.lookaheadDist);
+    const float total = mSpeed.total();
 
     // — The end: errors to the final pose, reported throughout —
     const Pose& end = mPath.back();
@@ -205,9 +123,9 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     out.headingError = std::fabs(radToDeg(endHeadingError));
     const Proximity atEnd = furthest(proximityOf(distToEnd, mParams.targetTolerance, ctx.nearFactor),
                                      proximityOf(out.headingError, mParams.headingTolerance, ctx.nearFactor));
-    const bool passedEnd = mClosest == n - 1 && aheadOfEnd < 0.0f;
+    const bool passedEnd = mSpeed.closest() == n - 1 && aheadOfEnd < 0.0f;
 
-    if (mParams.earlyExitRange > 0.0f && mTotalLen - progress <= mParams.earlyExitRange) {
+    if (mParams.earlyExitRange > 0.0f && total - progress <= mParams.earlyExitRange) {
         out.done = true;
         out.exit = MotionExit::EarlyExit;
         return out;
@@ -219,7 +137,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
             out.exit = MotionExit::Passed;
             return out;
         }
-    } else if (!mSettling && (passedEnd || mTotalLen - progress <= std::max(mParams.lookaheadDist, 0.5f))) {
+    } else if (!mSettling && (passedEnd || total - progress <= std::max(mParams.lookaheadDist, 0.5f))) {
         // The reference has reached the end of the path: RAMSETE has nothing
         // left to track (its gain fades with the reference speed), so settle
         // on the final pose instead of rolling through it.
@@ -234,37 +152,16 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     if (mSettling) return mSettle.update(pose, dt, ctx);
 
     // — Reference pose: lookaheadDist of arc length ahead of the progress —
-    int targetIdx = mClosest;
-    while (targetIdx < n - 1 && mCumLen[targetIdx] - progress < mParams.lookaheadDist) ++targetIdx;
+    int targetIdx = mSpeed.closest();
+    while (targetIdx < n - 1 && mSpeed.lengthTo(targetIdx) - progress < mParams.lookaheadDist) ++targetIdx;
     const Pose& target = mPath[targetIdx];
 
-    // — Desired forward speed v_d (in/s). The profile starts and ends at a
-    //   small non-zero speed: at exactly zero the tracking gain k is zero too
-    //   and the robot would never leave the start of the path. —
-    float minSpeedInPerSec = ctx.maxSpeedInPerSec * clamp(mParams.minSpeed, 0.0f, 127.0f) / 127.0f;
-    float edgeSpeed = std::min(mCruise, std::max(0.1f * mCruise, minSpeedInPerSec));
-    float v_d = mCruise;
-    if (mParams.useVelocityProfile && mParams.maxAccel > 0.0f) {
-        // The rise: by the distance covered or by the clock, whichever asks
-        // for more (see the header). The fall: by the distance left.
-        const float accel = mParams.maxAccel;
-        const float left = std::max(mTotalLen - progress, 0.0f);
-        const float rise = std::max(std::sqrt(edgeSpeed * edgeSpeed + 2.0f * accel * progress), mRisen);
-        const float fall = std::sqrt(edgeSpeed * edgeSpeed + 2.0f * accel * left);
-        v_d = std::min(std::min(mCruise, bendSpeedAt(progress)), std::min(rise, fall));
-        mRisen = std::min(mCruise, std::max(mRisen, edgeSpeed) + accel * dt);  // (from the next tick on)
-    }
-
-    // — The stop (see the header): no faster than the lateral PID's command
-    //   for the distance left. The reference slows with it, so the steering
-    //   stays the path's, but never to rest: the gain k fades with v_d. —
+    // — Desired forward speed v_d (in/s): the profile's, and for the stop no
+    //   more than the lateral PID's command for the distance left. The
+    //   reference slows with it, so the steering stays the path's. —
     const float toMotor = (ctx.maxSpeedInPerSec > 1e-3f) ? (127.0f / ctx.maxSpeedInPerSec) : 0.0f;
-    const bool stops = mParams.minSpeed <= 0.0f && toMotor > 0.0f && ctx.lateralPID.getGains().kP > 0.0f;
-    float brake = 0.0f;  // motor units
-    if (stops) {
-        brake = ctx.lateralPID.update(std::max(mTotalLen - progress, 0.0f), dt);
-        v_d = std::min(v_d, std::max(brake / toMotor, edgeSpeed));
-    }
+    const PathSpeed::Command speed = mSpeed.update(dt, ctx);
+    const float v_d = speed.speed;
 
     // — Reference angular velocity ω_d = v_d · curvature (rad/s) —
     float w_d = 0.0f;
@@ -281,30 +178,20 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     //   angular PID at the path a little ahead, and at the end itself once
     //   that is past it. The speed is the profile's and the brake's, less
     //   while the robot points away from where it is going. —
-    if (stops && mParams.approachDist > 0.0f && mTotalLen - progress <= mParams.approachDist) {
+    if (speed.stops && mParams.approachDist > 0.0f && total - progress <= mParams.approachDist) {
         if (!mApproaching) {
             mApproaching = true;
             ctx.angularPID.reset();
         }
-        const float at = progress + std::max(2.0f * mParams.lookaheadDist, v_d * APPROACH_AIM_S);
-        float aimX = end.x;
-        float aimY = end.y;
-        if (at < mTotalLen) {
-            int i = mClosest;
-            while (i + 1 < n - 1 && mCumLen[i + 1] < at) ++i;
-            const float span = mCumLen[i + 1] - mCumLen[i];
-            const float f = span > 1e-6f ? clamp((at - mCumLen[i]) / span, 0.0f, 1.0f) : 0.0f;
-            aimX = mPath[i].x + f * (mPath[i + 1].x - mPath[i].x);
-            aimY = mPath[i].y + f * (mPath[i + 1].y - mPath[i].y);
-        }
-        const float aimError = angleDiffRad(pose.theta, std::atan2(aimY - pose.y, aimX - pose.x));
-        float lateral = std::min(v_d * toMotor * std::max(std::cos(aimError), 0.0f), brake);
-        lateral += trackPush(ctx.atRest, dt);  // (sitting still short of the end)
+        const Pose aim = mSpeed.at(mPath, progress + std::max(2.0f * mParams.lookaheadDist, v_d * APPROACH_AIM_S));
+        const float aimError = angleDiffRad(pose.theta, std::atan2(aim.y - pose.y, aim.x - pose.x));
+        float lateral = std::min(v_d * toMotor * std::max(std::cos(aimError), 0.0f), speed.brake);
+        lateral += mSpeed.push(ctx.atRest, dt);  // (sitting still short of the end)
         const float angular = clamp(ctx.angularPID.update(aimError, dt), -mParams.maxSpeed, mParams.maxSpeed);
         MotionOutput approach = mixDrive(lateral, angular, mParams.maxSpeed);
         approach.distanceError = out.distanceError;
         approach.headingError = out.headingError;
-        approach.remaining = std::max(mTotalLen - progress, 0.0f) + (mClosest == n - 1 ? distToEnd : 0.0f);
+        approach.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
         return approach;
     }
 
@@ -314,7 +201,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     //   (20+ in/s at the default gain) to the speed and override the profile. —
     float dx = target.x - pose.x;
     float dy = target.y - pose.y;
-    float e_x = dx * std::cos(pose.theta) + dy * std::sin(pose.theta) - std::max(mCumLen[targetIdx] - progress, 0.0f);
+    float e_x = dx * std::cos(pose.theta) + dy * std::sin(pose.theta) - std::max(mSpeed.lengthTo(targetIdx) - progress, 0.0f);
     float e_y = -dx * std::sin(pose.theta) + dy * std::cos(pose.theta);
     float e_theta = angleDiffRad(pose.theta, target.theta);
 
@@ -326,29 +213,14 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
 
     // — (v, ω) → wheel speeds → motor units. CCW ω speeds up the right side. —
     float halfTrack = ctx.trackWidth * 0.5f;
-    float lateral = v * toMotor;
-    if (stops) lateral = std::min(lateral, brake);  // (below the reference's floor too: it brakes)
-    lateral += trackPush(ctx.atRest, dt);  // (sitting still short of the end)
+    float lateral = std::min(v * toMotor, speed.brake);  // (below the reference's floor too: it brakes)
+    lateral += mSpeed.push(ctx.atRest, dt);  // (sitting still short of the end)
     float angular = w * halfTrack * toMotor;
     MotionOutput track = mixDrive(lateral, angular, mParams.maxSpeed);
     track.distanceError = out.distanceError;
     track.headingError = out.headingError;
-    track.remaining = std::max(mTotalLen - progress, 0.0f) + (mClosest == n - 1 ? distToEnd : 0.0f);
+    track.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
     return track;
-}
-
-float RamseteMotion::trackPush(bool atRest, float dt) {
-    Push& state = mTrackPush;
-    if (!(mParams.settlePush > 0.0f) || mParams.minSpeed > 0.0f) return 0.0f;
-    const float limit = 0.5f * clamp(mParams.maxSpeed, 0.0f, 127.0f);
-    if (atRest) {
-        state.waited += dt;
-        if (state.waited >= PUSH_WAIT_S) state.output = std::min(state.output + mParams.settlePush * dt, limit);
-    } else {  // moving along: it fades
-        state.waited = 0.0f;
-        state.output = std::max(state.output - mParams.settlePush * dt, 0.0f);
-    }
-    return state.output;
 }
 
 }  // namespace FBLIB
