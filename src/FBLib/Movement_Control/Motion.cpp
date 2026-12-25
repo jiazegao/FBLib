@@ -30,11 +30,14 @@ float curvatureTo(float distance, float error) {
     return 2.0f * std::sin(clamp(error, -HALF_PI, HALF_PI)) / std::max(distance, 1.0f);
 }
 
-float steeringSpeed(float limit, float distance, float error, const MotionContext& ctx) {
-    const float most = bendSpeed(limit, curvatureTo(distance, error), ctx);
+float turningSpeed(float limit, const MotionContext& ctx) {
     const float turning = std::fabs(ctx.turnRate);  // (sideways it is speed x turn rate)
-    if (!(limit > 0.0f) || !(turning > 1e-3f) || !(ctx.maxSpeedInPerSec > 0.0f)) return most;
-    return std::min(most, 127.0f * limit / turning / ctx.maxSpeedInPerSec);
+    if (!(limit > 0.0f) || !(turning > 1e-3f) || !(ctx.maxSpeedInPerSec > 0.0f)) return 127.0f;
+    return std::min(127.0f * limit / turning / ctx.maxSpeedInPerSec, 127.0f);
+}
+
+float steeringSpeed(float limit, float distance, float error, const MotionContext& ctx) {
+    return std::min(bendSpeed(limit, curvatureTo(distance, error), ctx), turningSpeed(limit, ctx));
 }
 
 namespace {

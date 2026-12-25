@@ -17,7 +17,10 @@ namespace FBLIB {
 namespace {
 constexpr float BOOMERANG_MAX_LEAD = 24.0f;      // inches, cap on the carrot offset
 constexpr float BOOMERANG_BLEND_RANGE = 12.0f;   // inches, start blending to the final heading
+// So near, there is no curve left to drive if the way to the carrot and the
+// final heading are this far apart, or if the robot has to turn this far yet
 constexpr float OPPOSITE = 150.0f * DEG_TO_RAD;
+constexpr float TOO_FAR_ROUND = 120.0f * DEG_TO_RAD;
 }  // namespace
 
 BoomerangMotion::BoomerangMotion(float x, float y, float thetaRad, const BoomerangParams& params)
@@ -34,6 +37,16 @@ MotionGoal BoomerangMotion::goal() const {
     return goal;
 }
 
+void BoomerangMotion::settle(const MotionContext& ctx, bool there) {
+    mClose = true;
+    mSettle.start({mTargetX, mTargetY, mTargetTheta},
+                  {.maxSpeed = mParams.maxSpeed,
+                   .targetTolerance = mParams.targetTolerance,
+                   .headingTolerance = mParams.headingTolerance,
+                   .maxLateralAccel = bendLimit(mParams.maxLateralAccel, ctx)},
+                  there);
+}
+
 MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     float dx = mTargetX - pose.x;
     float dy = mTargetY - pose.y;
@@ -46,11 +59,7 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
         out.headingError = std::fabs(radToDeg(angleDiffRad(pose.theta, mTargetTheta)));
         return out;
     }
-    if (!mClose && dist < MOTION_CLOSE_RANGE) {
-        mClose = true;
-        mSettle.start({mTargetX, mTargetY, mTargetTheta},
-                      {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance});
-    }
+    if (!mClose && dist < MOTION_CLOSE_RANGE) settle(ctx, false);
     // Close, it holds the final heading and drives on the signed distance, and
     // puts a sideways miss right once it is at rest
     if (mClose && !(mParams.minSpeed > 0.0f)) return mSettle.update(pose, dt, ctx);
@@ -63,14 +72,17 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
 
     float angularError;
     float lateralError;
+    float away = dist;         // inches, to what it steers at
     float stillToTurn = 0.0f;  // radians, on the way to the target
     bool passed = false;
     if (mPast) {
+        // The target itself. It turns to it first and drives then: with both
+        // at once it can go round it for good.
         angularError = angleDiffRad(travelHeading, std::atan2(dy, dx));
         const bool faces = std::fabs(angularError) < HALF_PI;
         passed = mFaced && !faces;
         mFaced = mFaced || faces;
-        lateralError = (faces ? dist : 0.0f) * (mParams.forwards ? 1.0f : -1.0f);
+        lateralError = dist * std::max(std::cos(angularError), 0.0f) * (mParams.forwards ? 1.0f : -1.0f);
         stillToTurn = std::fabs(angularError);
     } else if (mClose) {
         // Chained: hold the final heading and drive on the signed distance.
@@ -99,14 +111,14 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
         float weight = clamp((dist - MOTION_CLOSE_RANGE) / (BOOMERANG_BLEND_RANGE - MOTION_CLOSE_RANGE),
                              0.0f, 1.0f);
         // (Opposite ways, there's nothing between the two to steer at)
+        const bool chained = mParams.minSpeed > 0.0f;
         const bool behind = std::fabs(carrotError) > HALF_PI;
         const bool opposite = std::fabs(angleDiffRad(carrotError, finalError)) > OPPOSITE;
-        if (dist < BOOMERANG_BLEND_RANGE && (behind || opposite)) {  // no curve left (see the header)
-            mPast = mParams.minSpeed > 0.0f;
+        const bool late = !chained && std::fabs(finalError) > TOO_FAR_ROUND;
+        if (dist < BOOMERANG_BLEND_RANGE && (behind || opposite || late)) {  // no curve left (see the header)
+            mPast = chained;
             if (!mPast) {
-                mClose = true;
-                mSettle.start({mTargetX, mTargetY, mTargetTheta},
-                              {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance});
+                settle(ctx, true);
                 return mSettle.update(pose, dt, ctx);
             }
         }
@@ -119,18 +131,19 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
         // Distance to the carrot, negative when it is behind the robot.
         float facing = std::cos(angleDiffRad(pose.theta, carrotBearing));
         lateralError = (facing >= 0.0f) ? carrotDist : -carrotDist;
+        away = carrotDist;
     }
 
     float lateral = clamp(ctx.lateralPID.update(lateralError, dt), -mParams.maxSpeed, mParams.maxSpeed);
     float angular = clamp(ctx.angularPID.update(angularError, dt), -mParams.maxSpeed, mParams.maxSpeed);
-    if (!mClose) {
+    if (!mClose || mPast) {
         // Far away, turn toward a carrot on the wrong side instead of reversing.
         lateral = mParams.forwards ? std::max(lateral, 0.0f) : std::min(lateral, 0.0f);
         // Within the limit for the turn it is making, and for all the turning
         // still to come on the way: by the first alone it speeds up whenever
         // it points at the carrot, and has to turn away again at speed
         const float limit = bendLimit(mParams.maxLateralAccel, ctx);
-        const float now = steeringSpeed(limit, std::fabs(lateralError), angularError, ctx);
+        const float now = steeringSpeed(limit, away, angularError, ctx);
         const float ahead = bendSpeed(limit, stillToTurn / std::max(dist, 1.0f), ctx);
         lateral = mHold.within(lateral, std::min(now, ahead), ahead <= now ? 1.0f : 0.5f, dt, ctx);
     }

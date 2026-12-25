@@ -122,6 +122,9 @@ struct MotionOutput {
     bool restartProgress{false};  // `remaining` is measured afresh from this tick (the
                             // motion entered a new phase, with work it didn't count
                             // before): the stall and "Stopped" exits start over
+    bool underway{false};   // the robot drives on as it should, though `remaining` doesn't shrink
+                            // this tick (a way round): those exits wait, and what was left at
+                            // the least still counts
     float distanceError{std::numeric_limits<float>::quiet_NaN()};  // inches from the target
                             // position, >= 0 (NaN: the motion has no position target)
     float headingError{std::numeric_limits<float>::quiet_NaN()};   // degrees from the target
@@ -211,11 +214,14 @@ float bendSpeed(float limit, float curvature, const MotionContext& ctx);
 /// and passes a point `distance` inches away, `error` radians off that heading
 float curvatureTo(float distance, float error);
 
-/// The most a motion that steers at a point may drive (motor units) within
-/// `limit` in/s² sideways: round the arc that passes the point, and while it
-/// turns as fast as it does now. A motion that steers with the angular PID
-/// turns much harder than that arc asks for when it sets off facing away from
-/// the point: it has to turn first and drive then, or it slides.
+/// The most a motion may drive (motor units) within `limit` in/s² sideways
+/// while the robot turns as fast as it does now. One that steers with the
+/// angular PID turns much harder than its way asks for when it faces away from
+/// it: it has to turn first and drive then, or it slides.
+float turningSpeed(float limit, const MotionContext& ctx);
+
+/// ... and for a motion that steers at a point, round the arc that passes that
+/// point `distance` inches away, `error` radians off its heading, too
 float steeringSpeed(float limit, float distance, float error, const MotionContext& ctx);
 
 // Holding a speed. What a motion works out in speeds, along a path or in a

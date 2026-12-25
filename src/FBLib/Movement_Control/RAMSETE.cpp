@@ -114,7 +114,11 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
 
 void RamseteMotion::settle() {
     mSettling = true;
-    mSettle.start(mPath.back(), {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance, mParams.settlePush});
+    mSettle.start(mPath.back(), {.maxSpeed = mParams.maxSpeed,
+                                 .targetTolerance = mParams.targetTolerance,
+                                 .headingTolerance = mParams.headingTolerance,
+                                 .push = mParams.settlePush,
+                                 .maxLateralAccel = mHolds ? mSpeed.bendLimit() : 0.0f});
 }
 
 MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContext& ctx) {
@@ -204,7 +208,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
             ctx.angularPID.reset();
         }
         const float at = progress + std::max(2.0f * mParams.lookaheadDist, v_d * APPROACH_AIM_S);
-        if (at >= total && distToEnd < mParams.targetTolerance) {
+        if (at >= total && distToEnd < mParams.targetTolerance && total - progress > 2.0f * distToEnd) {
             // On the end already, with a loop of the path still to go: from so
             // near, the way to it turns as the robot does
             settle();
@@ -219,7 +223,8 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         approach.distanceError = out.distanceError;
         approach.headingError = out.headingError;
         approach.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
-        approach.restartProgress = mSpeed.underway(approach.remaining, pose, dt);
+        approach.underway = mSpeed.underway(approach.remaining, pose, dt);
+        approach.remaining = mSpeed.told(approach.remaining);
         return approach;
     }
 
@@ -252,7 +257,8 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     track.distanceError = out.distanceError;
     track.headingError = out.headingError;
     track.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
-    track.restartProgress = mSpeed.underway(track.remaining, pose, dt);
+    track.underway = mSpeed.underway(track.remaining, pose, dt);
+    track.remaining = mSpeed.told(track.remaining);
     return track;
 }
 

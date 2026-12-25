@@ -67,6 +67,7 @@ void PathSpeed::start(const std::vector<Pose>& path, const Pose& pose, const Opt
     mWas = pose;
     mLooked = 0.0f;
     mMoves = false;
+    mTold = std::numeric_limits<float>::infinity();
 }
 
 float PathSpeed::place(const std::vector<Pose>& path, const Pose& pose, float window) {
@@ -164,10 +165,10 @@ PathSpeed::Command PathSpeed::update(float dt, const MotionContext& ctx) {
 }
 
 bool PathSpeed::underway(float remaining, const Pose& pose, float dt) {
-    constexpr float EVERY_S = 0.5f, FAR = 2.0f, FOR_S = 3.0f;  // seconds, inches, seconds
+    constexpr float EVERY_S = 0.5f, FAR = 2.0f, TURNED = 0.5f, FOR_S = 3.0f;  // seconds, inches, radians, seconds
     mLooked += dt;
     if (mLooked >= EVERY_S) {
-        mMoves = distanceToPoint(pose, mWas.x, mWas.y) > FAR;
+        mMoves = distanceToPoint(pose, mWas.x, mWas.y) > FAR || std::fabs(angleDiffRad(mWas.theta, pose.theta)) > TURNED;
         mWas = pose;
         mLooked = 0.0f;
     }
@@ -178,6 +179,12 @@ bool PathSpeed::underway(float remaining, const Pose& pose, float dt) {
     }
     mSince += dt;
     return mMoves && mSince < FOR_S;
+}
+
+float PathSpeed::told(float remaining) {
+    constexpr float STEP = 0.25f;
+    if (!(std::fabs(remaining - mTold) < STEP)) mTold = remaining;
+    return mTold;
 }
 
 float PathSpeed::push(bool atRest, float dt) {

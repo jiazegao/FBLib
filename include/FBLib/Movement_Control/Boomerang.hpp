@@ -43,9 +43,10 @@ struct BoomerangParams {
 // Settle.hpp), unless it is chained (minSpeed > 0).
 //
 // So near, a robot that would have to turn well round to arrive as it should
-// can find the carrot behind it: the carrot and the final heading are opposite
-// ways then, and there is no curve left to drive. It settles from there. A
-// chained one goes on to the target, and past it.
+// has no curve left to drive: the carrot is behind it, or the way to it and the
+// final heading are opposite ways. It goes straight to the target from there
+// and turns on it. A chained one goes on to the target, and past it, facing
+// another way than it was asked to.
 // ============================================================================
 
 class BoomerangMotion : public Motion {
@@ -57,6 +58,8 @@ public:
     MotionGoal goal() const override;
 
 private:
+    void settle(const MotionContext& ctx, bool there);
+
     float mTargetX;
     float mTargetY;
     float mTargetTheta;

@@ -13,7 +13,9 @@ namespace {
 /// many inches at least
 constexpr float LOOK_SHARE = 0.5f;
 constexpr float LOOK_LEAST = 4.0f;
-/// Within this many inches of path of the end it settles on it
+/// Within this many inches of path of the end it settles on it. Or as near to it
+/// with the point it steers at past the end: a path that turns back on itself
+/// there would have it go round in front of that.
 constexpr float SETTLE_RANGE = 2.0f;
 /// Bends: a drive is about this late in slowing down, and with the speed it
 /// still has then the robot may turn at up to this many times the limit
@@ -124,9 +126,12 @@ MotionOutput PurePursuitMotion::pursue(const Pose& pose, float dt, const MotionC
             out.exit = MotionExit::Passed;
             return out;
         }
-    } else if (!mSettling && (passed || left <= SETTLE_RANGE)) {
+    } else if (!mSettling && (passed || left <= SETTLE_RANGE || (left <= LOOK_LEAST && distToEnd <= SETTLE_RANGE))) {
         mSettling = true;
-        mSettle.start(end, {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance});
+        mSettle.start(end, {.maxSpeed = mParams.maxSpeed,
+                            .targetTolerance = mParams.targetTolerance,
+                            .headingTolerance = mParams.headingTolerance,
+                            .maxLateralAccel = mSpeed.bendLimit()});
     }
     if (mSettling) return mSettle.update(pose, dt, ctx);
 
@@ -167,7 +172,8 @@ MotionOutput PurePursuitMotion::pursue(const Pose& pose, float dt, const MotionC
     drive.distanceError = distToEnd;
     drive.headingError = headingError;
     report(drive, pose, error * halfTrack);
-    if (mSpeed.underway(drive.remaining, pose, dt)) drive.restartProgress = true;
+    drive.underway = mSpeed.underway(drive.remaining, pose, dt);
+    drive.remaining = mSpeed.told(drive.remaining);
     return drive;
 }
 

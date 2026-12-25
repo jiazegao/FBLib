@@ -75,7 +75,7 @@ Convert with `vexToStdRad()` and `stdRadToVexDeg()` when you work with `Pose.the
 | `swingToHeading(deg, side, …)` | Turns by pivoting on one side: `SwingSide::Left` holds the left wheels still, whatever the brake mode. |
 | `swingToPoint(x, y, side, …)` | The same, until the robot faces a point from where the swing has taken it (`offset` 180: its back to it). |
 | `moveArc(x, y, radius, …)` | Follows the circle of `radius` through the start position and the target: positive = counter-clockwise, always the shorter arc, 0 = straight line. It ends on the target, facing the way the arc goes there. |
-| `moveBoomerang(x, y, deg, …)` | Curves into a pose, arriving at heading `deg`. Inside 7.5" it only drives along the final heading. A pose that wants the robot turned well round leaves no curve to arrive by: within a foot of it, it drives to the point and turns there. |
+| `moveBoomerang(x, y, deg, …)` | Curves into a pose, arriving at heading `deg`. Inside 7.5" it only drives along the final heading. A pose that wants the robot turned well round leaves no curve to arrive by: within a foot of it, it drives to the point and turns there. (A chained one goes by the point, facing another way.) |
 | `moveRAMSETE(path, …)` | Follows a list of poses; each `theta` is the direction of travel, in radians. It speeds up with the time since the start as well as the distance covered, so it leaves the start whatever its top speed, and goes on from the speed the robot already has; it slows for a bend, and for the end as every other motion does (the lateral PID on the distance left). Over the last `approachDist` (12") it steers with the angular PID at the path a little ahead, then at the end point itself, so it arrives on the point; within `lookaheadDist` of the end it settles on the last pose and turns to its heading, unless it's chained. At rest outside its tolerance it pushes harder until it moves (`settlePush`). |
 | `moveThrough(points, timeout, params, path, async)` | A smooth path through `points`, made as the motion starts from where the robot is then and the way it faces (`pathThrough()`), and followed as `moveRAMSETE` follows one. It ends the way its last stretch goes, or facing `PathParams::endHeading` (the robot's heading, VEX degrees). `chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4});` |
 | `movePurePursuit(points, timeout, params, path, async)` | The path `moveThrough` drives, followed by steering at the point of it `lookahead` (8") ahead: simple, with one number to tune. It slows for its bends and for the end as `moveRAMSETE` does, and settles as it does. `chassis.movePurePursuit({{40, 29}, {38, 38}}, 2500, {.lookahead = 6});` |
@@ -138,15 +138,16 @@ It trades time for accuracy, and how much depends on the wheels. In the simulato
 | | Six omni, no limit | 20 in/s² | 13 in/s² | Traction, no limit | 71 in/s² |
 |---|---|---|---|---|---|
 | `moveArc` | 10.6" in 1.0 s | 1.6" in 1.5 s | 0.9" in 1.8 s | 1.1" in 0.9 s | 0.8" in 1.0 s |
-| `moveBoomerang` | 7.2" in 1.4 s | 0.9" in 2.4 s | 0.4" in 2.6 s | 0.6" in 1.4 s | 0.4" in 1.5 s |
+| `moveBoomerang` | 7.2" in 1.4 s | 0.9" in 2.4 s | 0.4" in 2.7 s | 0.6" in 1.4 s | 0.4" in 1.5 s |
 | `moveToPoint` | 2.3" in 1.2 s | 1.0" in 1.2 s | 0.7" in 1.2 s | 1.0" in 1.2 s | 0.9" in 1.2 s |
 | `moveThrough` | 5.7" in 2.2 s | 1.2" in 2.8 s | 0.6" in 3.3 s | 0.5" in 2.1 s | 0.5" in 1.9 s |
 
 (13 and 71 are what vexsim works out for the two. Means of 15 to 24 runs a cell, over 5 to 8 targets. By the robot's own odometry the misses average an inch or less in every cell: it doesn't see the rest.)
 
-- **To find a robot's number,** drive the same arc at 10, 15, 20 and 30 (`moveArc(24, 24, -24, 0, {.maxLateralAccel = 15})` from (0, 0) facing +Y) and tape where it ends each time. The largest that still ends where odometry says is the one. vexsim works one out from the robot's file, for the simulated robot.
+- **To find a robot's number,** drive the same arc at 10, 15, 20 and 30 (`moveArc(24, 24, -24, 0, {.maxLateralAccel = 15})` from (0, 0) facing +Y) and tape where it ends each time. The largest that still ends where odometry says is the one. For a robot vexsim has a config of, `vexsim calibrate ROBOT.yaml` prints what the simulated one can hold, to start from.
 - **Localization** (MCL, RCL or a sideways tracking wheel) sees a slide and the motion corrects it at the end, so a robot that has one can take its bends faster than one that hasn't.
-- **Straight lines and turns in place** have no bends: the limit doesn't touch them.
+- **Straight lines and turns in place** have no bends: the limit doesn't touch them. A motion that begins facing away from where it goes turns first and then drives.
+- **`minSpeed` goes before the limit.** A chained motion never drives slower than that, in a bend either.
 
 ### Planned motions
 
@@ -159,7 +160,7 @@ Besides a track width measured well, they need two things in the config:
 .driveModel = {.kS = 0.56f, .kV = 0.154f, .kA = 0.0173f, .kT = 0.63f},  // how the drive answers voltage
 ```
 
-A side whose wheels go v in/s and speed up at a in/s² takes kS + kV v + kA a volts, and kT more on the outside of a turn. vexsim works the numbers out from the robot's config, and its calibration fits them to a real robot's log. Up to 15% off hardly shows. Left at 0 the planned motions still work, a little less exactly. `DriveModel` also has the top speed and acceleration they plan with (0: 80% of the drivetrain's, and 120 in/s²).
+A side whose wheels go v in/s and speed up at a in/s² takes kS + kV v + kA a volts, and kT more on the outside of a turn. `vexsim calibrate ROBOT.yaml` works both settings out from vexsim's config of the robot and prints them as C++ to paste; with a log of the real robot after the config, it fits them to that. Up to 15% off hardly shows. Left at 0 the planned motions still work, a little less exactly. `DriveModel` also has the top speed and acceleration they plan with (0: 80% of the drivetrain's, and 120 in/s²).
 
 | `PlanParams` | Default | Meaning |
 |---|---|---|
@@ -279,6 +280,7 @@ chassis.runMotion(std::make_unique<DriveForTime>(0.5f));
 `MotionContext` gives a motion the shared lateral and angular PID controllers, the track width, the drivetrain's top speed, how the robot is moving (`speed`, `turnRate`, `leftSpeed` and `rightSpeed`, and whether it is `atRest`) and what the config says of the robot (`maxLateralAccel`, `drive`). A motion that sets `done` ends with `exit` (default `Finished`). Optional `MotionOutput` fields bring in the other exits:
 - `remaining`: wheel travel still needed, in inches. The stall exit needs it.
 - `restartProgress`: set it on the tick a motion enters a phase with work it didn't count before (RAMSETE's settle does, when it has to aim); the stall and "Stopped" exits then measure progress from there.
+- `underway`: set it while the robot drives on as it should though `remaining` doesn't shrink, on a way round. Those exits wait, but what was left at the least still counts.
 - `proximity`: `Far`, `Near` or `InTolerance`. With it, the motion settles like the built-in ones; `proximityOf(error, tolerance, ctx.nearFactor)` computes it.
 - `distanceError`, `headingError`: copied into the result.
 - `brakeLeft`, `brakeRight`: hold that side still instead of driving it, as a swing's pivot side is, whatever the brake mode.
@@ -722,12 +724,12 @@ They compile the library's own sources against stand-ins for the PROS API ([test
 |---|---|
 | [test_chassis.cpp](tests/test_chassis.cpp) | Odometry against the simulated robot; the motion queue: blocking, async, cancel, timeout, stall; dry-run previews |
 | [test_drive.cpp](tests/test_drive.cpp) | How motions stop (braking in the brake mode), chained and early hand-overs, how fast a command may grow (`slew`), a swing's still side held in every brake mode, swinging to face a point, `waitUntilDist()` and `waitUntilTurned()` counting the way driven, encoder odometry on a mixed 11 W + 5.5 W drive, and backing off the wall at the end of autonomous |
-| [test_curves.cpp](tests/test_curves.cpp) | The motions that curve: each keeps its bends to the robot's `maxLateralAccel` or its own; gets back to a target it came to rest beside, wherever the robot turns about, and gives up on one it is kept from; takes over at the speed the robot has; drives backwards; ends early at speed. And the path through points: near points merged, how it bends, the smooth one |
+| [test_curves.cpp](tests/test_curves.cpp) | The motions that curve: each keeps its bends to the robot's `maxLateralAccel` or its own; turns onto an arc, or on a pose that faces back, without sliding; gets back to a target it came to rest beside, wherever the robot turns about, and gives up on one that a wall or anything else keeps it from; takes over at the speed the robot has; drives backwards; ends early at speed. And the path through points: near points merged, how it bends, the smooth one |
 | [test_pursuit.cpp](tests/test_pursuit.cpp) | Pure pursuit: following a curve, the lookahead, its bends, leaving the start against static friction, backwards, chaining and early exits, back onto its path after a fix or a shove, paths that are short, go nowhere or pass near themselves; and the settle when a fix or a shove moves the robot on its way |
 | [test_planned.cpp](tests/test_planned.cpp) | The planned motions: the plans and gains held to vexsim's; each motion on its plan and at its target, both ways, from any speed and into the next motion at speed; the plan waiting for a robot that is slow or held; the slide measured and allowed for; the end put right, within its tries and its time |
 | [test_pid.cpp](tests/test_pid.cpp) | PID integral zone and limit, sign-flip reset, no carry-over between motions, derivative smoothing |
 | [test_ramsete.cpp](tests/test_ramsete.cpp) | RAMSETE gain scaling, no speed bias from the lookahead, offset correction, settling at the end (including a sideways jump in the estimate late in the path), chaining; leaving the start at any top speed, slowing for the end and for a bend, steering onto the end point over the last stretch, aiming only at rest, settling inside its tolerances against static friction; a path through points (`pathThrough`, held to the curve vexsim draws) and `moveThrough` starting it where the robot is |
-| [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits (a chained motion never brakes below `minSpeed`); progress restarting for a new phase; `MotionResult` and the result logs |
+| [test_exits.cpp](tests/test_exits.cpp) | When motions end: no `Settled` while moving or outside tolerance; near misses, chained and early exits (a chained motion never brakes below `minSpeed`); progress restarting for a new phase, and waiting for a way round; `MotionResult` and the result logs |
 | [test_mcl.cpp](tests/test_mcl.cpp) | MCL: fresh motion noise; culled ray casts match the whole map; field groups; correcting odometry from wall readings, with a robot in one beam; the wall-angle gate and near cuts; re-seeding when odometry leaves every particle; sensor lag compensation while driving; sensor calibration |
 | [test_mcllog.cpp](tests/test_mcllog.cpp) | MCL's log: the format (1239E's, line by line), how its files are numbered, and what an update holds: none lost, the travel adding up to the drive, the field's groups and the marker as they stood |
 | [test_rcl.cpp](tests/test_rcl.cpp) | One-off wall resets; readings with an obstacle in the way; the field's elements by group, sensor and margin; the `minDelta`/`maxDelta` gate; the estimate between fixes; the sync rate; accumulation |

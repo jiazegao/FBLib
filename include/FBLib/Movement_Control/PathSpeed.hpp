@@ -93,10 +93,15 @@ public:
 
     /// Whether the robot is getting on though `remaining`, what the motion has
     /// left, doesn't shrink: it swings wide where its path sets off away from
-    /// where it leads, or is on its way back from a shove. While it gets
-    /// somewhere (2 inches in half a second), for three seconds at most, the
-    /// stall exit's clock starts over. Once a tick.
+    /// where it leads, turns to it first, or is on its way back from a shove.
+    /// That is so while it gets somewhere (2 inches or 30 degrees in half a
+    /// second), for three seconds at most: MotionOutput::underway. Once a tick.
     bool underway(float remaining, const Pose& pose, float dt);
+
+    /// `remaining` as the stall exit should hear it: in steps of a quarter
+    /// inch. A robot that a wall holds and that creeps along it, by a tenth of
+    /// an inch a second, isn't getting there.
+    float told(float remaining);
 
     /// What to add to the forward command, while the robot sits still short
     /// of the end (motor units, see above). Once a tick.
@@ -130,6 +135,7 @@ private:
     Pose mWas;                      // where the robot was when that was last looked at,
     float mLooked{0.0f};            // so many seconds ago,
     bool mMoves{false};             // and whether it had got anywhere by then
+    float mTold{0.0f};              // the last there was told to be left, inches
 };
 
 }  // namespace FBLIB
