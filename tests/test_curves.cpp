@@ -63,6 +63,52 @@ const std::vector<std::pair<const char*, Start>>& curvedMotions() {
     return motions;
 }
 
+/// The motions that come to rest on a pose, each with the position of its target
+struct Settling {
+    const char* name;
+    Start start;
+    Pose target;
+};
+
+const std::vector<Settling>& settlingMotions() {
+    static const std::vector<Settling> motions = {
+        {"moveArc", curvedMotions()[0].second, {20.0f, 20.0f}},
+        {"moveBoomerang", curvedMotions()[1].second, {30.0f, 30.0f}},
+        {"moveThrough", curvedMotions()[3].second, {30.0f, 30.0f}},
+    };
+    return motions;
+}
+
+/// The robot's estimate jumps `aside` inches 5" from the target: the motion
+/// must settle, on the target in truth but for that jump, and facing as it should
+void getsBack(const Settling& c, const RobotOptions& options, float aside) {
+    TestRobot r(options);
+    c.start(r.chassis, 0.0f);
+    bool jumped = false;
+    Pose by;  // how far the estimate is off the truth since
+    while (!r.chassis.isSettled()) {
+        const Pose p = r.chassis.getPose();
+        if (!jumped && std::hypot(p.x - c.target.x, p.y - c.target.y) < 5.0f) {
+            by = {-aside * std::sin(p.theta), aside * std::cos(p.theta)};
+            r.chassis.setPosition(p.x + by.x, p.y + by.y);
+            jumped = true;
+        }
+        pros::delay(10);
+    }
+    const MotionResult result = r.chassis.lastResult();
+    pros::delay(300);
+    const float off = r.trueDistanceTo(c.target.x - by.x, c.target.y - by.y);
+    fbtest::note(fbtest::format("%s, %+.0f in aside%s: %s after %.0f ms, truly %.2f in and %.1f deg off", c.name, aside,
+                                options.turnsBehind > 0.0f   ? ", turning about its back"
+                                : options.turnsBehind < 0.0f ? ", turning about its front"
+                                                             : "",
+                                toString(result.exit), result.durationMs, off, result.headingError));
+    CHECK(jumped);
+    CHECK(result.exit == MotionExit::Settled);
+    CHECK_LT(off, 1.3f);
+    CHECK_LT(result.headingError, 6.0f);
+}
+
 }  // namespace
 
 // ============================================================================
@@ -119,41 +165,21 @@ TEST(Curve_TheRobotsLimitCanBeChanged) {
 // heading can't take that out: it turns to the target, drives there and turns
 // back.
 TEST(Curve_GetsBackToATargetItCameToRestBeside) {
-    struct Case {
-        const char* name;
-        Start start;
-        Pose target;
-    };
-    const std::vector<Case> cases = {
-        {"moveArc", curvedMotions()[0].second, {20.0f, 20.0f, HALF_PI}},
-        {"moveBoomerang", curvedMotions()[1].second, {30.0f, 30.0f, HALF_PI}},
-        {"moveThrough", curvedMotions()[3].second, {30.0f, 30.0f, std::atan2(24.0f, 10.0f)}},
-    };
-    for (const Case& c : cases) {
-        for (float aside : {3.0f, -3.0f}) {
-            TestRobot r(facingX(40.0f));
-            c.start(r.chassis, 0.0f);
-            bool jumped = false;
-            Pose by;  // how far the estimate is off the truth since
-            while (!r.chassis.isSettled()) {
-                const Pose p = r.chassis.getPose();
-                if (!jumped && std::hypot(p.x - c.target.x, p.y - c.target.y) < 5.0f) {
-                    by = {-aside * std::sin(p.theta), aside * std::cos(p.theta)};
-                    r.chassis.setPosition(p.x + by.x, p.y + by.y);
-                    jumped = true;
-                }
-                pros::delay(10);
-            }
-            const MotionResult result = r.chassis.lastResult();
-            pros::delay(300);
-            const float off = r.trueDistanceTo(c.target.x - by.x, c.target.y - by.y);
-            const float turned = r.trueHeadingErrorDeg(stdRadToVexDeg(c.target.theta));
-            fbtest::note(fbtest::format("%s, %+.0f in aside: %s after %.0f ms, truly %.2f in and %.1f deg off", c.name, aside,
-                                        toString(result.exit), result.durationMs, off, turned));
-            CHECK(jumped);
-            CHECK(result.exit == MotionExit::Settled);
-            CHECK_LT(off, 1.3f);
-            CHECK_LT(turned, 6.0f);
+    for (const Settling& c : settlingMotions()) {
+        for (float aside : {3.0f, -3.0f}) getsBack(c, facingX(40.0f), aside);
+    }
+}
+
+// A robot turns about a point that may not be its tracking centre: with grippy
+// wheels at one end, nearer that end. Each turn to its target and back swings
+// the tracking centre off it again. The settle measures where that point is as
+// it turns, and goes by it.
+TEST(Curve_GetsBackWhereverTheRobotTurns) {
+    for (float behind : {4.75f, -4.75f}) {
+        for (const Settling& c : settlingMotions()) {
+            RobotOptions o = fbtest::withTrackingWheels(facingX(40.0f));
+            o.turnsBehind = behind;
+            for (float aside : {3.0f, -3.0f}) getsBack(c, o, aside);
         }
     }
 }

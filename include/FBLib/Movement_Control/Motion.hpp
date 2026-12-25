@@ -215,6 +215,34 @@ float curvatureTo(float distance, float error);
 /// the point: it has to turn first and drive then, or it slides.
 float steeringSpeed(float limit, float distance, float error, const MotionContext& ctx);
 
+// Turning on the spot. A robot turns about a point among its wheels: its
+// middle if both ends are alike, and nearer the end with more grip (traction
+// wheels at the back, say) or more weight. Its tracking centre should be that
+// point (README, "Where the tracking centre goes"). One that isn't goes
+// sideways as the robot turns, and a motion that has turned onto its target is
+// no longer on it.
+
+/// How far ahead of the point it turns about on the spot the robot's tracking
+/// centre is (SlideEstimate::ahead), measured from its poses while it turns
+/// there: how fast the centre goes sideways for the robot's turning, once that
+/// is steady (until then the robot still slides from a push or a bend).
+/// Odometry has to see it go sideways: with a sideways tracking wheel. Chassis
+/// keeps one going through every motion.
+class TurningPoint {
+public:
+    void start(const Pose& pose, float known);
+    void update(const Pose& pose, float dt);
+    float ahead() const { return mAhead; }  // inches
+
+private:
+    Pose mLast;
+    float mAhead{0.0f};
+    // Smoothed: inches/second along its heading and sideways, radians/second,
+    // and how fast the last two change
+    float mForward{0.0f}, mAside{0.0f}, mSpin{0.0f}, mAsideRate{0.0f}, mSpinRate{0.0f};
+    float mSwung{0.0f}, mTurned{0.0f};  // the sums the estimate comes from
+};
+
 // Driving backwards. A robot that drives backwards is one that drives
 // forwards with its back as its front: its heading is half a turn on, its left
 // side is the other one, and what drives it forwards drives it back. So a

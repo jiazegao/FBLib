@@ -28,6 +28,12 @@ namespace FBLIB {
 // there is held or shoved, and the motion ends Stopped or Stalled, with the
 // miss it has.
 //
+// It turns about a point that may not be its tracking centre (TurningPoint,
+// Motion.hpp). So what it lines up with the target, and drives there, is that
+// point: to where the turn to the final heading then leaves the tracking
+// centre on the target. And it holds itself where it is as it turns to its
+// target: a robot whose weight is ahead of that point is thrown forwards.
+//
 // The last inch and the last degrees: there a P output is smaller than the
 // drive's static friction, and the robot would sit outside its tolerance
 // until the motion ended Stopped. So while it is at rest there (as

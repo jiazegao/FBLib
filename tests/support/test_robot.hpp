@@ -26,12 +26,17 @@ struct RobotOptions {
     FBLIB::Pose start{0.0f, 0.0f, FBLIB::HALF_PI};  // true and believed start pose (facing +Y)
     FBLIB::ChassisConfig config{simTunedConfig()};
     bool trackingWheels{false};  // vertical + horizontal wheels on rotation sensors 11 and 12
+    float turnsBehind{0.0f};     // with those: the point it turns about is this many inches behind the tracking
+                                 // centre its wheels' offsets are given from, as with grippy wheels at the back.
+                                 // (Its true pose is that point's: trueCentre() is the tracking centre's)
 };
 
 class TestRobot {
 public:
     explicit TestRobot(const RobotOptions& options = {});
     ~TestRobot();
+
+    const float turnsBehind;
 
     sim::DriveWorld world;
     pros::MotorGroup left;
@@ -46,6 +51,8 @@ public:
     FBLIB::OdomSensors sensors;
     FBLIB::Chassis chassis;
 
+    /// The true pose of its tracking centre (RobotOptions::turnsBehind)
+    FBLIB::Pose trueCentre() const;
     /// Distance from the robot's true position to a point
     float trueDistanceTo(float x, float y) const;
     /// True heading in VEX degrees

@@ -37,6 +37,39 @@ float steeringSpeed(float limit, float distance, float error, const MotionContex
     return std::min(most, 127.0f * limit / turning / ctx.maxSpeedInPerSec);
 }
 
+void TurningPoint::start(const Pose& pose, float known) {
+    *this = {};
+    mLast = pose;
+    mAhead = known;
+    mTurned = 10.0f;  // (what was known counts for a little of it: rad²/s²)
+    mSwung = known * mTurned;
+}
+
+void TurningPoint::update(const Pose& pose, float dt) {
+    constexpr float SMOOTHING_S = 0.03f, MEMORY_S = 0.3f;
+    constexpr float TURNS = 1.0f, ON_THE_SPOT = 4.0f;  // rad/s at least, in/s at most
+    constexpr float FURTHEST = 8.0f;                   // inches: further off is a push
+    constexpr float STEADY = 20.0f;                    // in/s²: a slide that no longer changes
+    if (!(dt > 0.0f)) return;
+    const float turned = angleDiffRad(mLast.theta, pose.theta), mid = mLast.theta + 0.5f * turned;
+    const float dx = pose.x - mLast.x, dy = pose.y - mLast.y, c = std::cos(mid), s = std::sin(mid);
+    const float weight = 1.0f - std::exp(-dt / SMOOTHING_S);
+    const float asideWas = mAside, spinWas = mSpin;
+    mForward += weight * ((dx * c + dy * s) / dt - mForward);
+    mAside += weight * ((dy * c - dx * s) / dt - mAside);
+    mSpin += weight * (turned / dt - mSpin);
+    mAsideRate += weight * ((mAside - asideWas) / dt - mAsideRate);
+    mSpinRate += weight * ((mSpin - spinWas) / dt - mSpinRate);
+    mLast = pose;
+    if (std::fabs(mSpin) < TURNS || std::fabs(mForward) > ON_THE_SPOT) return;
+    const float now = mAside / mSpin;
+    if (std::fabs(now) > FURTHEST || std::fabs(mAsideRate - now * mSpinRate) > STEADY) return;
+    const float keep = std::exp(-dt / MEMORY_S);
+    mSwung = keep * mSwung + mAside * mSpin;
+    mTurned = keep * mTurned + mSpin * mSpin;
+    mAhead = mSwung / mTurned;
+}
+
 Pose turnedRound(const Pose& pose) {
     return {pose.x, pose.y, wrapRad(pose.theta + PI)};
 }

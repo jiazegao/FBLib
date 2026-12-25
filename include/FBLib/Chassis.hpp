@@ -45,7 +45,8 @@ public:
     float trackWidth;         // inches, distance between left and right wheels
     float wheelDiameter;      // inches
     float rpm;                // wheel RPM at full voltage (after external gearing)
-    float horizontalDrift;    // LemLib drift factor
+    float horizontalDrift;    // LemLib's drift factor: no effect. How fast a bend is taken
+                              // is ChassisConfig::maxLateralAccel's
 
     // Set motor voltages (-127 to 127)
     void setLeftVoltage(float voltage);
