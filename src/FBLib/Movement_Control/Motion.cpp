@@ -14,6 +14,42 @@ MotionGoal Motion::goal() const {
     return {};
 }
 
+float bendLimit(float own, const MotionContext& ctx) {
+    if (own < 0.0f) return 0.0f;
+    return own > 0.0f ? own : std::max(ctx.maxLateralAccel, 0.0f);
+}
+
+float bendSpeed(float limit, float curvature, const MotionContext& ctx) {
+    const float bend = std::fabs(curvature);
+    if (!(limit > 0.0f) || !(bend > 1e-6f) || !(ctx.maxSpeedInPerSec > 0.0f)) return 127.0f;
+    return std::min(127.0f * std::sqrt(limit / bend) / ctx.maxSpeedInPerSec, 127.0f);
+}
+
+float curvatureTo(float distance, float error) {
+    // (a point behind the robot's shoulder is as tight a turn as one beside it)
+    return 2.0f * std::sin(clamp(error, -HALF_PI, HALF_PI)) / std::max(distance, 1.0f);
+}
+
+Pose turnedRound(const Pose& pose) {
+    return {pose.x, pose.y, wrapRad(pose.theta + PI)};
+}
+
+MotionContext turnedRound(const MotionContext& ctx) {
+    MotionContext turned = ctx;
+    turned.leftSpeed = -ctx.rightSpeed;
+    turned.rightSpeed = -ctx.leftSpeed;
+    return turned;
+}
+
+MotionOutput turnedRound(const MotionOutput& output) {
+    MotionOutput turned = output;
+    turned.left = -output.right;
+    turned.right = -output.left;
+    turned.brakeLeft = output.brakeRight;
+    turned.brakeRight = output.brakeLeft;
+    return turned;
+}
+
 MotionOutput mixDrive(float lateral, float angular, float maxSpeed) {
     // Differential drive: omega = (vRight - vLeft) / trackWidth, so turning
     // counter-clockwise (positive angular) needs the right side faster.

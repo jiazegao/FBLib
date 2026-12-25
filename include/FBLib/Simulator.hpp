@@ -113,6 +113,11 @@ void motionStarted(std::uint32_t id, const MotionGoal& goal);
 /// It ended, this way
 void motionEnded(const MotionResult& result);
 
+/// Where the running motion's plan has the robot `seconds` after it started
+/// (the planned motions, movePlanned()...): a benchmark scores how closely the
+/// robot kept to it. A vexsim from before it took this is told nothing.
+void reportPlan(float seconds, float x, float y);
+
 /// A field element the routine took away or put back (a pin picked up, a
 /// base scored on): the simulated field's element of this name leaves the
 /// field or returns to it, if the field's file lets it change, so the
@@ -165,7 +170,9 @@ bool runRoute();
 /// `vexsim bench` gives a robot program one task at a time: a point or a pose
 /// to drive to, a heading to turn to, a distance, a path. This runs it with
 /// FBLib's motion for it, from the start pose the benchmark gives, and returns
-/// true; the motion's parameters are settings too (max_speed, lead, b_bar, ...).
+/// true. The setting `motion` picks another of the chassis's motions for the
+/// task (`movePlanned` or `movePurePursuit` for a path, `moveArc` for a pose),
+/// and the motion's parameters are settings too (max_speed, lead, b_bar, ...).
 /// It returns false at once when the run isn't a benchmark: call it first in
 /// autonomous().
 ///
