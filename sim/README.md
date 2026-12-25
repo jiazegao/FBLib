@@ -120,6 +120,15 @@ vexsim bench sim/scenarios/s_curve.yaml --seeds 30
 | [to_pose.yaml](scenarios/to_pose.yaml) | from the origin to (30, 30) facing +y | `moveBoomerang` |
 | [s_curve.yaml](scenarios/s_curve.yaml) | an S through four waypoints, shoved sideways on the way | `moveRAMSETE` |
 
+A controller's `motion` runs another of the chassis's motions for the task, by its name: `moveThrough`, `movePurePursuit` or `movePlanned` along a path, `moveArc` to a pose, `swingToHeading` to a heading. What the task doesn't say (an arc's radius, a swing's side) is an option too ([settings](#settings)). So motions are compared on the same task and seeds:
+
+```yaml
+controllers:  # a path through the task's waypoints, three ways
+  - {name: RAMSETE, kind: pros, project: ../.., options: {motion: moveThrough}}
+  - {name: planned, kind: pros, project: ../.., options: {motion: movePlanned, max_lateral_accel: 20}}
+  - {name: pure pursuit, kind: pros, project: ../.., options: {motion: movePurePursuit, lookahead: 10}}
+```
+
 A benchmark scores the true pose, not FBLib's: success within the task's tolerance, the final error, the time, the localization error, and how the motion ended. It writes `report.html` with the charts, and `vexsim bench compare A B` compares two results seed by seed. To try other values, copy a controller line in the scenario and change its `options`.
 
 ## Routines edited on the field: the autonomous maker
@@ -231,10 +240,17 @@ In the app they are a form: the run bar's *Settings*, once the project has run t
 | `angular_integral_zone_deg`, `angular_integral_limit`, `angular_sign_flip_reset`, `angular_derivative_filter` | `angularOptions` (the zone in degrees) |
 | `settle_ms`, `near_factor`, `near_ms`, `stop_speed`, `stop_turn_speed`, `speed_window_ms` | `exits` |
 | `stall_timeout_ms` | `stallTimeoutMs` |
+| `max_lateral_accel` | `maxLateralAccel`: how fast bends are taken |
+| `slew` | `slew`: how fast a motion's command may grow |
+| `drive_ks`, `drive_kv`, `drive_ka`, `drive_kt`, `drive_kp`, `drive_max_velocity`, `drive_max_accel` | `driveModel`, for the planned motions |
 | `mcl` | `off`: `startTracking()` doesn't start MCL, so the route runs on odometry and its wall resets |
 | `localize` | the template starts MCL when driver control starts, where the run put the robot down: `left` or `right` with that route's exclusion lines, `on` with none. For a [replay of a log](#localization), which runs in driver control |
 | `mcl_particles`, `mcl_resample_threshold`, `mcl_critical_resample_threshold`, `mcl_resample_jitter`, `mcl_max_dist_from_odom`, `mcl_tracking_wheel_variance`, `mcl_ime_variance`, `mcl_confidence_threshold`, `mcl_near_sigma`, `mcl_far_sigma_fraction`, `mcl_sensor_count_scaling`, `mcl_fault_tolerance`, `mcl_long_reading_tolerance`, `mcl_max_wall_angle`, `mcl_sensor_lag_ms`, `mcl_sync_prop_driving`, `mcl_sync_prop_idle`, `mcl_seed` | the fields of `mclConfig` |
-| `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `lead`, `lead_decay`, `b_bar`, `zeta`, `lookahead`, `max_accel`, `hold` | a benchmark's motion: its parameters, and the brake mode (`hold` on or off) |
+| `motion` | which of the chassis's motions a benchmark's task runs with, by its name (`moveArc`, `movePlanned`, ...); without it, the one in the table [above](#one-motion-over-many-trials-benchmarks) |
+| `radius`, `degrees`, `side`, `face_x`, `face_y`, `end_heading`, `smooth`, `heading` | what that motion needs and the task doesn't say: an arc's radius (and how far `movePlannedArc` turns), the side a swing holds still (`left` or `right`), the point to face, a path's `PathParams`, the heading `settleAt` ends at |
+| `backwards`, `max_speed`, `min_speed`, `tolerance`, `heading_tolerance`, `early_exit`, `offset`, `lead`, `lead_decay`, `b_bar`, `zeta`, `lookahead`, `max_accel`, `approach`, `settle_push` | that motion's parameters, where it has them |
+| `max_velocity`, `max_accel`, `start_velocity`, `end_velocity`, `max_volts`, `max_jerk`, `settle`, `time_scaling`, `ltv` | the same for the planned motions |
+| `hold` | the brake mode in a benchmark: `on` or `off` (coast) |
 
 Your own code can read a setting of its own the same way: `simulator::number("intake_speed", 127)` is 127 on the robot, and whatever `--env FBLIB_INTAKE_SPEED=...` says in a simulated run.
 
@@ -242,6 +258,7 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 
 - **Reports its pose** every odometry update. vexsim draws it beside the true pose and measures the difference.
 - **Reports each motion:** its target when it starts (`Motion::goal()`), and its `MotionExit` when it ends. A custom motion that doesn't override `goal()` is listed by its timing alone.
+- **Reports a planned motion's plan** as it goes: where the robot should be now. A benchmark scores how far from it the robot was. (A vexsim whose `sim.hpp` has no `VEXSIM_PLAN` is told nothing.)
 - **Reports which readings MCL used** after each update, each sensor by its port: `used`, or why not (`obstacle`, `out_of_range`, `low_confidence`, `wall_angle`, `near_cut` or `disabled`, its `MclTracking::SensorStatus`). vexsim draws the beams of the ones left out fainter and gives the word in its readout of the sensors. Stopping MCL clears it. A vexsim from before this (its `sim.hpp` has no `VEXSIM_SENSOR_USE`) is told nothing.
 - **Draws MCL's disabling obstacles** (`MclTracking::setObstacles()`, which `FieldObstacles::setExclusions()` calls with a route's exclusion lines) on the field in red, in the drawing layer `mcl_obstacles`. Each set takes the place of the last, and none clears it.
 - **Takes the run's settings** when the `Chassis` is constructed.

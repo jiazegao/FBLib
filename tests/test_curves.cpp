@@ -1,0 +1,374 @@
+// Motions that curve: they keep a bend to the robot's limit or to their own
+// (maxLateralAccel), get back to a target they came to rest beside, take over
+// at the speed the robot has, drive backwards, and end early at speed. And the
+// path through points they share.
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "framework/fbtest.hpp"
+#include "support/test_robot.hpp"
+
+using namespace FBLIB;
+using fbtest::RobotOptions;
+using fbtest::TestRobot;
+
+namespace {
+
+/// The most the robot's true speed x turn rate comes to (in/s² sideways) until
+/// the running motion is over, over 0.15 s: a jolt that is over before that
+/// hardly moves a robot aside. And how long the motion takes.
+struct Bend {
+    float hardest{0.0f};
+    float seconds{0.0f};
+};
+
+Bend watchBends(TestRobot& r) {
+    constexpr std::size_t TICKS = 15;
+    Bend b;
+    std::vector<float> push;
+    while (!r.chassis.isSettled()) {
+        push.push_back(static_cast<float>(r.world.speed() * r.world.turnRate()));
+        if (push.size() >= TICKS) {
+            float sum = 0.0f;
+            for (std::size_t i = push.size() - TICKS; i < push.size(); i++) sum += push[i];
+            b.hardest = std::max(b.hardest, std::fabs(sum) / TICKS);
+        }
+        pros::delay(10);
+        b.seconds += 0.01f;
+    }
+    return b;
+}
+
+/// Facing +X at the origin
+RobotOptions facingX(float limit = 0.0f) {
+    RobotOptions o;
+    o.start = {0.0f, 0.0f, 0.0f};
+    o.config.maxLateralAccel = limit;
+    return o;
+}
+
+using Start = std::function<void(Chassis&, float limit)>;  // starts a motion with a limit of its own
+
+const std::vector<std::pair<const char*, Start>>& curvedMotions() {
+    static const std::vector<std::pair<const char*, Start>> motions = {
+        {"moveArc", [](Chassis& c, float l) { c.moveArc(20.0f, 20.0f, 20.0f, 8000, {.maxLateralAccel = l}, true); }},
+        {"moveBoomerang", [](Chassis& c, float l) { c.moveBoomerang(30.0f, 30.0f, 0.0f, 8000, {.maxLateralAccel = l}, true); }},
+        {"moveToPoint", [](Chassis& c, float l) { c.moveToPoint(20.0f, 30.0f, 8000, {.maxLateralAccel = l}, true); }},
+        {"moveThrough", [](Chassis& c, float l) { c.moveThrough({{20.0f, 6.0f}, {30.0f, 30.0f}}, 8000, {.maxLateralAccel = l}, {}, true); }},
+    };
+    return motions;
+}
+
+/// The motions that come to rest on a pose, each with the position of its target
+struct Settling {
+    const char* name;
+    Start start;
+    Pose target;
+};
+
+const std::vector<Settling>& settlingMotions() {
+    static const std::vector<Settling> motions = {
+        {"moveArc", curvedMotions()[0].second, {20.0f, 20.0f}},
+        {"moveBoomerang", curvedMotions()[1].second, {30.0f, 30.0f}},
+        {"moveThrough", curvedMotions()[3].second, {30.0f, 30.0f}},
+    };
+    return motions;
+}
+
+/// The robot's estimate jumps `aside` inches 5" from the target: the motion
+/// must settle, on the target in truth but for that jump, and facing as it should
+void getsBack(const Settling& c, const RobotOptions& options, float aside) {
+    TestRobot r(options);
+    c.start(r.chassis, 0.0f);
+    bool jumped = false;
+    Pose by;  // how far the estimate is off the truth since
+    while (!r.chassis.isSettled()) {
+        const Pose p = r.chassis.getPose();
+        if (!jumped && std::hypot(p.x - c.target.x, p.y - c.target.y) < 5.0f) {
+            by = {-aside * std::sin(p.theta), aside * std::cos(p.theta)};
+            r.chassis.setPosition(p.x + by.x, p.y + by.y);
+            jumped = true;
+        }
+        pros::delay(10);
+    }
+    const MotionResult result = r.chassis.lastResult();
+    pros::delay(300);
+    const float off = r.trueDistanceTo(c.target.x - by.x, c.target.y - by.y);
+    fbtest::note(fbtest::format("%s, %+.0f in aside%s: %s after %.0f ms, truly %.2f in and %.1f deg off", c.name, aside,
+                                options.turnsBehind > 0.0f   ? ", turning about its back"
+                                : options.turnsBehind < 0.0f ? ", turning about its front"
+                                                             : "",
+                                toString(result.exit), result.durationMs, off, result.headingError));
+    CHECK(jumped);
+    CHECK(result.exit == MotionExit::Settled);
+    CHECK_LT(off, 1.3f);
+    CHECK_LT(result.headingError, 6.0f);
+}
+
+}  // namespace
+
+// ============================================================================
+// Bends
+// ============================================================================
+
+// Every motion that curves goes round no harder than the robot's limit; one of
+// its own takes that one's place, and a negative one of its own none.
+TEST(Curve_KeepsItsBendsToTheLimit) {
+    for (const auto& [name, start] : curvedMotions()) {
+        auto hardest = [&](float robots, float own) {
+            TestRobot r(facingX(robots));
+            start(r.chassis, own);
+            const Bend b = watchBends(r);
+            CHECK(r.chassis.lastResult().exit == MotionExit::Settled);
+            return b;
+        };
+        const Bend robots = hardest(25.0f, 0.0f), own = hardest(25.0f, 60.0f), none = hardest(25.0f, -1.0f);
+        const Bend unlimited = hardest(0.0f, 0.0f);
+        fbtest::note(fbtest::format("%s: %.0f in/s² at the robot's 25 (%.2f s), %.0f at its own 60 (%.2f s), %.0f with no limit (%.2f s)",
+                                    name, robots.hardest, robots.seconds, own.hardest, own.seconds, none.hardest, none.seconds));
+        // An arc and a path know their bends ahead. The other two steer at a
+        // point with the angular PID, whose turns the drive follows a tenth
+        // of a second late: for a moment they go further
+        const bool knows = std::string(name) == "moveArc" || std::string(name) == "moveThrough";
+        CHECK_LT(robots.hardest, 25.0f * (knows ? 1.3f : 2.0f));
+        CHECK_GT(own.hardest, robots.hardest);
+        CHECK_LT(own.hardest, 60.0f * (knows ? 1.3f : 2.0f));
+        CHECK_GT(none.hardest, own.hardest);
+        CHECK_GT(robots.seconds, none.seconds);  // what it costs
+        // No limit anywhere is as before there was one. moveThrough has always
+        // had one of its own, half of maxAccel
+        if (std::string(name) != "moveThrough") CHECK_NEAR(unlimited.hardest, none.hardest, 6.0f);
+        else CHECK_LT(unlimited.hardest, none.hardest);
+    }
+}
+
+// The limit can be changed as the gains can, from the next motion on
+TEST(Curve_TheRobotsLimitCanBeChanged) {
+    TestRobot r(facingX());
+    CHECK_EQ(r.chassis.maxLateralAccel(), 0.0f);
+    r.chassis.setMaxLateralAccel(20.0f);
+    CHECK_EQ(r.chassis.maxLateralAccel(), 20.0f);
+    r.chassis.moveArc(20.0f, 20.0f, 20.0f, 8000, {}, true);
+    CHECK_LT(watchBends(r).hardest, 32.0f);
+}
+
+// ============================================================================
+// Getting to the target
+// ============================================================================
+
+// The estimate jumps aside late in a curve, as when MCL finds out how far the
+// robot slid, and it comes to rest beside its target. Driving along its
+// heading can't take that out: it turns to the target, drives there and turns
+// back.
+TEST(Curve_GetsBackToATargetItCameToRestBeside) {
+    for (const Settling& c : settlingMotions()) {
+        for (float aside : {3.0f, -3.0f}) getsBack(c, facingX(40.0f), aside);
+    }
+}
+
+// A robot turns about a point that may not be its tracking centre: with grippy
+// wheels at one end, nearer that end. Each turn to its target and back swings
+// the tracking centre off it again. The settle measures where that point is as
+// it turns, and goes by it.
+TEST(Curve_GetsBackWhereverTheRobotTurns) {
+    for (float behind : {4.75f, -4.75f}) {
+        for (const Settling& c : settlingMotions()) {
+            RobotOptions o = fbtest::withTrackingWheels(facingX(40.0f));
+            o.turnsBehind = behind;
+            for (float aside : {3.0f, -3.0f}) getsBack(c, o, aside);
+        }
+    }
+}
+
+// It tries that a few times, not for as long as the motion may take: a robot
+// that finds itself aside again each time ends with the miss it has.
+TEST(Curve_GivesUpOnATargetItIsKeptFrom) {
+    TestRobot r(facingX());
+    r.chassis.moveBoomerang(24.0f, 0.0f, 90.0f, 0, {}, true);  // no timeout
+    int jumps = 0;
+    float waited = 0.0f;
+    while (!r.chassis.isSettled() && waited < 30.0f) {
+        const Pose p = r.chassis.getPose();
+        if (std::hypot(p.x - 24.0f, p.y) < 1.0f) {  // there: no, it isn't
+            r.chassis.setPosition(p.x, p.y + 3.0f);
+            jumps++;
+        }
+        pros::delay(10);
+        waited += 0.01f;
+    }
+    const MotionResult result = r.chassis.lastResult();
+    fbtest::note(fbtest::format("%d jumps: %s after %.1f s, %.1f in off", jumps, toString(result.exit), waited, result.distanceError));
+    CHECK_GE(jumps, PoseSettle::TRIES);
+    CHECK_LT(waited, 12.0f);
+    CHECK(r.chassis.isSettled());
+    CHECK(!result.reached());
+}
+
+// It turns on the spot with a part of the drive's power, since on omni wheels
+// a turn at full power slides the robot off the point it has just reached
+TEST(Curve_SettlesWithoutTurningAtFullPower) {
+    PID lateral(PIDGains{10.0f, 0.0f, 0.3f}), angular(PIDGains{300.0f, 0.0f, 0.0f});
+    MotionContext ctx{lateral, angular, 12.0f, 76.6f};
+    PoseSettle settle;
+    settle.start({10.0f, 10.0f, 0.0f}, {});
+    const MotionOutput turn = settle.update({10.0f, 10.0f, HALF_PI}, 0.01f, ctx);  // there, facing the wrong way
+    CHECK_NEAR(turn.left, PoseSettle::TURN_SPEED, 1e-3f);
+    CHECK_NEAR(turn.right, -PoseSettle::TURN_SPEED, 1e-3f);
+    CHECK_NEAR(turn.headingError, 90.0f, 1e-3f);
+    CHECK(turn.proximity == Proximity::Far);
+}
+
+// ============================================================================
+// Handing over
+// ============================================================================
+
+// A path starts at the speed the robot has: behind a chained motion it doesn't
+// slow down to speed up again.
+TEST(Curve_APathTakesOverAtSpeed) {
+    TestRobot r(facingX());
+    r.chassis.moveThrough({{36.0f, 0.0f}}, 5000, {.minSpeed = 60.0f}, {}, true);
+    r.chassis.moveThrough({{84.0f, 0.0f}}, 5000, {}, {}, true);
+    float slowest = 1e9f;
+    while (!r.chassis.isSettled()) {
+        const Pose p = r.world.pose();
+        if (p.x > 28.0f && p.x < 50.0f) slowest = std::min(slowest, static_cast<float>(r.world.speed()));
+        pros::delay(10);
+    }
+    fbtest::note(fbtest::format("slowest round the hand-over: %.0f in/s", slowest));
+    CHECK_GT(slowest, 30.0f);
+    CHECK_LT(r.trueDistanceTo(84.0f, 0.0f), 1.2f);
+}
+
+// earlyExitRange ends any motion that near its target, without stopping
+TEST(Curve_EveryMotionCanEndEarly) {
+    struct Case {
+        const char* name;
+        std::function<MotionResult(Chassis&)> run;
+        float range;
+        bool heading;  // the range is degrees
+    };
+    const std::vector<Case> cases = {
+        {"turnToHeading", [](Chassis& c) { return c.turnToHeading(0.0f, 3000, {.earlyExitRange = 20.0f}); }, 20.0f, true},
+        {"turnToPoint", [](Chassis& c) { return c.turnToPoint(0.0f, 30.0f, 3000, {.earlyExitRange = 20.0f}); }, 20.0f, true},
+        {"swingToHeading", [](Chassis& c) { return c.swingToHeading(0.0f, SwingSide::Left, 3000, {.earlyExitRange = 20.0f}); }, 20.0f, true},
+        {"swingToPoint", [](Chassis& c) { return c.swingToPoint(0.0f, 30.0f, SwingSide::Left, 3000, {.earlyExitRange = 20.0f}); }, 20.0f, true},
+        {"moveBoomerang", [](Chassis& c) { return c.moveBoomerang(30.0f, 30.0f, 0.0f, 5000, {.earlyExitRange = 8.0f}); }, 8.0f, false},
+        {"moveArc", [](Chassis& c) { return c.moveArc(20.0f, 20.0f, 20.0f, 5000, {.earlyExitRange = 8.0f}); }, 8.0f, false},
+        {"moveThrough", [](Chassis& c) { return c.moveThrough({{20.0f, 6.0f}, {30.0f, 30.0f}}, 5000, {.earlyExitRange = 8.0f}); }, 8.0f, false},
+    };
+    for (const Case& c : cases) {
+        TestRobot r(facingX());
+        const MotionResult result = c.run(r.chassis);
+        const float error = c.heading ? result.headingError : result.distanceError;
+        fbtest::note(fbtest::format("%s: %s, %.1f off, at %.0f in/s and %.0f deg/s", c.name, toString(result.exit), error,
+                                    result.exitSpeed, result.exitTurnSpeed));
+        CHECK(result.exit == MotionExit::EarlyExit);
+        CHECK_LT(error, c.range + 0.5f);
+        CHECK_GT(error, c.range * 0.4f);
+        CHECK_GT(c.heading ? result.exitTurnSpeed : result.exitSpeed, c.heading ? 40.0f : 10.0f);  // still going
+    }
+}
+
+// ============================================================================
+// Backwards
+// ============================================================================
+
+// A path driven backwards is the same path, with the robot facing the other
+// way along it. An end heading is the robot's.
+TEST(Curve_APathDrivenBackwards) {
+    const std::vector<Pose> points{{-20.0f, 6.0f}, {-30.0f, 30.0f}};
+    for (float endHeading : {std::nanf(""), 90.0f}) {
+        TestRobot r(facingX());
+        PathParams shape;
+        shape.endHeading = endHeading;
+        r.chassis.moveThrough(points, 8000, {.forwards = false}, shape, true);
+        float ahead = 0.0f;
+        while (!r.chassis.isSettled()) {
+            ahead = std::max(ahead, r.world.pose().x);
+            pros::delay(10);
+        }
+        const MotionResult result = r.chassis.lastResult();
+        pros::delay(300);
+        // without one it ends the way the last stretch goes, its back leading:
+        // from (-20, 6) to (-30, 30)
+        const float facing = std::isnan(endHeading) ? stdRadToVexDeg(std::atan2(24.0f, -10.0f) + PI) : endHeading;
+        fbtest::note(fbtest::format("%s, %.2f in off, facing %.0f of %.0f", toString(result.exit), r.trueDistanceTo(-30.0f, 30.0f),
+                                    r.trueHeadingDeg(), facing));
+        CHECK(result.exit == MotionExit::Settled);
+        CHECK_LT(r.trueDistanceTo(-30.0f, 30.0f), 1.2f);
+        CHECK_LT(r.trueHeadingErrorDeg(facing), 3.5f);
+        CHECK_LT(ahead, 1.0f);  // it never drove forwards from the start
+    }
+    // The mirror image of the same path forwards, to the last command
+    PID lateral(PIDGains{10.0f, 0.0f, 0.3f}), angular(PIDGains{100.0f, 0.0f, 5.0f});
+    MotionContext ctx{lateral, angular, 12.0f, 76.6f};
+    ctx.leftSpeed = 12.0f, ctx.rightSpeed = 14.0f;
+    RamseteMotion forwards({{20.0f, -6.0f}, {30.0f, -30.0f}}, PathParams{}, RAMSETEParams{});
+    forwards.start({0.0f, 0.0f, 0.0f}, ctx);
+    const MotionOutput f = forwards.update({1.0f, 0.3f, 0.1f}, 0.01f, ctx);
+    MotionContext back = ctx;
+    back.leftSpeed = -14.0f, back.rightSpeed = -12.0f;
+    RamseteMotion backwards({{-20.0f, 6.0f}, {-30.0f, 30.0f}}, PathParams{}, {.forwards = false});
+    backwards.start({0.0f, 0.0f, 0.0f}, back);
+    const MotionOutput b = backwards.update({-1.0f, -0.3f, 0.1f}, 0.01f, back);
+    CHECK_NEAR(b.left, -f.right, 1e-2f);
+    CHECK_NEAR(b.right, -f.left, 1e-2f);
+}
+
+// ============================================================================
+// The path through points
+// ============================================================================
+
+// Points that nearly coincide are one: a curve between two of them would be a
+// loop the size of the gap
+TEST(PathThrough_PointsThatNearlyCoincideAreOne) {
+    const Pose start{0.0f, 0.0f, 0.0f};
+    const auto plain = pathThrough(start, {{24.0f, 12.0f}, {48.0f, 0.0f}});
+    const auto twice = pathThrough(start, {{24.0f, 12.0f}, {24.1f, 12.2f}, {48.0f, 0.0f}});
+    REQUIRE(plain.size() == twice.size());
+    for (std::size_t i = 0; i < plain.size(); i++) CHECK(plain[i].equals(twice[i], 1e-3f, 1e-3f));
+    // one it stands on already, an inch off
+    const auto there = pathThrough(start, {{-0.8f, 0.6f}, {24.0f, 12.0f}, {48.0f, 0.0f}});
+    CHECK_EQ(there.size(), plain.size());
+    // the last point is always the end, whatever came just before it
+    const auto end = pathThrough(start, {{24.0f, 12.0f}, {47.8f, 0.2f}, {48.0f, 0.0f}});
+    CHECK_NEAR(end.back().x, 48.0f, 1e-3f);
+    CHECK_EQ(end.size(), plain.size());
+}
+
+// curveThrough says how the path bends, which its places' headings show; a
+// smooth one bends no differently just before a point and just after it.
+TEST(PathThrough_ItsBendsAndASmoothOnes) {
+    const std::vector<Pose> points{{24.0f, 12.0f}, {30.0f, 30.0f}, {60.0f, 30.0f}};
+    auto jumpAt = [&](const std::vector<PathPoint>& curve, const Pose& p) {
+        std::size_t k = 1;
+        for (std::size_t i = 1; i + 1 < curve.size(); i++) {
+            if (std::hypot(curve[i].x - p.x, curve[i].y - p.y) < std::hypot(curve[k].x - p.x, curve[k].y - p.y)) k = i;
+        }
+        return std::fabs(curve[k + 1].curvature - curve[k - 1].curvature);
+    };
+    for (bool smooth : {false, true}) {
+        const auto curve = curveThrough(0.0, 0.0, 0.0, points, std::nan(""), smooth);
+        double worst = 0.0;
+        for (std::size_t i = 1; i + 1 < curve.size(); i++) {
+            bool joint = false;  // (at a point a Catmull-Rom path's bend jumps)
+            for (const Pose& p : points) joint = joint || std::hypot(curve[i].x - p.x, curve[i].y - p.y) < 0.5;
+            const double bend = (curve[i + 1].heading - curve[i - 1].heading) / (curve[i + 1].s - curve[i - 1].s);
+            if (!joint) worst = std::max(worst, std::fabs(bend - curve[i].curvature));
+            CHECK_LE(curve[i].s - curve[i - 1].s, 0.4);
+        }
+        fbtest::note(fbtest::format("smooth %d: its bend off its headings' by %.4f at most; jumps at the points %.4f and %.4f", smooth, worst,
+                                    jumpAt(curve, points[0]), jumpAt(curve, points[1])));
+        CHECK_LT(worst, 0.003);
+        for (int k : {0, 1}) {
+            if (smooth) CHECK_LT(jumpAt(curve, points[k]), 0.01);
+            else CHECK_GT(jumpAt(curve, points[k]), 0.02);
+        }
+        CHECK_NEAR(curve.back().x, 60.0, 1e-9);
+        CHECK_NEAR(curve.back().y, 30.0, 1e-9);
+    }
+}

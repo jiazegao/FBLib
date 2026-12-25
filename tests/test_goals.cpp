@@ -61,10 +61,25 @@ TEST(Goal_EveryMotionNamesItsTarget) {
     CHECK(std::string(g.name) == "swingToHeading");
     CHECK_NEAR(g.theta, HALF_PI, 1e-6f);
 
-    g = ArcMotion(12.0f, 12.0f, 12.0f, {.targetTolerance = 0.75f}).goal();
+    // Like turning to a point, on one side
+    g = SwingToPointMotion(23.5f, 47.0f, SwingSide::Right, {.targetTolerance = 1.0f, .earlyExitRange = 5.0f}).goal();
+    CHECK(std::string(g.name) == "swingToPoint");
+    CHECK(g.facing);
+    CHECK_NEAR(g.y, 47.0f, 1e-6f);
+    CHECK_NEAR(g.headingTolerance, 5.0f, 1e-6f);  // it ends on getting this close
+
+    // An arc's end heading is known once it has started: a quarter turn to the left from +X
+    ArcMotion arc(12.0f, 12.0f, 12.0f, {.targetTolerance = 0.75f});
+    CHECK(std::isnan(arc.goal().theta));
+    arc.start({0.0f, 0.0f, 0.0f}, ctx);
+    g = arc.goal();
     CHECK(std::string(g.name) == "moveArc");
     CHECK_NEAR(g.x, 12.0f, 1e-6f);
+    CHECK_NEAR(g.theta, HALF_PI, 1e-4f);
     CHECK_NEAR(g.tolerance, 0.75f, 1e-6f);
+    ArcMotion backwards(12.0f, 12.0f, 12.0f, {.forwards = false});
+    backwards.start({0.0f, 0.0f, PI}, ctx);
+    CHECK_NEAR(backwards.goal().theta, -HALF_PI, 1e-4f);  // its back leads
 
     g = BoomerangMotion(30.0f, 30.0f, HALF_PI, {.targetTolerance = 2.0f, .headingTolerance = 4.0f}).goal();
     CHECK(std::string(g.name) == "moveBoomerang");
@@ -79,6 +94,7 @@ TEST(Goal_EveryMotionNamesItsTarget) {
     CHECK_NEAR(g.y, 5.0f, 1e-6f);
     CHECK_NEAR(g.theta, 0.5f, 1e-6f);
     CHECK(std::isnan(RamseteMotion({}, {}).goal().x));
+    CHECK_NEAR(RamseteMotion(path, {.forwards = false}).goal().theta, 0.5f - PI, 1e-6f);
 
     // A motion of your own says nothing until it overrides goal()
     struct Idle : Motion {

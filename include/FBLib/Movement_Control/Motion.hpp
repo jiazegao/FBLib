@@ -67,6 +67,8 @@ struct MotionContext {
                               // it every tick. True where nothing measures it.
     float maxLateralAccel{0.0f};  // in/s², what the robot's wheels hold it with in a bend
                               // (ChassisConfig); 0 = no limit. See bendLimit().
+    float slew{0.0f};         // motor units/second a motion's forward command may grow by
+                              // (ChassisConfig); 0 = no limit. See Slew.
     DriveModel drive{};       // how the drive answers voltage (ChassisConfig)
     bool preview{false};      // a preview's ideal drive: a command is a speed there, not a voltage
     // How the robot moves, measured by Chassis every tick
@@ -190,10 +192,10 @@ constexpr float MOTION_CLOSE_RANGE = 7.5f;  // inches
 // the robot slide outwards, and odometry without a sideways tracking wheel
 // doesn't see it slide. How much they can give is the robot's: omni wheels
 // only have their rollers' friction (10 to 30 in/s², by how many there are and
-// where), a pair of traction wheels in the middle several times that. So the
-// limit is a number of the robot's (ChassisConfig::maxLateralAccel), and every
-// motion that curves takes one of its own (`maxLateralAccel`) for a bend that
-// may slide, or mustn't.
+// how well those grip), a pair of traction wheels in the middle several times
+// that. So the limit is a number of the robot's (ChassisConfig::
+// maxLateralAccel), and every motion that curves takes one of its own
+// (`maxLateralAccel`) for a bend that may slide, or mustn't.
 
 /// The sideways acceleration (in/s²) a motion keeps its bends to: its own
 /// `maxLateralAccel`, or with 0 the robot's. 0 = no limit (a negative one of
@@ -207,6 +209,56 @@ float bendSpeed(float limit, float curvature, const MotionContext& ctx);
 /// The curvature (1/inches) of the arc that leaves along the robot's heading
 /// and passes a point `distance` inches away, `error` radians off that heading
 float curvatureTo(float distance, float error);
+
+/// The most a motion that steers at a point may drive (motor units) within
+/// `limit` in/s² sideways: round the arc that passes the point, and while it
+/// turns as fast as it does now. A motion that steers with the angular PID
+/// turns much harder than that arc asks for when it sets off facing away from
+/// the point: it has to turn first and drive then, or it slides.
+float steeringSpeed(float limit, float distance, float error, const MotionContext& ctx);
+
+/// Keeps a motion's forward command from growing by more than a limit (motor
+/// units a second), for a start that spins no wheel and tips no tall robot. It
+/// falls as fast as the motion says. A motion that takes over at speed goes on
+/// from the speed the robot has.
+class Slew {
+public:
+    /// `command` within the limit: the motion's `own`, or with 0 the robot's
+    /// (MotionContext::slew). A negative one of its own is none.
+    float operator()(float command, float own, float dt, const MotionContext& ctx);
+
+private:
+    bool mStarted{false};
+    float mLast{0.0f};  // motor units
+};
+
+// Turning on the spot. A robot turns about a point among its wheels: its
+// middle if both ends are alike, and nearer the end with more grip (traction
+// wheels at the back, say) or more weight. Its tracking centre should be that
+// point (README, "Where the tracking centre goes"). One that isn't goes
+// sideways as the robot turns, and a motion that has turned onto its target is
+// no longer on it.
+
+/// How far ahead of the point it turns about on the spot the robot's tracking
+/// centre is (SlideEstimate::ahead), measured from its poses while it turns
+/// there: how fast the centre goes sideways for the robot's turning, once that
+/// is steady (until then the robot still slides from a push or a bend).
+/// Odometry has to see it go sideways: with a sideways tracking wheel. Chassis
+/// keeps one going through every motion.
+class TurningPoint {
+public:
+    void start(const Pose& pose, float known);
+    void update(const Pose& pose, float dt);
+    float ahead() const { return mAhead; }  // inches
+
+private:
+    Pose mLast;
+    float mAhead{0.0f};
+    // Smoothed: inches/second along its heading and sideways, radians/second,
+    // and how fast the last two change
+    float mForward{0.0f}, mAside{0.0f}, mSpin{0.0f}, mAsideRate{0.0f}, mSpinRate{0.0f};
+    float mSwung{0.0f}, mTurned{0.0f};  // the sums the estimate comes from
+};
 
 // Driving backwards. A robot that drives backwards is one that drives
 // forwards with its back as its front: its heading is half a turn on, its left

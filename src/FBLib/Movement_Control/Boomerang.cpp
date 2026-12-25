@@ -28,7 +28,7 @@ MotionGoal BoomerangMotion::goal() const {
     goal.x = mTargetX;
     goal.y = mTargetY;
     goal.theta = mTargetTheta;
-    goal.tolerance = mParams.targetTolerance;
+    goal.tolerance = std::max(mParams.targetTolerance, mParams.earlyExitRange);
     goal.headingTolerance = mParams.headingTolerance;
     return goal;
 }
@@ -37,7 +37,22 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
     float dx = mTargetX - pose.x;
     float dy = mTargetY - pose.y;
     float dist = std::sqrt(dx * dx + dy * dy);
-    if (!mClose && dist < MOTION_CLOSE_RANGE) mClose = true;
+    if (mParams.earlyExitRange > 0.0f && dist < mParams.earlyExitRange) {
+        MotionOutput out;
+        out.done = true;
+        out.exit = MotionExit::EarlyExit;
+        out.distanceError = dist;
+        out.headingError = std::fabs(radToDeg(angleDiffRad(pose.theta, mTargetTheta)));
+        return out;
+    }
+    if (!mClose && dist < MOTION_CLOSE_RANGE) {
+        mClose = true;
+        mSettle.start({mTargetX, mTargetY, mTargetTheta},
+                      {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance});
+    }
+    // Close, it holds the final heading and drives on the signed distance, and
+    // puts a sideways miss right once it is at rest
+    if (mClose && !(mParams.minSpeed > 0.0f)) return mSettle.update(pose, dt, ctx);
 
     // Direction of travel on arrival, and the robot's current direction of
     // travel (its back when driving backwards).
@@ -47,8 +62,9 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
 
     float angularError;
     float lateralError;
+    float stillToTurn = 0.0f;  // radians, on the way to the target
     if (mClose) {
-        // Hold the final heading and drive on the signed distance.
+        // Chained: hold the final heading and drive on the signed distance.
         angularError = finalError;
         lateralError = dist * std::cos(angleDiffRad(pose.theta, std::atan2(dy, dx)));
     } else {
@@ -76,6 +92,9 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
         if (std::fabs(carrotError) > HALF_PI) weight = 1.0f;
         angularError = wrapRad(carrotError + (1.0f - weight) * angleDiffRad(carrotError, finalError));
 
+        // To face the carrot, and from there to the final heading
+        stillToTurn = std::fabs(carrotError) + std::fabs(angleDiffRad(carrotBearing, arrival));
+
         // Distance to the carrot, negative when it is behind the robot.
         float facing = std::cos(angleDiffRad(pose.theta, carrotBearing));
         lateralError = (facing >= 0.0f) ? carrotDist : -carrotDist;
@@ -86,19 +105,21 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
     if (!mClose) {
         // Far away, turn toward a carrot on the wrong side instead of reversing.
         lateral = mParams.forwards ? std::max(lateral, 0.0f) : std::min(lateral, 0.0f);
+        // Within the limit for the turn it is making, and for all the turning
+        // still to come on the way: by the first alone it speeds up whenever
+        // it points at the carrot, and has to turn away again at speed
+        const float limit = bendLimit(mParams.maxLateralAccel, ctx);
+        const float most = std::min(steeringSpeed(limit, std::fabs(lateralError), angularError, ctx),
+                                    bendSpeed(limit, stillToTurn / std::max(dist, 1.0f), ctx));
+        lateral = clamp(lateral, -most, most);
     }
-    lateral = applyMinSpeed(lateral, mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
+    lateral = applyMinSpeed(mSlew(lateral, mParams.slew, dt, ctx), mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
 
     MotionOutput out = mixDrive(lateral, angular, mParams.maxSpeed);
     // Distance plus the turn still needed toward the current steering target
     out.remaining = dist + std::fabs(angularError) * ctx.trackWidth * 0.5f;
 
-    // Arrival needs the true distance AND the final heading. Close in, the
-    // controller only drives along the final heading, so it can't remove a
-    // sideways offset: a robot that ends up beside the target reports that
-    // miss (Stopped, with its distanceError) instead of arriving. In
-    // particular a target closer than MOTION_CLOSE_RANGE with a sideways
-    // offset can't be reached; use moveToPoint + turnToHeading for that.
+    // Arrival needs the true distance AND the final heading.
     out.distanceError = dist;
     out.headingError = std::fabs(radToDeg(angleDiffRad(pose.theta, mTargetTheta)));
     out.proximity = furthest(proximityOf(dist, mParams.targetTolerance, ctx.nearFactor),
