@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -424,7 +425,7 @@ TEST(Pursuit_IsntStalledOnItsWayBackFromAShove) {
 /// A second move of the pose, as by a localization fix or a shove
 struct Fix {
     bool turning;  // while the settle turns to the end, or as it sets off for it
-    Pose (*to)(const Pose& pose);
+    std::function<Pose(const Pose&)> to;
 };
 
 /// Drives 40" straight on with pure pursuit and with RAMSETE. Just before the
@@ -464,15 +465,17 @@ void settlesAfter(const Fix& fix, float maxSpeed, const char* what) {
 }
 
 // The settle drives to an end that was beside it, and a fix moves the pose so
-// that it is beside it again: 0.6 in ahead and 2 aside. It used to stay there,
-// facing nowhere in particular, until the motion ended Stalled: too near along
-// its heading for the push, too far aside to have arrived.
+// that it is beside it again: half an inch ahead and 2 aside. It used to stay
+// there, facing nowhere in particular, until the motion ended Stalled: too near
+// along its heading for the push, too far aside to have arrived.
 TEST(Pursuit_SettlesWhenAFixPutsTheEndBesideIt) {
-    settlesAfter({false, [](const Pose& p) {
-                      const float c = std::cos(p.theta), s = std::sin(p.theta);
-                      return Pose{40.0f - 0.6f * c + 2.0f * s, -0.6f * s - 2.0f * c};
-                  }},
-                 127.0f, "beside it");
+    for (float along : {0.4f, 0.55f, 0.7f}) {
+        const Fix fix{false, [along](const Pose& p) {
+                          const float c = std::cos(p.theta), s = std::sin(p.theta);
+                          return Pose{40.0f - along * c + 2.0f * s, -along * s - 2.0f * c};
+                      }};
+        settlesAfter(fix, 127.0f, fbtest::format("%.2f in ahead, 2 beside", along).c_str());
+    }
 }
 
 // Shoved 30 in further off as it turns to the end, it has a second's drive back

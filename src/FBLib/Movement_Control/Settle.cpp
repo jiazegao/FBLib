@@ -8,10 +8,19 @@ namespace FBLIB {
 namespace {
 /// Aim: facing the target within this, start driving to it
 constexpr float AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
+/// Aiming goes on for no longer than this (seconds): where the robot turns
+/// about isn't known to the inch, and so close to its target the way there may
+/// turn as the robot does
+constexpr float AIMS_S = 1.5f;
 /// The push: it starts once the robot has been at rest this long, and stops
 /// this far inside the tolerance
 constexpr float PUSH_WAIT_S = 0.1f;
 constexpr float PUSH_INSIDE = 0.75f;
+/// About how long that takes: turns (rad/s), the way (in/s), and coming to
+/// rest in between (seconds)
+constexpr float TURNS_AT = 2.5f;
+constexpr float DRIVES_AT = 15.0f;
+constexpr float RESTS_S = 0.4f;
 /// Where it turns about is known better than it was by this much (inches)
 constexpr float AHEAD_CHANGED = 0.5f;
 /// What holds the robot where it is as it turns on the spot: motor units for
@@ -35,6 +44,13 @@ void PoseSettle::aim(float along, const MotionContext& ctx) {
     mTried++;
     mBackwards = along < 0.0f;  // past the target: back onto it instead of turning around
     mRestartProgress = true;    // the turns there and back are new work
+    mDrivePush = {};
+    mTurnPush = {};
+    ctx.angularPID.reset();
+}
+
+void PoseSettle::turnBack(const MotionContext& ctx) {
+    mPhase = Phase::Turn;
     mDrivePush = {};
     mTurnPush = {};
     ctx.angularPID.reset();
@@ -78,18 +94,23 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     const float sideways = way * std::sin(offAxis);
     const float halfTrack = ctx.trackWidth * 0.5f;
 
-    // Out of tolerance, and not along the heading: aim. Inside the tolerance
-    // this can't trigger, so it doesn't dither; and only at rest (see above).
-    if (mPhase == Phase::Turn && mTried < TRIES && ctx.atRest && std::fabs(sideways) > tol) {
-        aim(along, ctx);
+    // Out of tolerance, and not for what's left along the heading: aim. Inside
+    // the tolerance this can't trigger, so it doesn't dither; and only at rest,
+    // with the time for it (see the header).
+    const bool aside = std::fabs(sideways) > tol ||
+                       (std::fabs(sideways) > 0.5f * tol && std::fabs(along) <= PUSH_INSIDE * tol);
+    if (mPhase == Phase::Turn && mTried < TRIES && ctx.atRest && dist > tol && aside) {
+        const float there = along < 0.0f ? wrapRad(bearing + PI) : bearing;  // the heading it drives there with
+        const float turns = std::fabs(angleDiffRad(pose.theta, there)) + std::fabs(angleDiffRad(there, mEnd.theta));
+        if (turns / TURNS_AT + way / DRIVES_AT + RESTS_S < ctx.timeLeft) aim(along, ctx);
     }
-
-    // Swung onto it while aiming: the way there has no direction to speak of
-    // any more, and a robot that kept turning to face it would never stop
-    if (mPhase == Phase::Aim && way <= tol) {
-        mPhase = Phase::Turn;
-        mTurnPush = {};
-        ctx.angularPID.reset();
+    // Swung onto it while aiming, or no nearer to facing it: back
+    mAiming = mPhase == Phase::Aim ? mAiming + dt : 0.0f;
+    if (mPhase == Phase::Aim && (way < 0.5f * tol || mAiming > AIMS_S)) turnBack(ctx);
+    // Or out of time: the heading first
+    if (mPhase != Phase::Turn && std::fabs(headingError) / TURNS_AT + 0.5f * RESTS_S > ctx.timeLeft) {
+        mTried = TRIES;
+        turnBack(ctx);
     }
 
     // Turning on the spot: the PID's command within TURN_SPEED, and what a
@@ -127,12 +148,8 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         // Reached it, or drew level with it: what's left is along the heading.
         // Or at rest beside it, nearer along the heading than the push works
         // (a localization fix moved the pose on the way): it aims again.
-        if (way <= tol || (mBackwards ? along >= 0.0f : along <= 0.0f) ||
-            (ctx.atRest && std::fabs(along) <= PUSH_INSIDE * tol)) {
-            mPhase = Phase::Turn;
-            mDrivePush = {};
-            ctx.angularPID.reset();
-        }
+        const bool level = mBackwards ? along >= 0.0f : along <= 0.0f;
+        if (way <= tol || level || (ctx.atRest && std::fabs(along) <= PUSH_INSIDE * tol)) turnBack(ctx);
     } else if (mPhase == Phase::Turn) {
         lateral = ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt);
         angular = turn(headingError, degToRad(mOptions.headingTolerance));
