@@ -254,15 +254,15 @@ Simulation results on vexsim's model of the six-bar robot (`robot.yaml`), on 9 D
 | `moveBoomerang` to (30, 30) | none | 1.9 s | 3.7" | |
 | | 32 | 2.4 s | 1.4" | |
 | | 15 | 3.4 s | 1.1" | |
-| `moveThrough` along the S | 32 | 4.6 s | 1.5" | 3.6" |
-| | 15 | 7.1 s | 1.5" | 5.0" |
-| `movePurePursuit` | 32 | 4.8 s | 1.7" | 2.5" |
-| | 15 | 9.7 s | 1.5" | 3.4" |
+| `moveThrough` along the S | 32 | 3.9 s | 1.5" | 2.5" |
+| | 15 | 5.4 s | 1.4" | 2.9" |
+| `movePurePursuit` | 32 | 4.0 s | 2.0" | 2.4" |
+| | 15 | 5.8 s | 1.6" | 1.9" |
 | `movePlanned` | 32 | 4.0 s | 1.5" | 1.5" |
 | | 15 | 4.8 s | 1.5" | 1.5" |
 
-- **What's left at the end of a path is the odometry's:** 1.4 of those 1.5 inches. No sideways wheel, and no MCL in these runs, so nothing sees the robot slide.
-- **A slow bend is hard for this robot.** It takes nearly 5 V between its sides to turn at all, so in one RAMSETE and pure pursuit run wide, and take their time coming back. The plan knows that (`drive_kt`), and loses 0.8 s to the lower limit where they lose 2.5 and 4.8. The six-bar as its CAD has it turns more easily, and there the three are close ([README](../README.md#which-one-for-a-path)).
+- **What's left at the end of a path is the odometry's:** 1.4" and more of it. No sideways wheel, and no MCL in these runs, so nothing sees the robot slide.
+- **A slow bend is hard for this robot.** It takes nearly 5 V between its sides to turn at all. With a bend limit `moveThrough` holds its wheels to the speeds it asks for, and `movePurePursuit` always does: told them as volts alone they ran 3 to 5" wide of the S at 15, and took 7 and 10 s. The plan knows what a turn takes beforehand (`drive_kt`), and stays nearest.
 
 ## Checked on every push
 

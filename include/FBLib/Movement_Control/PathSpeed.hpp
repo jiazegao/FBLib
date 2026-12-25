@@ -120,4 +120,43 @@ private:
     Push mPush;
 };
 
+// ============================================================================
+// SpeedHold — the wheels held to the speeds a path is driven with
+// ============================================================================
+//
+// What follows a path works in speeds, and a drive is told volts. The volts of
+// a speed only get it on a drive without friction: a real one goes slower, and
+// in a turn, where its wheels scrub sideways, it turns less than it is told. By
+// how much is the robot's: on 1239E's six-bar as its logs show it, half as
+// much in a slow bend, and it ran inches wide of its paths. So what the wheels
+// lack, by the speeds the drive motors measure, is asked for on top. What each
+// inch a second lacks counts for (`turning`), and with `scrub` it adds up
+// until the robot turns as it should, however hard that is.
+//
+// Nothing is added in a preview, whose drive does what it is told, nor where
+// the motors' speeds aren't known. All in motor units: a speed as a share of
+// the drivetrain's top speed, 127 being that.
+// ============================================================================
+
+class SpeedHold {
+public:
+    /// `turning`: added for each unit a side lacks. `scrub`: and a second.
+    SpeedHold(float turning, float scrub) : mTurning(turning), mScrub(scrub) {}
+
+    /// What to add to a forward command for the robot to go `speed`: as much
+    /// again as it lacks. Never less than 0: it doesn't brake.
+    float forward(float speed, const MotionContext& ctx) const;
+
+    /// What to add to a turning command for each side's wheels to go `speed`
+    /// faster (right) or slower (left) than the robot's middle. Once a tick.
+    float turning(float speed, float dt, const MotionContext& ctx);
+
+    void reset() { mAdded = 0.0f; }
+
+private:
+    float mTurning;
+    float mScrub;
+    float mAdded{0.0f};  // against the scrub, so far
+};
+
 }  // namespace FBLIB

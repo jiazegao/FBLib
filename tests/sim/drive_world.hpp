@@ -71,6 +71,7 @@ struct DriveSpec {
     double cartridgeRpm{600.0};       // the motors' cartridge (blue)
     double timeConstant{0.10};        // seconds for the speed to cover 63% of a change
     double staticVolts{1.0};          // volts that only overcome friction
+    double scrubVolts{0.0};           // and in a turn, volts a side against its wheels' sideways scrub
     // Stopping. A motor told to brake() applies its brake mode: COAST slows
     // like 0 V (timeConstant), BRAKE and HOLD much faster. A voltage command
     // ignores the brake mode (PROS documents this for move_voltage), so 0 V

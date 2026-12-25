@@ -110,11 +110,16 @@ private:
     void plan(const Pose& pose, const MotionContext& ctx);
     MotionOutput track(const Pose& pose, float dt, const MotionContext& ctx);
 
+    void settle();  // on the path's last pose
+
     std::vector<Pose> mPath;
     RAMSETEParams mParams;
     bool mThrough{false};         // the path is made at the start, through mPoints
+    bool mTurnsOnly{false};       // the robot is there already: only its end heading is left
     std::vector<Pose> mPoints;
     PathParams mPathParams;
+    bool mHolds{false};           // it has a limit for its bends: its wheels are held to their speeds
+    SpeedHold mHold{1.0f, 0.0f};  // (its law steers back what is still lacking)
     PathSpeed mSpeed;             // where it is along the path, and how fast it drives there
     float mEndTangent{0.0f};      // direction of travel at the endpoint
     float mB{0.0f};               // gain b in rad^2/in^2

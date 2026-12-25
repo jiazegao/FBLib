@@ -72,6 +72,9 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
         PathParams shape = mPathParams;
         if (!mParams.forwards) shape.endHeading += 180.0f;  // (the robot's; its back leads)
         mPath = pathThrough(pose, mPoints, shape);
+        // Nowhere to go: what's left is the turn to the end heading, if it has one
+        mTurnsOnly = mPath.size() == 1 && !std::isnan(shape.endHeading);
+        if (mTurnsOnly) mPath[0].theta = vexToStdRad(shape.endHeading);
     }
     PathSpeed::Options speed;
     speed.maxSpeed = mParams.maxSpeed;
@@ -79,10 +82,12 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
     speed.maxAccel = mParams.useVelocityProfile ? mParams.maxAccel : 0.0f;
     speed.maxLateralAccel = mParams.maxLateralAccel;
     // With a limit for its bends, the robot's or its own, it slows for them as
-    // much earlier as the drive is late: it entered them too fast by as much as
-    // the limit is there to prevent. Without one it is maxAccel's share, which
-    // paths have been tuned with as it is.
-    speed.lag = bendLimit(mParams.maxLateralAccel, ctx) > 0.0f ? LAG_S : 0.0f;
+    // much earlier as the drive is late, and its wheels are held to the speeds
+    // it asks for. Without one the limit is maxAccel's share, and paths have
+    // been tuned with how a drive falls short of both.
+    mHolds = bendLimit(mParams.maxLateralAccel, ctx) > 0.0f;
+    speed.lag = mHolds ? LAG_S : 0.0f;
+    mHold.reset();
     speed.push = mParams.settlePush;
     mSpeed.start(mPath, pose, speed, ctx);
 
@@ -107,10 +112,19 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
     }
 }
 
+void RamseteMotion::settle() {
+    mSettling = true;
+    mSettle.start(mPath.back(), {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance, mParams.settlePush});
+}
+
 MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContext& ctx) {
     MotionOutput out;
     const int n = static_cast<int>(mPath.size());
     if (n < 2) {
+        if (mTurnsOnly && !(mParams.minSpeed > 0.0f)) {
+            if (!mSettling) settle();
+            return mSettle.update(pose, dt, ctx);
+        }
         out.done = true;
         out.exit = MotionExit::Finished;
         return out;
@@ -148,8 +162,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         // The reference has reached the end of the path: RAMSETE has nothing
         // left to track (its gain fades with the reference speed), so settle
         // on the final pose instead of rolling through it.
-        mSettling = true;
-        mSettle.start(end, {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance, mParams.settlePush});
+        settle();
         // (The angular PID goes on from the approach as it is, on purpose: its
         // derivative answers the change of target, from the way to the end
         // point to the end heading, with a short push that way, and the turn
@@ -223,6 +236,10 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     float lateral = std::min(v * toMotor, speed.brake);  // (below the reference's floor too: it brakes)
     lateral += mSpeed.push(ctx.atRest, dt);  // (sitting still short of the end)
     float angular = w * halfTrack * toMotor;
+    if (mHolds) {
+        lateral = std::min(lateral + mHold.forward(lateral, ctx), std::max(speed.brake, lateral));
+        angular += mHold.turning(angular, dt, ctx);
+    }
     MotionOutput track = mixDrive(lateral, angular, mParams.maxSpeed);
     track.distanceError = out.distanceError;
     track.headingError = out.headingError;

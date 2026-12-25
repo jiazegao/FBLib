@@ -15,10 +15,6 @@ constexpr float LOOK_SHARE = 0.5f;
 constexpr float LOOK_LEAST = 4.0f;
 /// Within this many inches of path of the end it settles on it
 constexpr float SETTLE_RANGE = 2.0f;
-/// Holding the turn: how much is added for each unit the sides' speeds are
-/// short of the difference the arc needs. (The simulated six-bar starts to
-/// swing past 8.)
-constexpr float TURN_HOLD = 3.0f;
 /// Bends: a drive is about this late in slowing down, and with the speed it
 /// still has then the robot may turn at up to this many times the limit
 constexpr float LAG_S = 0.1f;
@@ -74,6 +70,7 @@ void PurePursuitMotion::plan(const Pose& pose, const MotionContext& ctx) {
     mSpeed.start(mPath, pose, speed, ctx);
     mDriven = std::numeric_limits<float>::infinity();  // (its first command is the path's, which goes
                                                        // on from the speed the robot has)
+    mHold.reset();
     mLeast = std::numeric_limits<float>::infinity();
     mShoves = 0;
     mSettling = false;
@@ -155,17 +152,18 @@ MotionOutput PurePursuitMotion::pursue(const Pose& pose, float dt, const MotionC
     const float halfTrack = 0.5f * ctx.trackWidth;
     const float going = 0.5f * (ctx.leftSpeed + ctx.rightSpeed);
     const float rolling = std::max(going * toMotor, 0.0f);  // (pushed back, it turns to the point all the same)
-    const float turning = 0.5f * (ctx.rightSpeed - ctx.leftSpeed) * toMotor;
+    float forward = lateral;
     float angular = lateral * curvature * halfTrack;
     if (!ctx.preview && std::isfinite(going)) {
         // Too fast for an arc this tight, it slows down first and turns then
         const float sharp = std::max(lateral, bendSpeed(mSpeed.bendLimit(), curvature, ctx));  // (minSpeed may be more)
         const float share = std::min(1.0f, OVER * sq(sharp / std::max(rolling, 1.0f)));
         const float perSide = share * curvature * halfTrack;  // each side's share of the forward speed
-        angular = std::max(lateral, rolling) * perSide + TURN_HOLD * (rolling * perSide - turning);
+        angular = std::max(lateral, rolling) * perSide + mHold.turning(rolling * perSide, dt, ctx);
+        forward = std::min(lateral + mHold.forward(lateral, ctx), std::max(speed.brake, lateral));
     }
 
-    MotionOutput drive = mixDrive(lateral, angular, mParams.maxSpeed);
+    MotionOutput drive = mixDrive(forward, angular, mParams.maxSpeed);
     drive.distanceError = distToEnd;
     drive.headingError = headingError;
     report(drive, pose, error * halfTrack);

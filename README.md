@@ -140,7 +140,7 @@ It trades time for accuracy, and how much depends on the wheels. In the simulato
 | `moveArc` | 10.6" in 1.0 s | 1.1" in 1.7 s | 0.8" in 2.1 s | 1.1" in 0.9 s | 0.7" in 1.0 s |
 | `moveBoomerang` | 7.2" in 1.4 s | 0.8" in 2.5 s | 0.4" in 2.9 s | 0.6" in 1.4 s | 0.3" in 1.5 s |
 | `moveToPoint` | 2.3" in 1.2 s | 0.9" in 1.2 s | 0.7" in 1.2 s | 1.0" in 1.2 s | 0.9" in 1.2 s |
-| `moveThrough` | 5.7" in 2.2 s | 0.8" in 3.0 s | 0.4" in 3.6 s | 0.5" in 2.1 s | 0.6" in 2.1 s |
+| `moveThrough` | 5.7" in 2.2 s | 1.2" in 2.8 s | 0.6" in 3.3 s | 0.5" in 2.1 s | 0.5" in 1.9 s |
 
 (13 and 71 are what vexsim works out for the two. Means of 15 to 24 runs a cell, over 5 to 8 targets. By the robot's own odometry the misses average an inch or less in every cell: it doesn't see the rest.)
 
@@ -179,18 +179,16 @@ A side whose wheels go v in/s and speed up at a in/s² takes kS + kV v + kA a vo
 `moveThrough`, `movePurePursuit` and `movePlanned` drive the same path through the same points:
 
 - **`moveThrough`** is the one to start with. Its gains are those that turns and drives are tuned with, and it needs nothing else from the config but a bend limit.
-- **`movePlanned`** is the quickest within the same limit, keeps nearest to the path, and takes about as long each time. It wants a drive model.
+- **`movePlanned`** keeps nearest to the path, and takes about as long each time, whatever the robot's friction. It wants a drive model.
 - **`movePurePursuit`** is the easiest to understand, with one number. A short `lookahead` keeps closer to the path, a long one cuts corners.
 
-In the simulator, on 1239E's six-bar with its limit of 13 in/s² and with traction wheels in the middle (71), 24 runs of 8 paths each, on odometry alone. The time, how far it really ended from its target, and how far it strayed from the path on the way (the mean of each run's worst):
+In the simulator, on 1239E's six-bar with its limit of 13 in/s², with traction wheels in its middle (71), and as its logs show it (heavier, and with rollers that grip and scrub more: 32); 24 runs of 8 paths each, on odometry alone. The time, how far it really ended from its target, and how far it strayed from the path on the way (the mean of each run's worst):
 
-| | Six omni | Traction in the middle |
-|---|---|---|
-| `moveThrough` | 3.6 s, 0.4", 0.9" | 2.1 s, 0.6", 1.1" |
-| `movePurePursuit` | 4.0 s, 0.8", 0.9" | 2.0 s, 0.5", 0.6" |
-| `movePlanned` | 3.1 s, 0.9", 0.7" | 2.0 s, 0.4", 0.4" |
-
-On a robot that turns reluctantly the plan is further ahead, since its drive model knows (`kT`): on this one as its logs show it, a slow S-curve takes `movePlanned` 4.8 s and `moveThrough` 7.1 ([sim/README.md](sim/README.md#what-the-motions-that-curve-show)).
+| | Six omni | Traction in the middle | As its logs show it |
+|---|---|---|---|
+| `moveThrough` | 3.3 s, 0.6", 0.8" | 1.9 s, 0.5", 0.7" | 2.9 s, 0.6", 1.8" |
+| `movePurePursuit` | 3.5 s, 0.8", 0.8" | 1.9 s, 0.5", 0.6" | 2.9 s, 1.0", 1.5" |
+| `movePlanned` | 3.1 s, 0.9", 0.7" | 2.0 s, 0.4", 0.4" | 2.9 s, 0.6", 0.5" |
 
 `moveRAMSETE` follows a list of poses you made some other way.
 
@@ -583,9 +581,11 @@ PID errors are in inches (lateral) and radians (angular); outputs are motor unit
 3. **Check the results.** A motion only counts as settled once the robot is at rest inside its tolerance. If motions end `Stopped` a few degrees or inches off (`chassis.recentResults()`), friction is beating the P term at that error. Raise kP, or add kI. Turns need it most: in the simulator, with 1 V of friction, the default angular kP of 100 can't push the last 6°.
    - **Add `kI` if a motion stops short.** A small kI with `PIDOptions` keeps it to the last few inches or degrees (see [PID options](#pid-options)). Give it time to act: raise `ExitConditions::nearMs`, the time a robot stuck near the target is given before it ends `Stopped`. In the simulator, angular kI 600 with an 8° zone and sign-flip reset took the default gains from stopping 3.8° short to settling in 710 ms.
 4. **Gain changes apply to the next motion.** `setLateralGains()` and `setAngularGains()` don't affect a motion that is already running.
-5. **RAMSETE:** keep `lookaheadDist` short; long lookaheads cut corners. Raise `bBar` (2 to 4) to pull back onto the path harder, lower it if the robot weaves. The speed comes from `maxSpeed` and `maxAccel`: it is held down in a bend, so lower `maxAccel` if the robot runs wide there. The stop is the lateral PID's and the last foot is steered with the angular PID, so the gains tuned with `moveDistance` and `turnToHeading` set how it arrives. RAMSETE's own steering fades with the speed: on a drive that turns reluctantly, a path at a low `maxSpeed` runs wide until that last foot, and a larger `approachDist` steers more of it with the angular PID.
+5. **RAMSETE:** keep `lookaheadDist` short; long lookaheads cut corners. Raise `bBar` (2 to 4) to pull back onto the path harder, lower it if the robot weaves. The speed comes from `maxSpeed` and `maxAccel`, and is held down in a bend by `maxLateralAccel` (half of `maxAccel` where there is none): lower that if the robot runs wide there. The stop is the lateral PID's and the last foot is steered with the angular PID, so the gains tuned with `moveDistance` and `turnToHeading` set how it arrives. RAMSETE's own steering fades with the speed: on a drive that turns reluctantly, a path at a low `maxSpeed` runs wide until that last foot, and a larger `approachDist` steers more of it with the angular PID. With a `maxLateralAccel`, the robot's or the motion's, its wheels are held to the speeds it asks for as well, by what the drive motors measure, and it stays nearer its path.
    - **Simulation results:** from a start 3" off a straight path, `bBar` 2 was 0.25" off after 24", against 2" with the old default gain.
-6. **Boomerang:** raise `lead` for wider curves. Raising `leadDecay` straightens the approach, but leaves less room to line up the final heading.
+6. **Bends:** once turns and drives are tuned, find the robot's `maxLateralAccel` ([Bends](#bends)): every motion that curves goes by it.
+7. **Planned motions:** give them a `driveModel` ([Planned motions](#planned-motions)). They don't use the PID gains.
+8. **Boomerang:** raise `lead` for wider curves. Raising `leadDecay` straightens the approach, but leaves less room to line up the final heading.
 
 ### PID options
 
