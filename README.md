@@ -140,7 +140,7 @@ It trades time for accuracy, and how much depends on the wheels. In the simulato
 | `moveArc` | 10.6" in 1.0 s | 1.1" in 1.7 s | 0.8" in 2.1 s | 1.1" in 0.9 s | 0.7" in 1.0 s |
 | `moveBoomerang` | 7.2" in 1.4 s | 0.8" in 2.5 s | 0.4" in 2.9 s | 0.6" in 1.4 s | 0.3" in 1.5 s |
 | `moveToPoint` | 2.3" in 1.2 s | 0.9" in 1.2 s | 0.7" in 1.2 s | 1.0" in 1.2 s | 0.9" in 1.2 s |
-| `moveThrough` | 5.7" in 2.2 s | 0.8" in 3.0 s | 0.4" in 3.6 s | 0.5" in 2.1 s | 0.6" in 2.1 s |
+| `moveThrough` | 5.7" in 2.2 s | 1.2" in 2.8 s | 0.6" in 3.3 s | 0.5" in 2.1 s | 0.5" in 1.9 s |
 
 (13 and 71 are what vexsim works out for the two. Means of 15 to 24 runs a cell, over 5 to 8 targets. By the robot's own odometry the misses average an inch or less in every cell: it doesn't see the rest.)
 
@@ -179,18 +179,16 @@ A side whose wheels go v in/s and speed up at a in/s² takes kS + kV v + kA a vo
 `moveThrough`, `movePurePursuit` and `movePlanned` drive the same path through the same points:
 
 - **`moveThrough`** is the one to start with. Its gains are those that turns and drives are tuned with, and it needs nothing else from the config but a bend limit.
-- **`movePlanned`** is the quickest within the same limit, keeps nearest to the path, and takes about as long each time. It wants a drive model.
+- **`movePlanned`** keeps nearest to the path, and takes about as long each time, whatever the robot's friction. It wants a drive model.
 - **`movePurePursuit`** is the easiest to understand, with one number. A short `lookahead` keeps closer to the path, a long one cuts corners.
 
-In the simulator, on 1239E's six-bar with its limit of 13 in/s² and with traction wheels in the middle (71), 24 runs of 8 paths each, on odometry alone. The time, how far it really ended from its target, and how far it strayed from the path on the way (the mean of each run's worst):
+In the simulator, on 1239E's six-bar with its limit of 13 in/s², with traction wheels in its middle (71), and as its logs show it (heavier, and with rollers that grip and scrub more: 32); 24 runs of 8 paths each, on odometry alone. The time, how far it really ended from its target, and how far it strayed from the path on the way (the mean of each run's worst):
 
-| | Six omni | Traction in the middle |
-|---|---|---|
-| `moveThrough` | 3.6 s, 0.4", 0.9" | 2.1 s, 0.6", 1.1" |
-| `movePurePursuit` | 4.0 s, 0.8", 0.9" | 2.0 s, 0.5", 0.6" |
-| `movePlanned` | 3.1 s, 0.9", 0.7" | 2.0 s, 0.4", 0.4" |
-
-On a robot that turns reluctantly the plan is further ahead, since its drive model knows (`kT`): on this one as its logs show it, a slow S-curve takes `movePlanned` 4.8 s and `moveThrough` 7.1 ([sim/README.md](sim/README.md#what-the-motions-that-curve-show)).
+| | Six omni | Traction in the middle | As its logs show it |
+|---|---|---|---|
+| `moveThrough` | 3.3 s, 0.6", 0.8" | 1.9 s, 0.5", 0.7" | 2.9 s, 0.6", 1.8" |
+| `movePurePursuit` | 3.5 s, 0.8", 0.8" | 1.9 s, 0.5", 0.6" | 2.9 s, 1.0", 1.5" |
+| `movePlanned` | 3.1 s, 0.9", 0.7" | 2.0 s, 0.4", 0.4" | 2.9 s, 0.6", 0.5" |
 
 `moveRAMSETE` follows a list of poses you made some other way.
 
