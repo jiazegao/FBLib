@@ -182,8 +182,6 @@ private:
     double mElapsed{0.0};          // seconds
     Pose mLast;
     double mForward{0.0}, mAside{0.0}, mSpin{0.0};  // in/s ahead and to the left, rad/s
-    double mAsideRate{0.0}, mSpinRate{0.0};         // how fast the last two change
-    double mTurned{0.0}, mSwung{0.0};               // the sums that SlideEstimate::ahead is from
     SlideEstimate mSlides;
     double mHeld{-1.0};            // seconds it has hardly moved though told to (-1: it moves)
     double mTold{0.0};             // the speed it was told last (in/s)

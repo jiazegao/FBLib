@@ -34,7 +34,6 @@ constexpr double PUSH_UNSURE = 8.0;             // before it has moved the robot
 // How it slides
 constexpr double MOST_PIVOT = 6.0, NO_PIVOT = 8.0;  // inches (further off than the second: a push)
 constexpr double MOST_SLIDE = 0.12, LEARNING_S = 0.25;
-constexpr double STEADY = 20.0, MEMORY_S = 0.3;     // in/s²: a slide that no longer changes
 constexpr double PIVOT_CHANGED = 0.5;               // inches: the gains are worked out again
 
 // Coming to rest
@@ -146,8 +145,6 @@ PlanLimits PlannedMotion::limits(const MotionContext& ctx) const {
 void PlannedMotion::start(const Pose& pose, const MotionContext& ctx) {
     mLast = pose;
     mSlides = ctx.slides != nullptr ? *ctx.slides : SlideEstimate{0.0f, 0.0f, 0.0f};
-    mTurned = 10.0;  // (what it was counts a little: rad²/s²)
-    mSwung = mSlides.ahead * mTurned;
     mLimits = limits(ctx);
 
     // A line's sign is the way it goes, as moveDistance()'s is
@@ -192,44 +189,33 @@ void PlannedMotion::start(const Pose& pose, const MotionContext& ctx) {
 // In a bend, omni wheels slide until those at the front hold: the robot turns
 // about a point that far ahead of its tracking centre, which goes sideways,
 // outwards. How far ahead is its sideways speed over its turning, measured in
-// hard bends (in gentle ones it hardly slides).
-//
-// On the spot it turns about a point of its own, which may not be its tracking
-// centre either: with its weight or its grip at one end it's nearer that end.
-// That shows in how fast the centre goes sideways for its turning, once that's
-// steady: until then the robot still slides from a push or a bend.
+// hard bends (in gentle ones it hardly slides). (The point it turns about on the
+// spot is another, which Chassis measures: TurningPoint, Motion.hpp.)
 // ============================================================================
 
 void PlannedMotion::measure(const Pose& pose, double dt, const MotionContext& ctx) {
+    if (ctx.slides != nullptr) mSlides.ahead = ctx.slides->ahead;
     if (!(dt > 0.0)) return;
     const double turned = angleDiffRad(mLast.theta, pose.theta), mid = mLast.theta + turned / 2.0;
     const double dx = pose.x - mLast.x, dy = pose.y - mLast.y, c = std::cos(mid), s = std::sin(mid);
     const double weight = 1.0 - std::exp(-dt / SMOOTHING_S);
-    const double asideWas = mAside, spinWas = mSpin;
     mForward += weight * ((dx * c + dy * s) / dt - mForward);
     mAside += weight * ((dy * c - dx * s) / dt - mAside);
     mSpin += weight * (turned / dt - mSpin);
-    mAsideRate += weight * ((mAside - asideWas) / dt - mAsideRate);
-    mSpinRate += weight * ((mSpin - spinWas) / dt - mSpinRate);
     mLast = pose;
 
-    if (std::fabs(mSpin) > 1.0 && std::fabs(mForward) < 4.0 && std::fabs(mAside / mSpin) < NO_PIVOT &&
-        std::fabs(mAsideRate - mAside / mSpin * mSpinRate) < STEADY) {
-        const double keep = std::exp(-dt / MEMORY_S);
-        mSwung = keep * mSwung + mAside * mSpin;
-        mTurned = keep * mTurned + mSpin * mSpin;
-        mSlides.ahead = static_cast<float>(mSwung / mTurned);
-    }
     // (a bend slides it outwards: inwards is a push)
     const double bend = mForward * mSpin;
-    if (mPlan.size() > 1 && std::fabs(bend) > 0.7 * mLimits.maxLateralAccel && bend * mAside <= 0.0) {
-        const double learned = 1.0 - std::exp(-dt / LEARNING_S), pivot = std::fabs(mAside / mSpin);
-        mSlides.slide += static_cast<float>(learned * (std::min(-mAside / bend, MOST_SLIDE) - mSlides.slide));
-        if (pivot < NO_PIVOT) {
-            mSlides.pivot += static_cast<float>(learned * (std::min(pivot, MOST_PIVOT) - mSlides.pivot));
-        }
+    if (mPlan.size() < 2 || std::fabs(bend) < 0.7 * mLimits.maxLateralAccel || bend * mAside > 0.0) return;
+    const double learned = 1.0 - std::exp(-dt / LEARNING_S), pivot = std::fabs(mAside / mSpin);
+    mSlides.slide += static_cast<float>(learned * (std::min(-mAside / bend, MOST_SLIDE) - mSlides.slide));
+    if (pivot < NO_PIVOT) {
+        mSlides.pivot += static_cast<float>(learned * (std::min(pivot, MOST_PIVOT) - mSlides.pivot));
     }
-    if (ctx.slides != nullptr) *ctx.slides = mSlides;
+    if (ctx.slides != nullptr) {
+        ctx.slides->slide = mSlides.slide;
+        ctx.slides->pivot = mSlides.pivot;
+    }
 }
 
 // ============================================================================
