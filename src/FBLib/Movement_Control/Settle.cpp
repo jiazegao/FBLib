@@ -18,7 +18,7 @@ constexpr float PUSH_WAIT_S = 0.1f;
 constexpr float PUSH_INSIDE = 0.75f;
 /// About how long that takes: turns (rad/s), the way (in/s), and coming to
 /// rest in between (seconds)
-constexpr float TURNS_AT = 3.0f;
+constexpr float TURNS_AT = 2.5f;
 constexpr float DRIVES_AT = 15.0f;
 constexpr float RESTS_S = 0.4f;
 /// Where it turns about is known better than it was by this much (inches)
