@@ -12,6 +12,12 @@ constexpr float AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
 /// this far inside the tolerance
 constexpr float PUSH_WAIT_S = 0.1f;
 constexpr float PUSH_INSIDE = 0.75f;
+/// Where it turns about is known better than it was by this much (inches)
+constexpr float AHEAD_CHANGED = 0.5f;
+/// What holds the robot where it is as it turns on the spot: motor units for
+/// each in/s it rolls along its heading. A robot whose weight is ahead of the
+/// point it turns about is thrown forwards as it does.
+constexpr float HOLD = 3.0f;
 }  // namespace
 
 void PoseSettle::start(const Pose& end, const Options& options) {
@@ -54,18 +60,36 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     const float tol = mOptions.targetTolerance;
     const float dist = distanceToPoint(pose, mEnd.x, mEnd.y);
     const float headingError = angleDiffRad(pose.theta, mEnd.theta);
-    const float bearing = std::atan2(mEnd.y - pose.y, mEnd.x - pose.x);
+    const float ahead = ctx.slides != nullptr ? ctx.slides->ahead : 0.0f;
+    if (std::fabs(ahead - mAhead) > AHEAD_CHANGED) {  // what's left is another way now: no lack of progress
+        mAhead = ahead;
+        mRestartProgress = true;
+    }
+
+    // The way that's left for the point it turns about (see the header)
+    const float toX = mEnd.x - pose.x + ahead * (std::cos(pose.theta) - std::cos(mEnd.theta));
+    const float toY = mEnd.y - pose.y + ahead * (std::sin(pose.theta) - std::sin(mEnd.theta));
+    const float way = std::hypot(toX, toY);
+    const float bearing = std::atan2(toY, toX);
     const float offAxis = angleDiffRad(pose.theta, bearing);
-    // Signed distance to the target along the heading (negative once past it,
-    // so an overshoot backs up), and how far it is off to the side
-    const float along = dist * std::cos(offAxis);
-    const float sideways = dist * std::sin(offAxis);
+    // Along the heading (negative once past the target, so an overshoot backs
+    // up), and off to the side
+    const float along = way * std::cos(offAxis);
+    const float sideways = way * std::sin(offAxis);
     const float halfTrack = ctx.trackWidth * 0.5f;
 
     // Out of tolerance, and not along the heading: aim. Inside the tolerance
     // this can't trigger, so it doesn't dither; and only at rest (see above).
-    if (mPhase == Phase::Turn && mTried < TRIES && ctx.atRest && dist > tol && std::fabs(sideways) > tol) {
+    if (mPhase == Phase::Turn && mTried < TRIES && ctx.atRest && std::fabs(sideways) > tol) {
         aim(along, ctx);
+    }
+
+    // Swung onto it while aiming: the way there has no direction to speak of
+    // any more, and a robot that kept turning to face it would never stop
+    if (mPhase == Phase::Aim && way <= tol) {
+        mPhase = Phase::Turn;
+        mTurnPush = {};
+        ctx.angularPID.reset();
     }
 
     // Turning on the spot: the PID's command within TURN_SPEED, and what a
@@ -83,8 +107,10 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         const float facing = mBackwards ? wrapRad(pose.theta + PI) : pose.theta;
         const float aimError = angleDiffRad(facing, bearing);
         angular = turn(aimError, AIM_TOLERANCE);
+        const float rolling = 0.5f * (ctx.leftSpeed + ctx.rightSpeed);
+        lateral = std::isfinite(rolling) ? -HOLD * rolling : 0.0f;
         const float turnBack = angleDiffRad(wrapRad(bearing + (mBackwards ? PI : 0.0f)), mEnd.theta);
-        remaining = dist + (std::fabs(aimError) + std::fabs(turnBack)) * halfTrack;
+        remaining = way + (std::fabs(aimError) + std::fabs(turnBack)) * halfTrack;
         if (std::fabs(aimError) < AIM_TOLERANCE && ctx.atRest) {
             mPhase = Phase::Drive;
             mHeading = pose.theta;
@@ -96,9 +122,9 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     if (mPhase == Phase::Drive) {
         lateral = ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt);
         angular = ctx.angularPID.update(angleDiffRad(pose.theta, mHeading), dt);
-        remaining = dist + std::fabs(headingError) * halfTrack;
+        remaining = way + std::fabs(headingError) * halfTrack;
         // Reached it, or drew level with it: what's left is along the heading
-        if (dist <= tol || (mBackwards ? along >= 0.0f : along <= 0.0f)) {
+        if (way <= tol || (mBackwards ? along >= 0.0f : along <= 0.0f)) {
             mPhase = Phase::Turn;
             mDrivePush = {};
             ctx.angularPID.reset();

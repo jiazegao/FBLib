@@ -85,7 +85,7 @@ TEST(Simulator_TheSettingsItReadsAreToldToVexsim) {
     CHECK(is("FBLIB_MCL_PARTICLES", "number", "2048", "mcl_particles", "MCL"));
     CHECK(said("FBLIB_MCL_SEED") != nullptr);
     const std::size_t count = calls().settings.size();
-    CHECK_EQ(count, static_cast<std::size_t>(51));  // the selector's 3, 7 for each PID, 7 exits, 8 on bends and the drive, MCL's 19
+    CHECK_EQ(count, static_cast<std::size_t>(52));  // the selector's 3, 7 for each PID, 7 exits, 9 on bends and the drive, MCL's 19
 
     // told once: reading one again tells nothing more
     simulator::configured(given);
@@ -305,6 +305,54 @@ TEST(Simulator_TheBenchmarksTaskRunsWithFBLibsMotion) {
         task.type = "juggle";
         CHECK(simulator::runBenchmark(r.chassis));  // a benchmark still, with nothing to do
     }
+    task = {};
+}
+
+// The setting `motion` runs another of the chassis's motions for the task: its
+// target comes from the task, and what a task doesn't say (an arc's radius, a
+// swing's side, where to face) from settings of its own
+TEST(Simulator_ABenchmarkRunsAnyMotionByItsName) {
+    vexsim::Task& task = vexsim::benchmark_task();
+    const auto ran = [&](const std::string& motion, vexsim::Task given, const Pose& end, float headingDeg) {
+        TestRobot r(fbtest::withTrackingWheels());
+        vexsim::test::forget();
+        task = std::move(given);
+        task.timeout_ms = 5000;
+        task.options["motion"] = motion;
+        CHECK(simulator::runBenchmark(r.chassis));
+        CHECK_LT(r.trueDistanceTo(end.x, end.y), 2.5f);
+        CHECK_LT(r.trueHeadingErrorDeg(headingDeg), 7.0f);
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        return calls().started.size() == 1 ? calls().started[0].name : std::string("not one motion");
+    };
+    vexsim::Task pose;
+    pose.type = "move_to_pose";
+    pose.x = 20.0, pose.y = 20.0, pose.theta = 90.0;
+    pose.options["radius"] = "-20";  // clockwise, a quarter of a circle
+    CHECK(ran("moveArc", pose, {20.0f, 20.0f, 0.0f}, 90.0f) == "moveArc");
+    CHECK(ran("moveBoomerang", pose, {20.0f, 20.0f, 0.0f}, 90.0f) == "moveBoomerang");
+
+    vexsim::Task path;
+    path.type = "follow";
+    path.waypoints = {{0.0, 0.0}, {4.0, 16.0}, {16.0, 24.0}};  // (from where the robot starts)
+    path.options["end_heading"] = "90";
+    CHECK(ran("moveThrough", path, {16.0f, 24.0f, 0.0f}, 90.0f) == "moveThrough");
+    vexsim::Task back = path;
+    back.waypoints = {{0.0, 0.0}, {-4.0, -16.0}, {-16.0, -24.0}};
+    back.options["backwards"] = "on";
+    CHECK(ran("moveThrough", back, {-16.0f, -24.0f, 0.0f}, 90.0f) == "moveThrough");
+
+    vexsim::Task turn;
+    turn.type = "turn_to_heading";
+    turn.theta = 90.0;
+    turn.options["side"] = "right";
+    const float across = static_cast<float>(RobotOptions{}.drive.trackWidth);  // a right swing turns about the right wheels
+    CHECK(ran("swingToHeading", turn, {across / 2.0f, across / 2.0f, 0.0f}, 90.0f) == "swingToHeading");
+    turn.options["face_x"] = "30", turn.options["face_y"] = "0";
+    CHECK(ran("turnToPoint", turn, {0.0f, 0.0f, 0.0f}, 90.0f) == "turnToPoint");
+
+    // One that isn't there is said, and nothing moves: a benchmark still
+    CHECK(ran("moveSideways", turn, {0.0f, 0.0f, 0.0f}, 0.0f) == "not one motion");
     task = {};
 }
 

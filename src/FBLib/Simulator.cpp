@@ -215,6 +215,7 @@ ChassisConfig configured(const ChassisConfig& given) {
 
     group("Bends and the drive");
     c.maxLateralAccel = number("max_lateral_accel", c.maxLateralAccel);
+    c.slew = number("slew", c.slew);
     c.driveModel.kS = number("drive_ks", c.driveModel.kS);
     c.driveModel.kV = number("drive_kv", c.driveModel.kV);
     c.driveModel.kA = number("drive_ka", c.driveModel.kA);

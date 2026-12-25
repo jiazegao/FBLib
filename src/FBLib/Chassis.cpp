@@ -644,6 +644,7 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
     MotionContext ctx{mLateralPID, mAngularPID, mDrivetrain.trackWidth, mDrivetrain.maxSpeedInPerSec(),
                       exits.nearFactor};
     ctx.maxLateralAccel = maxLateralAccel;
+    ctx.slew = mConfig.slew;
     ctx.drive = mConfig.driveModel;
     ctx.preview = simulate;
     ctx.slides = simulate ? nullptr : &mSlides;
@@ -658,7 +659,10 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         }
     };
     measureWheels();  // (a motion that takes over from a chained one starts at speed)
-    req.motion->start(simulate ? simulatedPose() : mOdom.getPose(), ctx);
+    const Pose from = simulate ? simulatedPose() : mOdom.getPose();
+    TurningPoint turnsAbout;
+    if (!simulate) turnsAbout.start(from, mSlides.ahead);
+    req.motion->start(from, ctx);
     if (!simulate) simulator::motionStarted(req.seq, req.motion->goal());  // (nothing on the robot)
 
     MotionResult result;
@@ -699,6 +703,10 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
         ctx.atRest = stopped;
         if (iteration > 0) measureWheels();
+        if (!simulate) {
+            turnsAbout.update(pose, dt);
+            mSlides.ahead = turnsAbout.ahead();
+        }
         MotionOutput out = req.motion->update(pose, dt, ctx);
         if (out.restartProgress) {
             // A new phase: progress counts from here, not against the old phase's best
