@@ -137,9 +137,9 @@ It trades time for accuracy, and how much depends on the wheels. In the simulato
 
 | | Six omni, no limit | 20 in/s² | 13 in/s² | Traction, no limit | 71 in/s² |
 |---|---|---|---|---|---|
-| `moveArc` | 10.6" in 1.0 s | 1.1" in 1.7 s | 0.8" in 2.1 s | 1.1" in 0.9 s | 0.7" in 1.0 s |
-| `moveBoomerang` | 7.2" in 1.4 s | 0.8" in 2.5 s | 0.4" in 2.9 s | 0.6" in 1.4 s | 0.3" in 1.5 s |
-| `moveToPoint` | 2.3" in 1.2 s | 0.9" in 1.2 s | 0.7" in 1.2 s | 1.0" in 1.2 s | 0.9" in 1.2 s |
+| `moveArc` | 10.6" in 1.0 s | 1.6" in 1.5 s | 0.9" in 1.8 s | 1.1" in 0.9 s | 0.8" in 1.0 s |
+| `moveBoomerang` | 7.2" in 1.4 s | 0.9" in 2.4 s | 0.4" in 2.6 s | 0.6" in 1.4 s | 0.4" in 1.5 s |
+| `moveToPoint` | 2.3" in 1.2 s | 1.0" in 1.2 s | 0.7" in 1.2 s | 1.0" in 1.2 s | 0.9" in 1.2 s |
 | `moveThrough` | 5.7" in 2.2 s | 1.2" in 2.8 s | 0.6" in 3.3 s | 0.5" in 2.1 s | 0.5" in 1.9 s |
 
 (13 and 71 are what vexsim works out for the two. Means of 15 to 24 runs a cell, over 5 to 8 targets. By the robot's own odometry the misses average an inch or less in every cell: it doesn't see the rest.)

@@ -330,8 +330,8 @@ Two things in the first results looked like the library's, not the robot's:
 | Motion | Bend limit | Time | Off its target, in truth | Furthest from its path |
 |---|---|---|---|---|
 | `moveBoomerang` to (30, 30) | none | 1.9 s | 3.7" | |
-| | 32 | 2.4 s | 1.4" | |
-| | 15 | 3.4 s | 1.1" | |
+| | 32 | 2.3 s | 1.5" | |
+| | 15 | 3.1 s | 1.2" | |
 | `moveThrough` along the S | 32 | 3.9 s | 1.5" | 2.5" |
 | | 15 | 5.4 s | 1.4" | 2.9" |
 | `movePurePursuit` | 32 | 4.0 s | 2.0" | 2.4" |
