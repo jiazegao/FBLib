@@ -118,15 +118,14 @@ namespace {
 /// that don't answer left out
 float sideWheelSpeed(const pros::MotorGroup* side, float rpm, float wheelDiameter) {
     if (side == nullptr) return std::numeric_limits<float>::quiet_NaN();
-    const std::vector<double> speeds = side->get_actual_velocity_all();
-    const std::vector<pros::MotorType> types = side->get_type_all();
-    const std::vector<pros::MotorGears> gears = side->get_gearing_all();
     double sum = 0.0;
     int count = 0;
-    for (std::size_t i = 0; i < speeds.size() && i < types.size() && i < gears.size(); i++) {
-        const float free = motorRpm(types[i], gears[i]);
-        if (free <= 0.0f || !std::isfinite(speeds[i])) continue;  // (PROS_ERR_F is an infinity)
-        sum += speeds[i] * rpm / free;
+    // One motor at a time: this runs every tick, and the calls for all of them make a vector each
+    for (std::uint8_t i = 0; i < static_cast<std::uint8_t>(std::max<int>(side->size(), 0)); i++) {
+        const double speed = side->get_actual_velocity(i);
+        const float free = motorRpm(side->get_type(i), side->get_gearing(i));
+        if (free <= 0.0f || !std::isfinite(speed)) continue;  // (PROS_ERR_F is an infinity)
+        sum += speed * rpm / free;
         count++;
     }
     if (count == 0) return std::numeric_limits<float>::quiet_NaN();
