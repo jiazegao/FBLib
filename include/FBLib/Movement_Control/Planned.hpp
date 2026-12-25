@@ -20,8 +20,8 @@ namespace FBLIB {
 /// movePlanned(), movePlannedArc() and movePlannedDistance()
 struct PlanParams {
     bool forwards{true};            // false drives it backwards
-    float maxVelocity{0.0f};        // in/s, the most the robot goes (0 = as fast as the drive model
-                                    // lets its wheels, which is the most either way)
+    float maxVelocity{0.0f};        // in/s, the most the robot goes. 0 = as fast as the drive model
+                                    // lets its wheels, and more than that does nothing
     float maxAccel{0.0f};           // in/s², speeding up and slowing down (0 = the drive model's)
     float maxLateralAccel{0.0f};    // in/s² sideways in a bend: lower it if the robot runs wide.
                                     // 0 = the robot's (ChassisConfig), or 20 if it has none
