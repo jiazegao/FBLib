@@ -37,6 +37,19 @@ float steeringSpeed(float limit, float distance, float error, const MotionContex
     return std::min(most, 127.0f * limit / turning / ctx.maxSpeedInPerSec);
 }
 
+float Slew::operator()(float command, float own, float dt, const MotionContext& ctx) {
+    if (!mStarted) {
+        mStarted = true;
+        const float rolling = 0.5f * (ctx.leftSpeed + ctx.rightSpeed);
+        if (std::isfinite(rolling) && ctx.maxSpeedInPerSec > 0.0f) mLast = 127.0f * rolling / ctx.maxSpeedInPerSec;
+    }
+    const float rate = own != 0.0f ? own : ctx.slew;
+    const float from = command * mLast > 0.0f ? std::fabs(mLast) : 0.0f;  // (the other way, from rest)
+    if (rate > 0.0f) command = std::copysign(std::min(std::fabs(command), from + rate * dt), command);
+    mLast = command;
+    return command;
+}
+
 void TurningPoint::start(const Pose& pose, float known) {
     *this = {};
     mLast = pose;

@@ -12,6 +12,8 @@ constexpr float AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
 /// this far inside the tolerance
 constexpr float PUSH_WAIT_S = 0.1f;
 constexpr float PUSH_INSIDE = 0.75f;
+/// Where it turns about is known better than it was by this much (inches)
+constexpr float AHEAD_CHANGED = 0.5f;
 /// What holds the robot where it is as it turns on the spot: motor units for
 /// each in/s it rolls along its heading. A robot whose weight is ahead of the
 /// point it turns about is thrown forwards as it does.
@@ -59,6 +61,10 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     const float dist = distanceToPoint(pose, mEnd.x, mEnd.y);
     const float headingError = angleDiffRad(pose.theta, mEnd.theta);
     const float ahead = ctx.slides != nullptr ? ctx.slides->ahead : 0.0f;
+    if (std::fabs(ahead - mAhead) > AHEAD_CHANGED) {  // what's left is another way now: no lack of progress
+        mAhead = ahead;
+        mRestartProgress = true;
+    }
 
     // The way that's left for the point it turns about (see the header)
     const float toX = mEnd.x - pose.x + ahead * (std::cos(pose.theta) - std::cos(mEnd.theta));
@@ -76,6 +82,14 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     // this can't trigger, so it doesn't dither; and only at rest (see above).
     if (mPhase == Phase::Turn && mTried < TRIES && ctx.atRest && std::fabs(sideways) > tol) {
         aim(along, ctx);
+    }
+
+    // Swung onto it while aiming: the way there has no direction to speak of
+    // any more, and a robot that kept turning to face it would never stop
+    if (mPhase == Phase::Aim && way <= tol) {
+        mPhase = Phase::Turn;
+        mTurnPush = {};
+        ctx.angularPID.reset();
     }
 
     // Turning on the spot: the PID's command within TURN_SPEED, and what a

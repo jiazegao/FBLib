@@ -241,6 +241,7 @@ In the app they are a form: the run bar's *Settings*, once the project has run t
 | `settle_ms`, `near_factor`, `near_ms`, `stop_speed`, `stop_turn_speed`, `speed_window_ms` | `exits` |
 | `stall_timeout_ms` | `stallTimeoutMs` |
 | `max_lateral_accel` | `maxLateralAccel`: how fast bends are taken |
+| `slew` | `slew`: how fast a motion's command may grow |
 | `drive_ks`, `drive_kv`, `drive_ka`, `drive_kt`, `drive_kp`, `drive_max_velocity`, `drive_max_accel` | `driveModel`, for the planned motions |
 | `mcl` | `off`: `startTracking()` doesn't start MCL, so the route runs on odometry and its wall resets |
 | `localize` | the template starts MCL when driver control starts, where the run put the robot down: `left` or `right` with that route's exclusion lines, `on` with none. For a [replay of a log](#localization), which runs in driver control |

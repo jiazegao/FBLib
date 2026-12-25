@@ -113,7 +113,7 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
                                     bendSpeed(limit, stillToTurn / std::max(dist, 1.0f), ctx));
         lateral = clamp(lateral, -most, most);
     }
-    lateral = applyMinSpeed(lateral, mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
+    lateral = applyMinSpeed(mSlew(lateral, mParams.slew, dt, ctx), mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
 
     MotionOutput out = mixDrive(lateral, angular, mParams.maxSpeed);
     // Distance plus the turn still needed toward the current steering target

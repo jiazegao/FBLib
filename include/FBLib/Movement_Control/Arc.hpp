@@ -49,6 +49,8 @@ struct ArcParams {
     float headingTolerance{5.0f};  // VEX degrees from the way the arc goes at its end
     float earlyExitRange{0.0f};    // end this many inches of arc before the target, without
                                    // stopping (0 = off)
+    float slew{0.0f};              // motor units per second its command may grow by. 0 = the
+                                   // robot's (ChassisConfig), negative = no limit
 };
 
 // ============================================================================
@@ -95,6 +97,7 @@ private:
     float mSweep{0.0f};      // total arc angle to travel (rad)
     float mProgress{0.0f};   // arc angle travelled so far (rad, signed)
     float mPrevAngle{0.0f};  // robot's angle around the center on the last tick
+    Slew mSlew;
 };
 
 }  // namespace FBLIB

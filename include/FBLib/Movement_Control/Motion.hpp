@@ -67,6 +67,8 @@ struct MotionContext {
                               // it every tick. True where nothing measures it.
     float maxLateralAccel{0.0f};  // in/s², what the robot's wheels hold it with in a bend
                               // (ChassisConfig); 0 = no limit. See bendLimit().
+    float slew{0.0f};         // motor units/second a motion's forward command may grow by
+                              // (ChassisConfig); 0 = no limit. See Slew.
     DriveModel drive{};       // how the drive answers voltage (ChassisConfig)
     bool preview{false};      // a preview's ideal drive: a command is a speed there, not a voltage
     // How the robot moves, measured by Chassis every tick
@@ -214,6 +216,21 @@ float curvatureTo(float distance, float error);
 /// turns much harder than that arc asks for when it sets off facing away from
 /// the point: it has to turn first and drive then, or it slides.
 float steeringSpeed(float limit, float distance, float error, const MotionContext& ctx);
+
+/// Keeps a motion's forward command from growing by more than a limit (motor
+/// units a second), for a start that spins no wheel and tips no tall robot. It
+/// falls as fast as the motion says. A motion that takes over at speed goes on
+/// from the speed the robot has.
+class Slew {
+public:
+    /// `command` within the limit: the motion's `own`, or with 0 the robot's
+    /// (MotionContext::slew). A negative one of its own is none.
+    float operator()(float command, float own, float dt, const MotionContext& ctx);
+
+private:
+    bool mStarted{false};
+    float mLast{0.0f};  // motor units
+};
 
 // Turning on the spot. A robot turns about a point among its wheels: its
 // middle if both ends are alike, and nearer the end with more grip (traction

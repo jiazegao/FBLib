@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 #include "fakepros.hpp"
 #include "framework/fbtest.hpp"
@@ -125,6 +128,66 @@ TEST(Drive_EarlyExitsHandOverWithoutStopping) {
     r.chassis.moveToPoint(0.0f, 90.0f, 3000, {.earlyExitRange = 10.0f});
     CHECK(r.chassis.lastResult().exit == MotionExit::EarlyExit);
     CHECK_EQ(static_cast<int>(brakeCalls(r)), motors);
+}
+
+// How fast a motion's command may grow (slew) is the robot's, or the motion's
+// own; and it may fall as fast as it likes
+TEST(Drive_ACommandGrowsNoFasterThanItsSlew) {
+    using Start = std::function<void(Chassis&, float own)>;
+    const std::vector<std::pair<const char*, Start>> motions = {
+        {"moveDistance", [](Chassis& c, float s) { c.moveDistance(-40.0f, 4000, {.slew = s}, true); }},
+        {"moveToPoint", [](Chassis& c, float s) { c.moveToPoint(0.0f, 40.0f, 4000, {.slew = s}, true); }},
+        {"moveArc", [](Chassis& c, float s) { c.moveArc(6.0f, 40.0f, -200.0f, 4000, {.slew = s}, true); }},
+        {"moveBoomerang", [](Chassis& c, float s) { c.moveBoomerang(0.0f, 40.0f, 0.0f, 4000, {.slew = s}, true); }},
+    };
+    for (const auto& [name, start] : motions) {
+        // The most the forward command grows by in 50 ms as it sets off (motor units), and how long the motion takes
+        auto growth = [&](float robots, float own) {
+            RobotOptions o;
+            o.config.slew = robots;
+            TestRobot r(o);
+            start(r.chassis, own);
+            std::vector<float> told;
+            float most = 0.0f;
+            while (!r.chassis.isSettled()) {
+                told.push_back(static_cast<float>(std::fabs(r.world.leftVolts() + r.world.rightVolts()) / 2.0 * 127.0 / 12.0));
+                if (told.size() > 5 && told.size() < 30) most = std::max(most, told.back() - told[told.size() - 6]);
+                pros::delay(10);
+            }
+            CHECK(r.chassis.lastResult().exit == MotionExit::Settled);
+            return std::make_pair(most, r.chassis.lastResult().durationMs);
+        };
+        const auto [free, freeMs] = growth(0.0f, 0.0f);
+        const auto [robots, robotsMs] = growth(300.0f, 0.0f);  // 15 in 50 ms
+        const auto [own, ownMs] = growth(0.0f, 600.0f);        // 30
+        const auto [none, noneMs] = growth(300.0f, -1.0f);
+        fbtest::note(fbtest::format("%s, the most in 50 ms: %.0f free, %.0f at 300 a second, %.0f at 600 of its own (%.0f, %.0f and %.0f ms)",
+                                    name, free, robots, own, freeMs, robotsMs, ownMs));
+        CHECK_GT(free, 60.0f);
+        CHECK_LT(robots, 20.0f);
+        CHECK(own > 22.0f && own < 36.0f);
+        CHECK_NEAR(none, free, 5.0f);
+        CHECK_GT(robotsMs, ownMs);
+        CHECK_LT(robotsMs, freeMs + 400.0f);
+    }
+}
+
+// A motion that takes over at speed goes on from there, not from nothing
+TEST(Drive_ASlewStartsFromTheSpeedTheRobotHas) {
+    RobotOptions o;
+    o.config.slew = 200.0f;  // over half a second to full power
+    TestRobot r(o);
+    r.chassis.moveToPoint(0.0f, 40.0f, 4000, {.earlyExitRange = 14.0f, .slew = -1.0f}, true);
+    r.chassis.moveToPoint(0.0f, 80.0f, 4000, {}, true);
+    float slowest = 1e9f;
+    while (!r.chassis.isSettled()) {
+        const float y = r.world.pose().y;
+        if (y > 20.0f && y < 45.0f) slowest = std::min(slowest, static_cast<float>(r.world.speed()));
+        pros::delay(10);
+    }
+    fbtest::note(fbtest::format("slowest round the hand-over: %.0f in/s", slowest));
+    CHECK_GT(slowest, 35.0f);
+    CHECK_LT(r.trueDistanceTo(0.0f, 80.0f), 1.0f);
 }
 
 // The still side of a swing is held whatever the drive's brake mode, which its

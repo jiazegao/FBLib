@@ -206,6 +206,14 @@ struct ChassisConfig {
 
     // How the drive answers voltage, for the planned motions (movePlanned...)
     DriveModel driveModel{};
+
+    // How fast a motion's forward command may grow, in motor units a second
+    // (600 reaches full power in a fifth of a second; LemLib's slew, which is
+    // per 10 ms, times 100): for a robot whose wheels spin or that tips back
+    // as it sets off. It may fall as fast as the motion says. 0 = no limit.
+    // For moveDistance, moveToPoint, moveArc and moveBoomerang, each with a
+    // slew of its own; the paths and the planned motions have a maxAccel.
+    float slew{0.0f};
 };
 
 // ============================================================================

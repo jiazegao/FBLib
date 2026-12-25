@@ -89,6 +89,7 @@ private:
     int mTried{0};
     bool mBackwards{false};        // Aim/Drive: backing onto the target
     float mHeading{0.0f};          // Drive: the heading it was aimed with
+    float mAhead{0.0f};            // where it turns about, as it was when progress last started over
     bool mRestartProgress{false};  // a phase began: tell Chassis (MotionOutput)
     Push mDrivePush;               // the pushes along the heading
     Push mTurnPush;                //   and about it

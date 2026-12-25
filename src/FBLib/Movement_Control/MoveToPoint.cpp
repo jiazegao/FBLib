@@ -40,7 +40,7 @@ MotionOutput MoveDistanceMotion::update(const Pose& pose, float dt, const Motion
                       (mTargetY - pose.y) * std::sin(mHeading);
 
     float lateral = clamp(ctx.lateralPID.update(remaining, dt), -mParams.maxSpeed, mParams.maxSpeed);
-    lateral = applyMinSpeed(lateral, mParams.minSpeed, mTravelSign);
+    lateral = applyMinSpeed(mSlew(lateral, mParams.slew, dt, ctx), mParams.minSpeed, mTravelSign);
     float angular = clamp(ctx.angularPID.update(angleDiffRad(pose.theta, mHeading), dt),
                           -mParams.maxSpeed, mParams.maxSpeed);
 
@@ -129,7 +129,7 @@ MotionOutput MoveToPointMotion::update(const Pose& pose, float dt, const MotionC
         const float most = steeringSpeed(bendLimit(mParams.maxLateralAccel, ctx), dist, angularError, ctx);
         lateral = clamp(lateral, -most, most);
     }
-    lateral = applyMinSpeed(lateral, mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
+    lateral = applyMinSpeed(mSlew(lateral, mParams.slew, dt, ctx), mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
 
     MotionOutput out = mixDrive(lateral, angular, mParams.maxSpeed);
     // Remaining wheel travel: distance plus the turn still needed

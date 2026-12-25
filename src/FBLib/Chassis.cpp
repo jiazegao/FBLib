@@ -644,6 +644,7 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
     MotionContext ctx{mLateralPID, mAngularPID, mDrivetrain.trackWidth, mDrivetrain.maxSpeedInPerSec(),
                       exits.nearFactor};
     ctx.maxLateralAccel = maxLateralAccel;
+    ctx.slew = mConfig.slew;
     ctx.drive = mConfig.driveModel;
     ctx.preview = simulate;
     ctx.slides = simulate ? nullptr : &mSlides;

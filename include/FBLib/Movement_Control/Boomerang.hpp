@@ -24,6 +24,8 @@ struct BoomerangParams {
     float maxLateralAccel{0.0f};    // in/s² sideways while it curves: it slows down for that.
                                     // 0 = the robot's (ChassisConfig), negative = no limit
     float earlyExitRange{0.0f};     // end as soon as within this range, without stopping (0 = off)
+    float slew{0.0f};               // motor units per second its command may grow by. 0 = the
+                                    // robot's (ChassisConfig), negative = no limit
 };
 
 // ============================================================================
@@ -56,6 +58,7 @@ private:
     BoomerangParams mParams;
     bool mClose{false};
     PoseSettle mSettle;  // once it is close
+    Slew mSlew;
 };
 
 }  // namespace FBLIB

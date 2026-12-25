@@ -85,7 +85,7 @@ TEST(Simulator_TheSettingsItReadsAreToldToVexsim) {
     CHECK(is("FBLIB_MCL_PARTICLES", "number", "2048", "mcl_particles", "MCL"));
     CHECK(said("FBLIB_MCL_SEED") != nullptr);
     const std::size_t count = calls().settings.size();
-    CHECK_EQ(count, static_cast<std::size_t>(51));  // the selector's 3, 7 for each PID, 7 exits, 8 on bends and the drive, MCL's 19
+    CHECK_EQ(count, static_cast<std::size_t>(52));  // the selector's 3, 7 for each PID, 7 exits, 9 on bends and the drive, MCL's 19
 
     // told once: reading one again tells nothing more
     simulator::configured(given);
