@@ -212,8 +212,8 @@ TEST(Curve_GoesBackOnlyWithTheTimeForIt) {
             const MotionResult result = jumpsAside(arrives + more, 3.0f);
             ends += fbtest::format(" +%.0f: %s, %.0f deg off;", more, toString(result.exit), result.headingError);
             CHECK_LT(result.headingError, 12.0f);
-            // (the boomerang still curves as it jumps, and makes up for it on the way)
-            if (more <= 600.0f && std::string(c.name) != "moveBoomerang") CHECK(!result.reached());
+            // (the others still steer as it jumps, and may make up for it on the way)
+            if (more <= 600.0f && std::string(c.name) == "moveArc") CHECK(!result.reached());
         }
         fbtest::note(fbtest::format("%s, %.0f ms and", c.name, arrives) + ends);
         CHECK(jumpsAside(arrives + 3000.0f, 3.0f).exit == MotionExit::Settled);
@@ -261,6 +261,45 @@ TEST(Curve_SettlesWithoutTurningAtFullPower) {
 // ============================================================================
 // Handing over
 // ============================================================================
+
+// Wheels scrub sideways in a turn, on some robots with half of what a slow
+// bend's volts come to. A path with a bend limit is held to its speeds against
+// that, by what the drive motors measure, and stays near its line.
+TEST(Curve_PathsAreHeldAgainstTheWheelsScrub) {
+    struct Way {
+        const char* name;
+        std::function<void(Chassis&)> follow;
+        float strays;  // inches at most
+    };
+    const std::vector<Pose> points = {{24.0f, 0.0f}, {36.0f, 28.0f}, {36.0f, 60.0f}};
+    const std::vector<Way> ways = {
+        {"moveThrough", [&](Chassis& c) { c.moveThrough(points, 12000, {}, {}, true); }, 3.2f},
+        {"movePurePursuit", [&](Chassis& c) { c.movePurePursuit(points, 12000, {}, {}, true); }, 1.2f},
+    };
+    for (const auto& [name, follow, strays] : ways) {
+        for (double scrub : {0.0, 2.4}) {
+            RobotOptions o = facingX(15.0f);
+            o.drive.scrubVolts = scrub;
+            TestRobot r(o);
+            const std::vector<Pose> path = pathThrough(o.start, points);
+            follow(r.chassis);
+            float worst = 0.0f;
+            while (!r.chassis.isSettled()) {
+                const Pose p = r.world.pose();
+                float off = 1e9f;
+                for (const Pose& at : path) off = std::min(off, std::hypot(p.x - at.x, p.y - at.y));
+                worst = std::max(worst, off);
+                pros::delay(10);
+            }
+            const MotionResult result = r.chassis.lastResult();
+            fbtest::note(fbtest::format("%s, %.1f V of scrub: %s after %.0f ms, %.2f in off its path at most", name, scrub,
+                                        toString(result.exit), result.durationMs, worst));
+            CHECK(result.exit == MotionExit::Settled);
+            CHECK_LT(worst, strays);
+            CHECK_LT(result.durationMs, 5200.0f);
+        }
+    }
+}
 
 // A path starts at the speed the robot has: behind a chained motion it doesn't
 // slow down to speed up again.

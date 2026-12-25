@@ -41,11 +41,8 @@ struct PurePursuitParams {
 //
 // The steering is each side's wheel speed for that arc, not the angular PID,
 // which turns the robot to face the point long before it gets there and so
-// cuts the corner. But told those speeds as voltages a robot turns less than
-// it should, since its wheels scrub sideways in a turn, and it runs wide. So
-// the difference between the two sides is held to what the arc needs, by the
-// speeds the drive motors measure. (On the simulated six-bar that halves how
-// far it strays from the path, from 1.1 to 0.6 in, and saves half a second.)
+// cuts the corner. Those speeds are held (SpeedHold, PathSpeed.hpp): told
+// them as voltages alone the robot turns less than it should and runs wide.
 //
 // The speed is the path's (PathSpeed.hpp): it rises and falls by maxAccel,
 // slows for a bend ahead by maxLateralAccel, and for the end as every other
@@ -92,6 +89,7 @@ private:
     PurePursuitParams mParams;
     std::vector<Pose> mPath;
     PathSpeed mSpeed;             // where it is along the path, and how fast it drives there
+    SpeedHold mHold{3.0f, 10.0f};  // (the simulated six-bar starts to swing past 8 for the first)
     float mDriven{0.0f};          // the last forward command, motor units
     float mLeast{0.0f};           // the least travel left since it last counted afresh, inches
     int mShoves{0};               // how often it did

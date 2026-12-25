@@ -79,10 +79,12 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
     speed.maxAccel = mParams.useVelocityProfile ? mParams.maxAccel : 0.0f;
     speed.maxLateralAccel = mParams.maxLateralAccel;
     // With a limit for its bends, the robot's or its own, it slows for them as
-    // much earlier as the drive is late: it entered them too fast by as much as
-    // the limit is there to prevent. Without one it is maxAccel's share, which
-    // paths have been tuned with as it is.
-    speed.lag = bendLimit(mParams.maxLateralAccel, ctx) > 0.0f ? LAG_S : 0.0f;
+    // much earlier as the drive is late, and its wheels are held to the speeds
+    // it asks for. Without one the limit is maxAccel's share, and paths have
+    // been tuned with how a drive falls short of both.
+    mHolds = bendLimit(mParams.maxLateralAccel, ctx) > 0.0f;
+    speed.lag = mHolds ? LAG_S : 0.0f;
+    mHold.reset();
     speed.push = mParams.settlePush;
     mSpeed.start(mPath, pose, speed, ctx);
 
@@ -223,6 +225,10 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     float lateral = std::min(v * toMotor, speed.brake);  // (below the reference's floor too: it brakes)
     lateral += mSpeed.push(ctx.atRest, dt);  // (sitting still short of the end)
     float angular = w * halfTrack * toMotor;
+    if (mHolds) {
+        lateral = std::min(lateral + mHold.forward(lateral, ctx), std::max(speed.brake, lateral));
+        angular += mHold.turning(angular, dt, ctx);
+    }
     MotionOutput track = mixDrive(lateral, angular, mParams.maxSpeed);
     track.distanceError = out.distanceError;
     track.headingError = out.headingError;

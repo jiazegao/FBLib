@@ -115,6 +115,8 @@ private:
     bool mThrough{false};         // the path is made at the start, through mPoints
     std::vector<Pose> mPoints;
     PathParams mPathParams;
+    bool mHolds{false};           // it has a limit for its bends: its wheels are held to their speeds
+    SpeedHold mHold{1.0f, 0.0f};  // (its law steers back what is still lacking)
     PathSpeed mSpeed;             // where it is along the path, and how fast it drives there
     float mEndTangent{0.0f};      // direction of travel at the endpoint
     float mB{0.0f};               // gain b in rad^2/in^2
