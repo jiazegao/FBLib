@@ -184,6 +184,45 @@ TEST(Curve_GetsBackWhereverTheRobotTurns) {
     }
 }
 
+// Going back takes a second or two. With less before its timeout it stays
+// beside its target; and wherever the timeout falls, it isn't found facing
+// some way in between.
+TEST(Curve_GoesBackOnlyWithTheTimeForIt) {
+    for (const Settling& c : settlingMotions()) {
+        auto jumpsAside = [&](float timeout, float aside) {
+            TestRobot r(facingX(40.0f));
+            if (std::string(c.name) == "moveArc") {
+                r.chassis.moveArc(c.target.x, c.target.y, 20.0f, timeout, {}, true);
+            } else if (std::string(c.name) == "moveBoomerang") {
+                r.chassis.moveBoomerang(c.target.x, c.target.y, 0.0f, timeout, {}, true);
+            } else {
+                r.chassis.moveThrough({{20.0f, 6.0f}, c.target}, timeout, {}, {}, true);
+            }
+            bool jumped = false;
+            while (!r.chassis.isSettled()) {
+                const Pose p = r.chassis.getPose();
+                if (!jumped && std::hypot(p.x - c.target.x, p.y - c.target.y) < 5.0f) {
+                    r.chassis.setPosition(p.x - aside * std::sin(p.theta), p.y + aside * std::cos(p.theta));
+                    jumped = true;
+                }
+                pros::delay(10);
+            }
+            return r.chassis.lastResult();
+        };
+        const float arrives = jumpsAside(0.0f, 0.0f).durationMs;
+        std::string ends;
+        for (float more = 400.0f; more <= 2200.0f; more += 200.0f) {
+            const MotionResult result = jumpsAside(arrives + more, 3.0f);
+            ends += fbtest::format(" +%.0f: %s, %.0f deg off;", more, toString(result.exit), result.headingError);
+            CHECK_LT(result.headingError, 12.0f);
+            // (the boomerang still curves as it jumps, and makes up for it on the way)
+            if (more <= 600.0f && std::string(c.name) != "moveBoomerang") CHECK(!result.reached());
+        }
+        fbtest::note(fbtest::format("%s, %.0f ms and", c.name, arrives) + ends);
+        CHECK(jumpsAside(arrives + 3000.0f, 3.0f).exit == MotionExit::Settled);
+    }
+}
+
 // It tries that a few times, not for as long as the motion may take: a robot
 // that finds itself aside again each time ends with the miss it has.
 TEST(Curve_GivesUpOnATargetItIsKeptFrom) {

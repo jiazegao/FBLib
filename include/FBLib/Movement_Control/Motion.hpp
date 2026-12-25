@@ -71,6 +71,7 @@ struct MotionContext {
                               // (ChassisConfig); 0 = no limit. See Slew.
     DriveModel drive{};       // how the drive answers voltage (ChassisConfig)
     bool preview{false};      // a preview's ideal drive: a command is a speed there, not a voltage
+    float timeLeft{std::numeric_limits<float>::infinity()};  // seconds until its timeout
     // How the robot moves, measured by Chassis every tick
     float speed{0.0f};        // inches/second it travels, whichever way (over speedWindowMs)
     float turnRate{0.0f};     // radians/second, counter-clockwise positive (likewise)
