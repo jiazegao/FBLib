@@ -144,7 +144,7 @@ It trades time for accuracy, and how much depends on the wheels. In the simulato
 
 (13 and 71 are what vexsim works out for the two. Means of 15 to 24 runs a cell, over 5 to 8 targets. By the robot's own odometry the misses average an inch or less in every cell: it doesn't see the rest.)
 
-- **To find a robot's number,** drive the same arc at 10, 15, 20 and 30 (`moveArc(24, 24, -24, 0, {.maxLateralAccel = 15})` from (0, 0) facing +Y) and tape where it ends each time. The largest that still ends where odometry says is the one. vexsim works one out from the robot's file, for the simulated robot.
+- **To find a robot's number,** drive the same arc at 10, 15, 20 and 30 (`moveArc(24, 24, -24, 0, {.maxLateralAccel = 15})` from (0, 0) facing +Y) and tape where it ends each time. The largest that still ends where odometry says is the one. For a robot vexsim has a config of, `vexsim calibrate ROBOT.yaml` prints what the simulated one can hold, to start from.
 - **Localization** (MCL, RCL or a sideways tracking wheel) sees a slide and the motion corrects it at the end, so a robot that has one can take its bends faster than one that hasn't.
 - **Straight lines and turns in place** have no bends: the limit doesn't touch them.
 
@@ -159,7 +159,7 @@ Besides a track width measured well, they need two things in the config:
 .driveModel = {.kS = 0.56f, .kV = 0.154f, .kA = 0.0173f, .kT = 0.63f},  // how the drive answers voltage
 ```
 
-A side whose wheels go v in/s and speed up at a in/s² takes kS + kV v + kA a volts, and kT more on the outside of a turn. vexsim works the numbers out from the robot's config, and its calibration fits them to a real robot's log. Up to 15% off hardly shows. Left at 0 the planned motions still work, a little less exactly. `DriveModel` also has the top speed and acceleration they plan with (0: 80% of the drivetrain's, and 120 in/s²).
+A side whose wheels go v in/s and speed up at a in/s² takes kS + kV v + kA a volts, and kT more on the outside of a turn. `vexsim calibrate ROBOT.yaml` works both settings out from vexsim's config of the robot and prints them as C++ to paste; with a log of the real robot after the config, it fits them to that. Up to 15% off hardly shows. Left at 0 the planned motions still work, a little less exactly. `DriveModel` also has the top speed and acceleration they plan with (0: 80% of the drivetrain's, and 120 in/s²).
 
 | `PlanParams` | Default | Meaning |
 |---|---|---|
