@@ -702,6 +702,7 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         const float turnSpeed = std::fabs(radToDeg(ctx.turnRate));
         const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
         ctx.atRest = stopped;
+        if (req.timeout > 0) ctx.timeLeft = std::max(req.timeout - elapsedMs, 0.0f) / 1000.0f;
         if (iteration > 0) measureWheels();
         if (!simulate) {
             turnsAbout.update(pose, dt);

@@ -21,6 +21,10 @@ namespace FBLIB {
 // turning on the spot while still rolling swings the robot round the point
 // instead of onto it, and driving off mid-turn takes the turn's damping away.
 //
+// It does so only with the time for it before the motion's timeout, and when
+// that runs short it goes back to its final heading first: a robot that is cut
+// off on its way there faces somewhere else, which is worse than a miss.
+//
 // It turns on the spot with TURN_SPEED at most. On omni wheels a turn at full
 // power slides the robot off the point it has just reached, by an inch and a
 // half on 1239E's six-bar, and it would have to start over, for as long as the
@@ -82,12 +86,14 @@ private:
     };
     float push(Push& state, float error, float tolerance, bool atRest, float dt);
     void aim(float along, const MotionContext& ctx);
+    void turnBack(const MotionContext& ctx);
 
     Pose mEnd;
     Options mOptions;
     Phase mPhase{Phase::Turn};
     int mTried{0};
     bool mBackwards{false};        // Aim/Drive: backing onto the target
+    float mAiming{0.0f};           // Aim: for so long (seconds)
     float mHeading{0.0f};          // Drive: the heading it was aimed with
     float mAhead{0.0f};            // where it turns about, as it was when progress last started over
     bool mRestartProgress{false};  // a phase began: tell Chassis (MotionOutput)
