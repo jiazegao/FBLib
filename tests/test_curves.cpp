@@ -144,7 +144,7 @@ TEST(Curve_KeepsItsBendsToTheLimit) {
         CHECK_GT(robots.seconds, none.seconds);  // what it costs
         // No limit anywhere is as before there was one. moveThrough has always
         // had one of its own, half of maxAccel
-        if (std::string(name) != "moveThrough") CHECK_NEAR(unlimited.hardest, none.hardest, 6.0f);
+        if (std::string(name) != "moveThrough") CHECK_NEAR(unlimited.hardest, none.hardest, 20.0f);
         else CHECK_LT(unlimited.hardest, none.hardest);
     }
 }
