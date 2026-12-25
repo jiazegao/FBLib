@@ -190,10 +190,10 @@ constexpr float MOTION_CLOSE_RANGE = 7.5f;  // inches
 // the robot slide outwards, and odometry without a sideways tracking wheel
 // doesn't see it slide. How much they can give is the robot's: omni wheels
 // only have their rollers' friction (10 to 30 in/s², by how many there are and
-// where), a pair of traction wheels in the middle several times that. So the
-// limit is a number of the robot's (ChassisConfig::maxLateralAccel), and every
-// motion that curves takes one of its own (`maxLateralAccel`) for a bend that
-// may slide, or mustn't.
+// how well those grip), a pair of traction wheels in the middle several times
+// that. So the limit is a number of the robot's (ChassisConfig::
+// maxLateralAccel), and every motion that curves takes one of its own
+// (`maxLateralAccel`) for a bend that may slide, or mustn't.
 
 /// The sideways acceleration (in/s²) a motion keeps its bends to: its own
 /// `maxLateralAccel`, or with 0 the robot's. 0 = no limit (a negative one of

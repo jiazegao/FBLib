@@ -157,6 +157,13 @@ inline FBLIB::ChassisConfig chassisConfig = {
         .minDelta = 0.5f,
         .maxDelta = 4.0f,
     },
+    // How hard the robot may go round a bend, in/s² sideways. Its six omni
+    // wheels start to slide outwards somewhere from 13 to 32, by how well
+    // their rollers grip, which only the robot can tell. No limit here: the
+    // template's routes keep LemLib's times, which leave none for slowing
+    // down. A new route gives its own motions one ({.maxLateralAccel = 15}),
+    // or sets the robot's with chassis.setMaxLateralAccel().
+    .maxLateralAccel = 0.0f,
 };
 
 inline FBLIB::Chassis chassis(drivetrain, odomSensors, chassisConfig);
