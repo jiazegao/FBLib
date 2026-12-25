@@ -165,7 +165,8 @@ PathSpeed::Command PathSpeed::update(float dt, const MotionContext& ctx) {
 }
 
 bool PathSpeed::underway(float remaining, const Pose& pose, float dt) {
-    constexpr float EVERY_S = 0.5f, FAR = 2.0f, TURNED = 0.5f, FOR_S = 3.0f;  // seconds, inches, radians, seconds
+    constexpr float EVERY_S = 0.5f, FAR = 2.0f, TURNED = 0.15f;  // seconds, inches, radians
+    constexpr float FOR_S = 3.0f, AT = 60.0f, SLOWEST = 4.0f;    // seconds, at that speed; four times that at most
     mLooked += dt;
     if (mLooked >= EVERY_S) {
         mMoves = distanceToPoint(pose, mWas.x, mWas.y) > FAR || std::fabs(angleDiffRad(mWas.theta, pose.theta)) > TURNED;
@@ -178,7 +179,7 @@ bool PathSpeed::underway(float remaining, const Pose& pose, float dt) {
         return false;  // (it shrinks: the exit sees that itself)
     }
     mSince += dt;
-    return mMoves && mSince < FOR_S;
+    return mMoves && mSince < FOR_S * clamp(AT / std::max(mCruise, 1.0f), 1.0f, SLOWEST);
 }
 
 float PathSpeed::told(float remaining) {

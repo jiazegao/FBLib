@@ -94,8 +94,9 @@ public:
     /// Whether the robot is getting on though `remaining`, what the motion has
     /// left, doesn't shrink: it swings wide where its path sets off away from
     /// where it leads, turns to it first, or is on its way back from a shove.
-    /// That is so while it gets somewhere (2 inches or 30 degrees in half a
-    /// second), for three seconds at most: MotionOutput::underway. Once a tick.
+    /// That is so while it gets somewhere (2 inches or 9 degrees in half a
+    /// second), for three seconds at most, or as much longer as its top speed
+    /// is under 60 in/s: MotionOutput::underway. Once a tick.
     bool underway(float remaining, const Pose& pose, float dt);
 
     /// `remaining` as the stall exit should hear it: in steps of a quarter
