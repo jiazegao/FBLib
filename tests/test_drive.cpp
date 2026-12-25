@@ -102,6 +102,129 @@ TEST(Drive_ChainedMotionsHandOverWithoutStopping) {
     }
 }
 
+// An early exit hands over in the same way: neither brakes, and the robot
+// keeps its speed
+TEST(Drive_EarlyExitsHandOverWithoutStopping) {
+    TestRobot r;
+    r.chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
+    r.chassis.moveToPoint(0.0f, 30.0f, 3000, {.earlyExitRange = 14.0f}, true);
+    r.chassis.moveToPoint(0.0f, 60.0f, 3000, {}, true);
+    float slowest = 1e9f;
+    while (!r.chassis.isSettled()) {
+        const Pose p = r.world.pose();
+        if (p.y > 12.0f && p.y < 30.0f) slowest = std::min(slowest, static_cast<float>(r.world.speed()));
+        pros::delay(10);
+    }
+    const auto results = r.chassis.recentResults();
+    CHECK(results.size() >= 2 && results[results.size() - 2].exit == MotionExit::EarlyExit);
+    fbtest::note(fbtest::format("slowest round the hand-over: %.0f in/s", slowest));
+    CHECK_GT(slowest, 35.0f);
+    const int motors = static_cast<int>(r.world.spec().leftPorts.size() + r.world.spec().rightPorts.size());
+    CHECK_EQ(static_cast<int>(brakeCalls(r)), motors);  // once each, at the very end
+    // with nothing after it, it coasts
+    r.chassis.moveToPoint(0.0f, 90.0f, 3000, {.earlyExitRange = 10.0f});
+    CHECK(r.chassis.lastResult().exit == MotionExit::EarlyExit);
+    CHECK_EQ(static_cast<int>(brakeCalls(r)), motors);
+}
+
+// The still side of a swing is held whatever the drive's brake mode, which its
+// motors have back afterwards. One that may roll is dragged along, and the
+// robot drives off.
+TEST(Drive_SwingHoldsItsStillSideWhateverTheBrakeMode) {
+    auto modes = [](const std::vector<int>& ports) {
+        std::lock_guard<std::mutex> g(fakepros::deviceMutex());
+        std::vector<int> out;
+        for (int port : ports) out.push_back(fakepros::motor(port).brakeMode);
+        return out;
+    };
+    TestRobot r;
+    r.chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
+    r.left.set_brake_mode(pros::E_MOTOR_BRAKE_BRAKE, 1);  // each motor's own comes back
+    const std::vector<int> left = modes(r.world.spec().leftPorts), right = modes(r.world.spec().rightPorts);
+    r.chassis.swingToHeading(90.0f, SwingSide::Left, 3000, {}, true);
+    pros::delay(150);
+    CHECK(sideBraking(r.world.spec().leftPorts));
+    CHECK(modes(r.world.spec().leftPorts) == std::vector<int>(left.size(), 2));  // hold
+    CHECK(modes(r.world.spec().rightPorts) == right);
+    r.chassis.waitUntilSettled();
+    CHECK(modes(r.world.spec().leftPorts) == left);
+    CHECK_LT(r.trueHeadingErrorDeg(90.0f), 3.0f);
+    // it turned about that side: its centre went round it by half a track each way
+    const float half = 0.5f * static_cast<float>(r.world.spec().trackWidth);
+    CHECK_LT(std::hypot(r.world.pose().x + half, r.world.pose().y) - half, 0.6f);
+    // a mode set while a swing holds a side is that side's once it's over
+    r.chassis.swingToHeading(0.0f, SwingSide::Right, 3000, {}, true);
+    pros::delay(100);
+    r.chassis.setBrakeMode(pros::E_MOTOR_BRAKE_BRAKE);
+    CHECK(modes(r.world.spec().rightPorts) == std::vector<int>(right.size(), 2));
+    r.chassis.waitUntilSettled();
+    CHECK(modes(r.world.spec().leftPorts) == std::vector<int>(left.size(), 1));
+    CHECK(modes(r.world.spec().rightPorts) == std::vector<int>(right.size(), 1));
+}
+
+// A swing to a point ends facing it from where the swing has taken the robot,
+// which isn't where it started; with an offset, its back faces it.
+TEST(Drive_SwingToAPointEndsFacingIt) {
+    for (SwingSide side : {SwingSide::Left, SwingSide::Right}) {
+        for (float offset : {0.0f, 180.0f}) {
+            TestRobot r;
+            r.chassis.swingToPoint(24.0f, 18.0f, side, 4000, {.offset = offset});
+            CHECK(r.chassis.lastResult().exit == MotionExit::Settled);
+            pros::delay(300);
+            const Pose p = r.world.pose();
+            const float facing = stdRadToVexDeg(std::atan2(18.0f - p.y, 24.0f - p.x)) + offset;
+            fbtest::note(fbtest::format("%s side still, offset %.0f: at (%.1f, %.1f), %.1f deg off", side == SwingSide::Left ? "left" : "right",
+                                        offset, p.x, p.y, r.trueHeadingErrorDeg(facing)));
+            CHECK_LT(r.trueHeadingErrorDeg(facing), 3.5f);
+            CHECK_GT(std::hypot(p.x, p.y), 2.0f);  // it moved round its still side
+        }
+    }
+}
+
+// Waits count the way driven, not the straight line from where they began: on
+// a path that comes back past its start that would never be far enough. A
+// correction of the pose isn't driving.
+TEST(Drive_WaitsCountTheWayDriven) {
+    RobotOptions o = fbtest::withTrackingWheels();
+    o.start = {0.0f, 0.0f, 0.0f};
+    TestRobot r(o);
+    r.chassis.moveThrough({{30.0f, 0.0f}, {42.0f, 15.0f}, {30.0f, 30.0f}, {0.0f, 35.0f}}, 8000, {}, {}, true);
+    float driven = 0.0f;
+    Pose last = r.world.pose();
+    bool waiting = true;
+    pros::Task watch([&] {  // the way it really goes
+        while (waiting) {
+            const Pose p = r.world.pose();
+            driven += std::hypot(p.x - last.x, p.y - last.y);
+            last = p;
+            pros::delay(10);
+        }
+    });
+    r.chassis.waitUntilDist(20.0f);
+    const Pose jumped = r.chassis.getPose();
+    r.chassis.setPosition(jumped.x + 1.5f, jumped.y);  // as MCL would move it
+    r.chassis.waitUntilDist(50.0f);
+    const float at = driven;
+    const float straight = std::hypot(last.x, last.y);
+    CHECK(!r.chassis.isSettled());
+    fbtest::note(fbtest::format("waited for 20 and 50 in: it had driven %.1f, and was %.1f from the start", at, straight));
+    CHECK_NEAR(at, 70.0f, 2.0f);
+    CHECK_LT(straight, 50.0f);
+    r.chassis.waitUntilSettled();
+    waiting = false;
+    pros::delay(30);
+
+    // and how far it has turned, either way
+    r.chassis.turnToHeading(270.0f, 6000, {.direction = TurnDirection::CW, .maxSpeed = 30.0f}, true);
+    const float from = r.trueHeadingDeg();
+    r.chassis.waitUntilTurned(60.0f);
+    const float turned = std::fabs(radToDeg(angleDiffRad(degToRad(from), degToRad(r.trueHeadingDeg()))));
+    fbtest::note(fbtest::format("waited for 60 deg: it had turned %.1f", turned));
+    CHECK_NEAR(turned, 60.0f, 6.0f);
+    r.chassis.waitUntilTurned(1000.0f);  // a motion that ends first ends the wait
+    CHECK(r.chassis.isSettled());
+}
+
 // The pivot side of a swing brakes (its brake mode holds it in place) while
 // the other side drives.
 TEST(Drive_SwingBrakesItsPivotSide) {

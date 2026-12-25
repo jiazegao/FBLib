@@ -27,6 +27,8 @@ struct MoveToPointParams {
     float earlyExitRange{0.0f};     // end as soon as within this range, without stopping (0 = off)
     float lead{0.0f};               // no effect: a point has no final heading to curve into.
                                     // Use moveBoomerang() for a curved approach.
+    float maxLateralAccel{0.0f};    // in/s² sideways while it curves to the point: it slows down
+                                    // for that. 0 = the robot's (ChassisConfig), negative = no limit
 };
 
 // ============================================================================

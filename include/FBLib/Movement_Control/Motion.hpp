@@ -208,6 +208,13 @@ float bendSpeed(float limit, float curvature, const MotionContext& ctx);
 /// and passes a point `distance` inches away, `error` radians off that heading
 float curvatureTo(float distance, float error);
 
+/// The most a motion that steers at a point may drive (motor units) within
+/// `limit` in/s² sideways: round the arc that passes the point, and while it
+/// turns as fast as it does now. A motion that steers with the angular PID
+/// turns much harder than that arc asks for when it sets off facing away from
+/// the point: it has to turn first and drive then, or it slides.
+float steeringSpeed(float limit, float distance, float error, const MotionContext& ctx);
+
 // Driving backwards. A robot that drives backwards is one that drives
 // forwards with its back as its front: its heading is half a turn on, its left
 // side is the other one, and what drives it forwards drives it back. So a

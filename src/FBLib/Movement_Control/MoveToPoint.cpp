@@ -126,6 +126,8 @@ MotionOutput MoveToPointMotion::update(const Pose& pose, float dt, const MotionC
         } else {
             lateral = std::min(lateral, 0.0f);
         }
+        const float most = steeringSpeed(bendLimit(mParams.maxLateralAccel, ctx), dist, angularError, ctx);
+        lateral = clamp(lateral, -most, most);
     }
     lateral = applyMinSpeed(lateral, mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
 
