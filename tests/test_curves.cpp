@@ -297,10 +297,6 @@ TEST(Curve_ABoomerangFacingBackTurnsOnItsTarget) {
                 const float side = forwards ? 1.0f : -1.0f;  // (backwards, to one behind it)
                 TestRobot r(facingX(limit));
                 r.chassis.moveBoomerang(side * at.x, side * at.y, 270.0f, 9000, {.forwards = forwards}, true);
-                if (!forwards) {
-                    r.chassis.cancelMotion();
-                    r.chassis.moveBoomerang(side * at.x, side * at.y, 270.0f, 9000, {.forwards = false}, true);
-                }
                 const Bend b = watchBends(r);
                 const MotionResult result = r.chassis.lastResult();
                 fbtest::note(fbtest::format("limit %.0f, (%.0f, %.0f)%s: %s after %.0f ms, %.0f in/s² at the hardest, %.2f in off", limit,
@@ -397,6 +393,42 @@ TEST(Curve_APathGivesUpAtAWall) {
             CHECK_LT(waited, 8.0f);
         }
     }
+}
+
+// A slow one isn't taken for one that is held: turning on the spot to where its
+// path goes, it gets no nearer for a second or two.
+TEST(Curve_ASlowPathGetsTheTimeToTurn) {
+    struct Case {
+        float x, y, maxSpeed;
+        double scrub;
+    };
+    for (const Case& c : {Case{6.9f, -4.0f, 15.0f, 0.0}, Case{12.0f, 0.0f, 15.0f, 0.0}, Case{6.9f, -4.0f, 40.0f, 2.4}}) {
+        RobotOptions o;  // facing +Y
+        o.drive.scrubVolts = c.scrub;
+        TestRobot r(o);
+        const MotionResult result = r.chassis.moveThrough({{c.x, c.y}}, 0, {.maxSpeed = c.maxSpeed});
+        fbtest::note(fbtest::format("(%.1f, %.0f) at %.0f, %.1f V of scrub: %s after %.1f s", c.x, c.y, c.maxSpeed, c.scrub,
+                                    toString(result.exit), result.durationMs / 1000.0f));
+        CHECK(result.exit == MotionExit::Settled);
+        CHECK_LT(r.trueDistanceTo(c.x, c.y), 1.5f);
+    }
+}
+
+// Turning to a target an inch or two beside it, the robot still rolls at first,
+// and the way there swings with that. What is left counts from when that's over.
+TEST(Curve_AimingCountsOnceItHasStoppedRolling) {
+    PID lateral(PIDGains{10.0f, 0.0f, 0.3f}), angular(PIDGains{300.0f, 0.0f, 0.0f});
+    MotionContext ctx{lateral, angular, 12.0f, 76.6f};
+    PoseSettle settle;
+    settle.start({0.0f, 0.0f, 0.0f}, {});
+    float counts = 0.0f;  // seconds until it does
+    while (settle.update({0.0f, 2.0f, 0.0f}, 0.01f, ctx).restartProgress && counts < 2.0f) {
+        ctx.atRest = false;  // it has begun to turn
+        counts += 0.01f;
+    }
+    CHECK(settle.corrected());  // (it aims)
+    CHECK_GT(counts, 0.2f);
+    CHECK_LT(counts, 0.5f);
 }
 
 // The speed a bend may be taken at can be less than friction leaves of its

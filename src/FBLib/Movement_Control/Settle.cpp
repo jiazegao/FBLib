@@ -13,6 +13,9 @@ constexpr float AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
 /// takes: where the robot turns about isn't known to the inch, and so close to
 /// its target the way there may turn as the robot does
 constexpr float AIMS_S = 1.5f;
+/// ... and what is left counts from so long after it began: it still rolls a
+/// little until then, and an inch from its target the way there swings with that
+constexpr float ROLLS_S = 0.3f;
 /// The push: it starts once the robot has been at rest this long, and stops
 /// this far inside the tolerance
 constexpr float PUSH_WAIT_S = 0.1f;
@@ -127,6 +130,7 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     // Swung onto it while aiming, or no nearer to facing it: back
     mAiming = mPhase == Phase::Aim ? mAiming + dt : 0.0f;
     if (mPhase == Phase::Aim && (way < 0.5f * tol || mAiming > AIMS_S + way / DRIVES_AT)) turnBack(ctx);
+    if (mPhase == Phase::Aim && mAiming < ROLLS_S) mRestartProgress = true;
     // Or out of time: the heading first
     if (mPhase != Phase::Turn && std::fabs(headingError) / TURNS_AT + 0.5f * RESTS_S > ctx.timeLeft) {
         mTried = TRIES;
