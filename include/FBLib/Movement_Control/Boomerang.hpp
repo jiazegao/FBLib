@@ -41,6 +41,11 @@ struct BoomerangParams {
 // true distance and the heading in tolerance. A robot that has come to rest
 // beside the target turns to it, drives there and turns back (PoseSettle,
 // Settle.hpp), unless it is chained (minSpeed > 0).
+//
+// So near, a robot that would have to turn well round to arrive as it should
+// can find the carrot behind it: the carrot and the final heading are opposite
+// ways then, and there is no curve left to drive. It settles from there. A
+// chained one goes on to the target, and past it.
 // ============================================================================
 
 class BoomerangMotion : public Motion {
@@ -57,7 +62,10 @@ private:
     float mTargetTheta;
     BoomerangParams mParams;
     bool mClose{false};
+    bool mPast{false};   // chained: it is past the carrot, and goes for the target itself
+    bool mFaced{false};  // ... which it has faced since
     PoseSettle mSettle;  // once it is close
+    SpeedHold mHold;     // on its curve at the bend limit
     Slew mSlew;
 };
 

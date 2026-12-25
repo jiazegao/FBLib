@@ -218,6 +218,48 @@ float curvatureTo(float distance, float error);
 /// the point: it has to turn first and drive then, or it slides.
 float steeringSpeed(float limit, float distance, float error, const MotionContext& ctx);
 
+// Holding a speed. What a motion works out in speeds, along a path or in a
+// bend, a drive is told in volts. Those only get it that speed on a drive
+// without friction: a real one goes slower, at a low speed not at all, and in a
+// turn, where its wheels scrub sideways, it turns less than it is told. By how
+// much is the robot's: 1239E's six-bar, as its logs show it, half as much in a
+// slow bend, and it ran inches wide of its paths. So what the wheels lack, by
+// the speeds the drive motors measure, is asked for on top.
+//
+// Nothing is added in a preview, whose drive does what it is told, nor where
+// the motors' speeds aren't known. All in motor units: a speed as a share of
+// the drivetrain's top speed, 127 being that.
+class SpeedHold {
+public:
+    /// `turning`: added for each unit a side lacks in a turn. `scrub`: and a
+    /// second, until the robot turns as it should however hard that is.
+    explicit SpeedHold(float turning = 1.0f, float scrub = 0.0f) : mTurning(turning), mScrub(scrub) {}
+
+    /// What to add to a forward command for the robot to go `speed`: as much
+    /// again as it lacks. Never less than 0: it doesn't brake.
+    float forward(float speed, const MotionContext& ctx) const;
+
+    /// What to add to a turning command for each side's wheels to go `speed`
+    /// faster (right) or slower (left) than the robot's middle. Once a tick.
+    float turning(float speed, float dt, const MotionContext& ctx);
+
+    /// A forward command within `most`, the speed a bend may be taken at: as
+    /// it is while it asks for less, and else that speed's, with more for as
+    /// long as friction keeps the robot under `share` of it, but never more
+    /// than was asked for. A motion that knows its bend holds all of it (1).
+    /// One that steers at a point, whose limit changes as it turns, would
+    /// overshoot, and only wants to get there. Once a tick.
+    float within(float command, float most, float share, float dt, const MotionContext& ctx);
+
+    void reset() { mAdded = mFriction = 0.0f; }
+
+private:
+    float mTurning;
+    float mScrub;
+    float mAdded{0.0f};     // against the scrub, so far
+    float mFriction{0.0f};  // within(): against the drive's friction, so far
+};
+
 /// Keeps a motion's forward command from growing by more than a limit (motor
 /// units a second), for a start that spins no wheel and tips no tall robot. It
 /// falls as fast as the motion says. A motion that takes over at speed goes on

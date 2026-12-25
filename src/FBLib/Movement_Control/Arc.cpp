@@ -94,6 +94,7 @@ void ArcMotion::start(const Pose& pose, const MotionContext& ctx) {
         line.maxSpeed = mParams.maxSpeed;
         line.minSpeed = mParams.minSpeed;
         line.targetTolerance = mParams.targetTolerance;
+        line.maxLateralAccel = mParams.maxLateralAccel;
         line.earlyExitRange = mParams.earlyExitRange;
         line.slew = mParams.slew;
         mLine = std::make_unique<MoveToPointMotion>(mTargetX, mTargetY, line);
@@ -177,8 +178,8 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
     // Speed along the direction of travel (negative = backing up after an overshoot)
     float travel = clamp(ctx.lateralPID.update(remaining, dt), -mParams.maxSpeed, mParams.maxSpeed);
     const float most = bendSpeed(bendLimit(mParams.maxLateralAccel, ctx), 1.0f / mR, ctx);
-    travel = clamp(travel, -most, most);
     const float ahead = mParams.forwards ? 1.0f : -1.0f;
+    travel = ahead * mHold.within(ahead * travel, most, 1.0f, dt, ctx);
     travel = applyMinSpeed(ahead * mSlew(ahead * travel, mParams.slew, dt, ctx), mParams.minSpeed, 1.0f);
     travel *= std::max(std::cos(angularError), 0.0f);  // turn first if facing away from the arc
 

@@ -15,32 +15,7 @@ namespace {
 constexpr float BEND_SHARE = 0.5f;
 /// The push along the path: it starts once the robot has been at rest this long
 constexpr float PUSH_WAIT_S = 0.1f;
-/// SpeedHold: the most it adds up against the scrub (motor units): 5 V
-constexpr float MOST_SCRUB = 50.0f;
-
-/// Motor units for an in/s of the wheels; 0 where they aren't to be compared
-/// with what they're told (see SpeedHold)
-float unitsPerSpeed(const MotionContext& ctx) {
-    const bool known = std::isfinite(ctx.leftSpeed) && std::isfinite(ctx.rightSpeed);
-    return !ctx.preview && known && ctx.maxSpeedInPerSec > 1e-3f ? 127.0f / ctx.maxSpeedInPerSec : 0.0f;
-}
 }  // namespace
-
-float SpeedHold::forward(float speed, const MotionContext& ctx) const {
-    const float units = unitsPerSpeed(ctx);
-    if (!(units > 0.0f)) return 0.0f;
-    const float goes = std::max(0.5f * (ctx.leftSpeed + ctx.rightSpeed) * units, 0.0f);
-    return std::max(speed - goes, 0.0f);
-}
-
-float SpeedHold::turning(float speed, float dt, const MotionContext& ctx) {
-    const float units = unitsPerSpeed(ctx);
-    if (!(units > 0.0f)) return 0.0f;
-    const float lacks = speed - 0.5f * (ctx.rightSpeed - ctx.leftSpeed) * units;
-    if (mAdded * speed < 0.0f) mAdded = 0.0f;  // the other way now: scrub is against that as well
-    mAdded = clamp(mAdded + mScrub * lacks * dt, -MOST_SCRUB, MOST_SCRUB);
-    return mTurning * lacks + mAdded;
-}
 
 void PathSpeed::start(const std::vector<Pose>& path, const Pose& pose, const Options& options, const MotionContext& ctx) {
     mOptions = options;
@@ -107,7 +82,7 @@ float PathSpeed::place(const std::vector<Pose>& path, const Pose& pose, float wi
 Pose PathSpeed::at(const std::vector<Pose>& path, float along) const {
     if (!(along < mTotalLen)) return path.back();
     const int n = static_cast<int>(path.size());
-    int i = mClosest;
+    int i = clamp(mClosest, 0, n - 2);
     while (i + 1 < n - 1 && mCumLen[i + 1] < along) ++i;
     const float span = mCumLen[i + 1] - mCumLen[i];
     const float f = span > 1e-6f ? clamp((along - mCumLen[i]) / span, 0.0f, 1.0f) : 0.0f;

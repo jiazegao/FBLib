@@ -63,7 +63,15 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
     float angularError;
     float lateralError;
     float stillToTurn = 0.0f;  // radians, on the way to the target
-    if (mClose) {
+    bool passed = false;
+    if (mPast) {
+        angularError = angleDiffRad(travelHeading, std::atan2(dy, dx));
+        const bool faces = std::fabs(angularError) < HALF_PI;
+        passed = mFaced && !faces;
+        mFaced = mFaced || faces;
+        lateralError = (faces ? dist : 0.0f) * (mParams.forwards ? 1.0f : -1.0f);
+        stillToTurn = std::fabs(angularError);
+    } else if (mClose) {
         // Chained: hold the final heading and drive on the signed distance.
         angularError = finalError;
         lateralError = dist * std::cos(angleDiffRad(pose.theta, std::atan2(dy, dx)));
@@ -89,7 +97,18 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
         float carrotError = angleDiffRad(travelHeading, carrotBearing);
         float weight = clamp((dist - MOTION_CLOSE_RANGE) / (BOOMERANG_BLEND_RANGE - MOTION_CLOSE_RANGE),
                              0.0f, 1.0f);
-        if (std::fabs(carrotError) > HALF_PI) weight = 1.0f;
+        if (std::fabs(carrotError) > HALF_PI) {
+            weight = 1.0f;
+            if (dist < BOOMERANG_BLEND_RANGE) {  // past the carrot (see the header)
+                mPast = mParams.minSpeed > 0.0f;
+                if (!mPast) {
+                    mClose = true;
+                    mSettle.start({mTargetX, mTargetY, mTargetTheta},
+                                  {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance});
+                    return mSettle.update(pose, dt, ctx);
+                }
+            }
+        }
         angularError = wrapRad(carrotError + (1.0f - weight) * angleDiffRad(carrotError, finalError));
 
         // To face the carrot, and from there to the final heading
@@ -109,9 +128,9 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
         // still to come on the way: by the first alone it speeds up whenever
         // it points at the carrot, and has to turn away again at speed
         const float limit = bendLimit(mParams.maxLateralAccel, ctx);
-        const float most = std::min(steeringSpeed(limit, std::fabs(lateralError), angularError, ctx),
-                                    bendSpeed(limit, stillToTurn / std::max(dist, 1.0f), ctx));
-        lateral = clamp(lateral, -most, most);
+        const float now = steeringSpeed(limit, std::fabs(lateralError), angularError, ctx);
+        const float ahead = bendSpeed(limit, stillToTurn / std::max(dist, 1.0f), ctx);
+        lateral = mHold.within(lateral, std::min(now, ahead), ahead <= now ? 1.0f : 0.5f, dt, ctx);
     }
     lateral = applyMinSpeed(mSlew(lateral, mParams.slew, dt, ctx), mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
 
@@ -126,7 +145,7 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
                              proximityOf(out.headingError, mParams.headingTolerance, ctx.nearFactor));
 
     float travelSign = mParams.forwards ? 1.0f : -1.0f;
-    bool passed = mClose && lateralError * travelSign < 0.0f;
+    passed = passed || (mClose && !mPast && lateralError * travelSign < 0.0f);
     if (mParams.minSpeed > 0.0f && (out.proximity == Proximity::InTolerance || passed)) {
         // With a minimum speed the robot can't stop on the target: hand over
         // once it gets there or drives past it.
