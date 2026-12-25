@@ -1,0 +1,30 @@
+# One path, followed by each of FBLib's motions for one, at two bend limits.
+#   vexsim bench sim/scenarios/paths.yaml --seeds 30
+version: 1
+name: An S-curve, each way there is
+description: >
+  The S of s_curve.yaml, without the shove, on the six-bar robot as the team's logs show it:
+  moveThrough (RAMSETE), movePurePursuit and movePlanned, each with its bends limited to 32
+  in/s² sideways, what vexsim works out for this robot, and to 15. The planned one has the
+  drive model vexsim works out as well. Odometry alone: this robot has no sideways tracking
+  wheel, so what it slides in a bend it doesn't know.
+robot: ../robot.yaml
+start: {x: -40, y: -20, heading: 0}
+noise: default
+time_limit_s: 10
+task:
+  type: follow
+  waypoints: [[-40, -20], [-10, -20], [10, 10], [40, 10]]
+  tolerance_in: 2.0
+randomize:
+  start_xy_in: 0.5
+  start_heading_deg: 1.0
+  battery_soc: [0.6, 1.0]
+localizers: [tracking wheels + IMU]
+controllers:
+  - {name: moveThrough, kind: pros, project: ../.., options: {motion: moveThrough, max_lateral_accel: 32}}
+  - {name: movePurePursuit, kind: pros, project: ../.., options: {motion: movePurePursuit, max_lateral_accel: 32}}
+  - {name: movePlanned, kind: pros, project: ../.., options: {motion: movePlanned, max_lateral_accel: 32, drive_ks: 0.80, drive_kv: 0.155, drive_ka: 0.0253, drive_kt: 2.39}}
+  - {name: moveThrough 15, kind: pros, project: ../.., options: {motion: moveThrough, max_lateral_accel: 15}}
+  - {name: movePurePursuit 15, kind: pros, project: ../.., options: {motion: movePurePursuit, max_lateral_accel: 15}}
+  - {name: movePlanned 15, kind: pros, project: ../.., options: {motion: movePlanned, max_lateral_accel: 15, drive_ks: 0.80, drive_kv: 0.155, drive_ka: 0.0253, drive_kt: 2.39}}

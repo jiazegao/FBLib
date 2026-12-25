@@ -32,11 +32,14 @@
 
 // — Movement Control (one Motion subclass per movement type) —
 #include "FBLib/Movement_Control/Motion.hpp"
+#include "FBLib/Movement_Control/Path.hpp"
 #include "FBLib/Movement_Control/MoveToPoint.hpp"
 #include "FBLib/Movement_Control/TurnToPoint.hpp"
 #include "FBLib/Movement_Control/Arc.hpp"
 #include "FBLib/Movement_Control/Boomerang.hpp"
 #include "FBLib/Movement_Control/RAMSETE.hpp"
+#include "FBLib/Movement_Control/PurePursuit.hpp"
+#include "FBLib/Movement_Control/Planned.hpp"
 #include "FBLib/Movement_Control/Velocity_Profiles.hpp"
 
 // — Chassis (coordination: queue, tasks, timeouts, dry-run) —

@@ -213,6 +213,17 @@ ChassisConfig configured(const ChassisConfig& given) {
     c.exits.speedWindowMs = number("speed_window_ms", c.exits.speedWindowMs);
     c.stallTimeoutMs = number("stall_timeout_ms", c.stallTimeoutMs);
 
+    group("Bends and the drive");
+    c.maxLateralAccel = number("max_lateral_accel", c.maxLateralAccel);
+    c.slew = number("slew", c.slew);
+    c.driveModel.kS = number("drive_ks", c.driveModel.kS);
+    c.driveModel.kV = number("drive_kv", c.driveModel.kV);
+    c.driveModel.kA = number("drive_ka", c.driveModel.kA);
+    c.driveModel.kT = number("drive_kt", c.driveModel.kT);
+    c.driveModel.kP = number("drive_kp", c.driveModel.kP);
+    c.driveModel.maxVelocity = number("drive_max_velocity", c.driveModel.maxVelocity);
+    c.driveModel.maxAccel = number("drive_max_accel", c.driveModel.maxAccel);
+
     group("MCL");
     tell("mcl", true);  // (MclTracking::startTracking() reads it, when a routine starts MCL)
     MclTracking::Config& mcl = c.mclConfig;
@@ -283,6 +294,16 @@ void motionEnded(const MotionResult& result) {
     vexsim::motion_ended(static_cast<int>(result.id), toString(result.exit), end);
 }
 
+void reportPlan(float seconds, float x, float y) {
+#ifdef VEXSIM_PLAN
+    vexsim::report_plan(seconds, x, y);
+#else
+    (void)seconds;
+    (void)x;
+    (void)y;
+#endif
+}
+
 void setElement(const std::string& name, bool present) {
     vexsim::set_element(name, present);
 }
@@ -336,6 +357,86 @@ bool runRoute() {
 #endif
 }
 
+namespace {
+
+/// The motion a benchmark's task runs with, unless the setting `motion` names
+/// another of the chassis's
+const char* usualMotion(const std::string& task) {
+    if (task == "move_to_point") return "moveToPoint";
+    if (task == "move_to_pose") return "moveBoomerang";
+    if (task == "turn_to_heading") return "turnToHeading";
+    if (task == "drive") return "moveDistance";
+    if (task == "follow") return "moveRAMSETE";
+    return "";
+}
+
+/// Each field of a motion's params that a run gives, by its setting's name,
+/// where the motion has it
+template <class Params>
+Params given(Params p) {
+    if constexpr (requires { p.forwards; }) p.forwards = !flag("backwards", !p.forwards);
+    if constexpr (requires { p.maxSpeed; }) p.maxSpeed = number("max_speed", p.maxSpeed);
+    if constexpr (requires { p.minSpeed; }) p.minSpeed = number("min_speed", p.minSpeed);
+    if constexpr (requires { p.earlyExitRange; }) p.earlyExitRange = number("early_exit", p.earlyExitRange);
+    if constexpr (requires { p.headingTolerance; }) {
+        p.targetTolerance = number("tolerance", p.targetTolerance);
+        p.headingTolerance = number("heading_tolerance", p.headingTolerance);
+    } else if constexpr (requires { p.direction; }) {  // (a turn's tolerance is a heading's)
+        p.targetTolerance = number("heading_tolerance", p.targetTolerance);
+    } else if constexpr (requires { p.targetTolerance; }) {
+        p.targetTolerance = number("tolerance", p.targetTolerance);
+    }
+    if constexpr (requires { p.offset; }) p.offset = number("offset", p.offset);
+    if constexpr (requires { p.leadDecay; }) {
+        p.lead = number("lead", p.lead);
+        p.leadDecay = number("lead_decay", p.leadDecay);
+    }
+    if constexpr (requires { p.zeta; }) {
+        p.bBar = number("b_bar", p.bBar);
+        p.zeta = number("zeta", p.zeta);
+    }
+    if constexpr (requires { p.maxAccel; }) p.maxAccel = number("max_accel", p.maxAccel);
+    if constexpr (requires { p.lookaheadDist; }) {
+        p.lookaheadDist = number("lookahead", p.lookaheadDist);
+        p.approachDist = number("approach", p.approachDist);
+        p.settlePush = number("settle_push", p.settlePush);
+    }
+    if constexpr (requires { p.lookahead; }) p.lookahead = number("lookahead", p.lookahead);
+    if constexpr (requires { p.timeScaling; }) {
+        p.maxVelocity = number("max_velocity", p.maxVelocity);
+        p.startVelocity = number("start_velocity", p.startVelocity);
+        p.endVelocity = number("end_velocity", p.endVelocity);
+        p.maxVolts = number("max_volts", p.maxVolts);
+        p.maxJerk = number("max_jerk", p.maxJerk);
+        p.settle = flag("settle", p.settle);
+        p.timeScaling = flag("time_scaling", p.timeScaling);
+        p.ltv = flag("ltv", p.ltv);
+    }
+    return p;
+}
+
+/// The reference path of a task to follow, a point an inch: "x, y, speed"
+/// lines. Each pose's theta is the direction of travel there.
+std::vector<Pose> referencePath(const std::string& text) {
+    std::vector<Pose> path;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t next = text.find('\n', at);
+        if (next == std::string::npos) next = text.size();
+        float px = 0.0f, py = 0.0f;
+        if (std::sscanf(text.substr(at, next - at).c_str(), "%f, %f", &px, &py) == 2) path.push_back({px, py, 0.0f});
+        at = next + 1;
+    }
+    for (std::size_t i = 0; i < path.size(); i++) {
+        const Pose& from = path[i > 0 ? i - 1 : i];
+        const Pose& to = path[i + 1 < path.size() ? i + 1 : i];
+        path[i].theta = std::atan2(to.y - from.y, to.x - from.x);
+    }
+    return path;
+}
+
+}  // namespace
+
 bool runBenchmark(Chassis& chassis) {
     vexsim::Task& task = vexsim::benchmark_task();
     if (!task) return false;
@@ -347,75 +448,64 @@ bool runBenchmark(Chassis& chassis) {
         chassis.setBrakeMode(flag("hold", true) ? pros::E_MOTOR_BRAKE_HOLD : pros::E_MOTOR_BRAKE_COAST);
     }
     const float timeout = static_cast<float>(task.timeout_ms);
-    const float maxSpeed = number("max_speed", 127.0f);
-    const float minSpeed = number("min_speed", 0.0f);
     const float x = static_cast<float>(task.x);
     const float y = static_cast<float>(task.y);
     const float theta = static_cast<float>(task.theta);
 
+    // The motion, with its target from the task and what the task can't say
+    // (an arc's radius, a swing's side, a point to face) from the settings
+    const std::string motion = text("motion", usualMotion(task.type));
+    std::vector<Pose> points;  // a path's, without where it starts
+    for (std::size_t i = 1; i < task.waypoints.size(); i++) {
+        points.push_back({static_cast<float>(task.waypoints[i].first), static_cast<float>(task.waypoints[i].second), 0.0f});
+    }
+    PathParams shape;
+    shape.endHeading = number("end_heading", shape.endHeading);
+    shape.smooth = flag("smooth", shape.smooth);
+    const SwingSide side = text("side", "left") == "right" ? SwingSide::Right : SwingSide::Left;
     MotionResult result;
-    if (task.type == "move_to_point") {
-        MoveToPointParams p;
-        p.forwards = task.forwards;
-        p.maxSpeed = maxSpeed;
-        p.minSpeed = minSpeed;
+    if (motion == "moveToPoint") {
+        result = chassis.moveToPoint(x, y, timeout, given(MoveToPointParams{.forwards = task.forwards}));
+    } else if (motion == "moveBoomerang") {
+        result = chassis.moveBoomerang(x, y, theta, timeout, given(BoomerangParams{}));
+    } else if (motion == "turnToHeading") {
+        result = chassis.turnToHeading(theta, timeout, given(TurntoHeadingParams{}));
+    } else if (motion == "turnToPoint") {
+        result = chassis.turnToPoint(number("face_x", x), number("face_y", y), timeout, given(TurnToPointParams{}));
+    } else if (motion == "swingToHeading") {
+        result = chassis.swingToHeading(theta, side, timeout, given(SwingParams{}));
+    } else if (motion == "swingToPoint") {
+        result = chassis.swingToPoint(number("face_x", x), number("face_y", y), side, timeout, given(TurnToPointParams{}));
+    } else if (motion == "moveDistance") {
+        result = chassis.moveDistance(static_cast<float>(task.distance), timeout, given(MoveDistanceParams{}));
+    } else if (motion == "movePlannedDistance") {
+        result = chassis.movePlannedDistance(static_cast<float>(task.distance), timeout, given(PlanParams{}));
+    } else if (motion == "moveArc") {
+        result = chassis.moveArc(x, y, number("radius", 0.0f), timeout, given(ArcParams{}));
+    } else if (motion == "movePlannedArc") {
+        result = chassis.movePlannedArc(number("radius", 0.0f), number("degrees", 0.0f), timeout, given(PlanParams{}));
+    } else if (motion == "moveRAMSETE") {
+        result = chassis.moveRAMSETE(referencePath(task.path), timeout, given(RAMSETEParams{}));
+    } else if (motion == "moveThrough") {
+        result = chassis.moveThrough(points, timeout, given(RAMSETEParams{}), shape);
+    } else if (motion == "movePurePursuit") {
+        result = chassis.movePurePursuit(points, timeout, given(PurePursuitParams{}), shape);
+    } else if (motion == "movePlanned") {
+        result = chassis.movePlanned(points, timeout, given(PlanParams{}), shape);
+    } else if (motion == "settleAt") {
+        SettleParams p;
         p.targetTolerance = number("tolerance", p.targetTolerance);
-        result = chassis.moveToPoint(x, y, timeout, p);
-    } else if (task.type == "move_to_pose") {
-        BoomerangParams p;
-        p.maxSpeed = maxSpeed;
-        p.minSpeed = minSpeed;
-        p.targetTolerance = number("tolerance", p.targetTolerance);
+        p.heading = number("heading", p.heading);
         p.headingTolerance = number("heading_tolerance", p.headingTolerance);
-        p.lead = number("lead", p.lead);
-        p.leadDecay = number("lead_decay", p.leadDecay);
-        result = chassis.moveBoomerang(x, y, theta, timeout, p);
-    } else if (task.type == "turn_to_heading") {
-        TurntoHeadingParams p;
-        p.maxSpeed = maxSpeed;
-        p.minSpeed = minSpeed;
-        p.targetTolerance = number("heading_tolerance", p.targetTolerance);
-        result = chassis.turnToHeading(theta, timeout, p);
-    } else if (task.type == "drive") {
-        MoveDistanceParams p;
-        p.maxSpeed = maxSpeed;
-        p.minSpeed = minSpeed;
-        p.targetTolerance = number("tolerance", p.targetTolerance);
-        result = chassis.moveDistance(static_cast<float>(task.distance), timeout, p);
-    } else if (task.type == "follow") {
-        // The reference path, a point an inch: "x, y, speed" lines. Each
-        // pose's theta is the direction of travel there.
-        std::vector<Pose> path;
-        std::size_t at = 0;
-        while (at < task.path.size()) {
-            std::size_t next = task.path.find('\n', at);
-            if (next == std::string::npos) next = task.path.size();
-            float px = 0.0f, py = 0.0f;
-            if (std::sscanf(task.path.substr(at, next - at).c_str(), "%f, %f", &px, &py) == 2) {
-                path.push_back({px, py, 0.0f});
-            }
-            at = next + 1;
-        }
-        for (std::size_t i = 0; i < path.size(); i++) {
-            const Pose& from = path[i > 0 ? i - 1 : i];
-            const Pose& to = path[i + 1 < path.size() ? i + 1 : i];
-            path[i].theta = std::atan2(to.y - from.y, to.x - from.x);
-        }
-        RAMSETEParams p;
-        p.maxSpeed = maxSpeed;
-        p.minSpeed = minSpeed;
-        p.bBar = number("b_bar", p.bBar);
-        p.zeta = number("zeta", p.zeta);
-        p.targetTolerance = number("tolerance", p.targetTolerance);
-        p.headingTolerance = number("heading_tolerance", p.headingTolerance);
-        p.lookaheadDist = number("lookahead", p.lookaheadDist);
-        p.maxAccel = number("max_accel", p.maxAccel);
-        result = chassis.moveRAMSETE(path, timeout, p);
-    } else {
+        result = chassis.settleAt(x, y, timeout, p);
+    } else if (motion.empty()) {
         std::printf("FBLib: no motion for the benchmark's task \"%s\"\n", task.type.c_str());
         return true;
+    } else {
+        std::printf("FBLib: there's no motion called \"%s\"\n", motion.c_str());
+        return true;
     }
-    std::printf("FBLib: %s ended %s, %.2f in and %.1f deg off by its own pose, after %.0f ms\n", task.type.c_str(),
+    std::printf("FBLib: %s ended %s, %.2f in and %.1f deg off by its own pose, after %.0f ms\n", motion.c_str(),
                 toString(result.exit), static_cast<double>(result.distanceError),
                 static_cast<double>(result.headingError), static_cast<double>(result.durationMs));
     return true;
@@ -466,6 +556,8 @@ void reportPose(const Pose&) {}
 void motionStarted(std::uint32_t, const MotionGoal&) {}
 
 void motionEnded(const MotionResult&) {}
+
+void reportPlan(float, float, float) {}
 
 void setElement(const std::string&, bool) {}
 

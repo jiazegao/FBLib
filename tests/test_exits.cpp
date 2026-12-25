@@ -79,7 +79,7 @@ TEST(Exit_NoSettledWhileMovingAnyMotion) {
     check("turn to point", r.chassis.turnToPoint(30.0f, 30.0f, 4000), 0.0f, 2.0f);
     check("boomerang", r.chassis.moveBoomerang(30.0f, 40.0f, 0.0f, 5000), 1.0f, 2.0f);
     check("swing", r.chassis.swingToHeading(270.0f, SwingSide::Left, 4000), 0.0f, 2.0f);
-    check("arc", r.chassis.moveArc(10.0f, 20.0f, 20.0f, 5000), 1.0f, 0.0f);
+    check("arc", r.chassis.moveArc(10.0f, 20.0f, 20.0f, 5000), 1.0f, 5.0f);  // (it ends facing the way the arc goes)
     check("backwards", r.chassis.moveToPoint(0.0f, 0.0f, 5000, {.forwards = false}), 1.0f, 0.0f);
     check("back up", r.chassis.moveDistance(-12.0f, 3000), 1.0f, 0.0f);
     check("boomerang 2", r.chassis.moveBoomerang(-20.0f, 20.0f, 270.0f, 5000), 1.0f, 2.0f);
@@ -214,18 +214,29 @@ TEST(Exit_TimeoutAndCancelAreReported) {
     CHECK_GE(cancelled.durationMs, 190.0f);
 }
 
-// Close in, boomerang only drives along the final heading. A target beside
-// the robot used to count as reached on the first tick (packet, P0-2).
-TEST(Exit_BoomerangBesideTargetIsNotReached) {
+// A target beside the robot, with the heading it has already, used to count
+// as reached on the first tick (packet, P0-2). It is reached by turning to it,
+// driving there and turning back; without the time for that, the miss is
+// reported as it is.
+TEST(Exit_BoomerangBesideTargetIsReachedOnlyByGoingThere) {
     RobotOptions o;
     o.start = {0.0f, 0.0f, 0.0f};  // facing +X
+    {
+        TestRobot r(o);
+        // 6" to the robot's left, same heading (VEX 90 = +X)
+        const MotionResult beside = r.chassis.moveBoomerang(0.0f, 6.0f, 90.0f, 3000);
+        describe("beside", beside);
+        CHECK(beside.exit == MotionExit::Settled);
+        CHECK_GT(beside.durationMs, 500.0f);  // not the first tick
+        pros::delay(300);
+        CHECK_LT(r.trueDistanceTo(0.0f, 6.0f), 1.3f);
+        CHECK_LT(r.trueHeadingErrorDeg(90.0f), 3.5f);
+    }
     TestRobot r(o);
-    // 6" to the robot's left, same heading (VEX 90 = +X)
-    const MotionResult beside = r.chassis.moveBoomerang(0.0f, 6.0f, 90.0f, 3000);
-    describe("beside", beside);
-    CHECK(!beside.reached());
-    CHECK_GT(beside.distanceError, 5.0f);
-    CHECK_GT(beside.durationMs, 100.0f);  // not the first tick
+    const MotionResult cut = r.chassis.moveBoomerang(0.0f, 6.0f, 90.0f, 300);
+    describe("cut off", cut);
+    CHECK(!cut.reached());
+    CHECK_GT(cut.distanceError, 5.0f);
 }
 
 TEST(Exit_BoomerangShortDiagonalReportsTrueError) {

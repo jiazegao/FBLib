@@ -19,6 +19,8 @@
 #include "FBLib/Movement_Control/Arc.hpp"
 #include "FBLib/Movement_Control/Boomerang.hpp"
 #include "FBLib/Movement_Control/RAMSETE.hpp"
+#include "FBLib/Movement_Control/PurePursuit.hpp"
+#include "FBLib/Movement_Control/Planned.hpp"
 #include "FBLib/Movement_Control/Velocity_Profiles.hpp"
 #include "FBLib/Tracking/MCL_Tracking.hpp"
 #include "FBLib/Tracking/Odom_Tracking.hpp"
@@ -43,7 +45,8 @@ public:
     float trackWidth;         // inches, distance between left and right wheels
     float wheelDiameter;      // inches
     float rpm;                // wheel RPM at full voltage (after external gearing)
-    float horizontalDrift;    // LemLib drift factor
+    float horizontalDrift;    // LemLib's drift factor: no effect. How fast a bend is taken
+                              // is ChassisConfig::maxLateralAccel's
 
     // Set motor voltages (-127 to 127)
     void setLeftVoltage(float voltage);
@@ -73,6 +76,12 @@ public:
 
     // Top linear speed at full voltage, inches/second (rpm/60 · π · diameter).
     float maxSpeedInPerSec() const;
+
+    // How fast each side's wheels go, inches/second forwards, from the drive
+    // motors' own speeds: their mean, each converted by its own gearing as in
+    // averageWheelDeg(). NaN when none of a side's motors answers.
+    float leftWheelSpeed() const;
+    float rightWheelSpeed() const;
 };
 
 // ============================================================================
@@ -100,7 +109,7 @@ struct DriveCurve {
 //   Stopped  within nearFactor x its tolerance, stopped and no longer getting
 //            closer for nearMs (it came to rest short; its error says how far).
 // Chained motions (minSpeed > 0 or earlyExitRange > 0) skip these and end as
-// soon as they reach or pass the target. Timeouts, the stall exit
+// soon as they reach or pass the target, or come that near it. Timeouts, the stall exit
 // (ChassisConfig::stallTimeoutMs) and cancelMotion() end any motion.
 // ============================================================================
 
@@ -184,6 +193,27 @@ struct ChassisConfig {
     // (robot pinned, or stuck far from its target). Without it a motion with
     // no timeout can block the autonomous routine forever. 0 disables it.
     float stallTimeoutMs{1000.0f};
+
+    // How hard the robot may go round a bend, in/s² sideways (speed² x
+    // curvature): what its wheels hold it with. The motions that curve slow
+    // down for a bend by it, unless one is given a maxLateralAccel of its own.
+    // It depends on the wheels. Sliding outwards starts somewhere from 10 to
+    // 30 on omni wheels alone, and from about 70 with a pair of traction
+    // wheels in the middle. 0 = no limit: a robot that slides then ends beside
+    // its target, and odometry without a sideways tracking wheel doesn't know.
+    // The planned motions, which can't plan without one, take 20 for 0.
+    float maxLateralAccel{0.0f};
+
+    // How the drive answers voltage, for the planned motions (movePlanned...)
+    DriveModel driveModel{};
+
+    // How fast a motion's forward command may grow, in motor units a second
+    // (600 reaches full power in a fifth of a second; LemLib's slew, which is
+    // per 10 ms, times 100): for a robot whose wheels spin or that tips back
+    // as it sets off. It may fall as fast as the motion says. 0 = no limit.
+    // For moveDistance, moveToPoint, moveArc and moveBoomerang, each with a
+    // slew of its own; the paths and the planned motions have a maxAccel.
+    float slew{0.0f};
 };
 
 // ============================================================================
@@ -275,7 +305,8 @@ public:
     MotionResult turnToPoint(float x, float y, float timeout = 0, const TurnToPointParams& params = {}, bool async = false);
 
     /// Drive an arc to a target point with a given radius
-    /// (positive = counter-clockwise, negative = clockwise)
+    /// (positive = counter-clockwise, negative = clockwise), to end facing
+    /// the way the arc does there
     MotionResult moveArc(float x, float y, float radius, float timeout = 0, const ArcParams& params = {}, bool async = false);
 
     /// Boomerang: curved approach to a pose
@@ -299,6 +330,36 @@ public:
     /// @param thetaDeg  target heading in VEX degrees (0–360, clockwise positive)
     MotionResult swingToHeading(float thetaDeg, SwingSide side, float timeout = 0, const SwingParams& params = {}, bool async = false);
 
+    /// Swing turn using one side of the drive, until the robot faces a field
+    /// coordinate (from where the swing takes it; offset 180 = its back to it)
+    MotionResult swingToPoint(float x, float y, SwingSide side, float timeout = 0, const TurnToPointParams& params = {}, bool async = false);
+
+    /// Drive through `points` (their x and y) along a smooth path with pure
+    /// pursuit: the robot steers at a point of the path a little ahead of it.
+    /// Simple, with one number to tune (lookahead), and it cuts corners.
+    MotionResult movePurePursuit(const std::vector<Pose>& points, float timeout = 0, const PurePursuitParams& params = {},
+                                 const PathParams& path = {}, bool async = false);
+
+    // Planned motions (Planned.hpp): the whole motion is planned as it starts,
+    // where the robot is to be and how fast at each moment, within what its
+    // motors and its wheels' grip allow, and a regulator holds the robot to
+    // the plan. They take speeds in inches/second, and ChassisConfig's
+    // driveModel and maxLateralAccel say what the robot can do.
+
+    /// Along a smooth path through `points` (their x and y)
+    MotionResult movePlanned(const std::vector<Pose>& points, float timeout = 0, const PlanParams& params = {},
+                             const PathParams& path = {}, bool async = false);
+
+    /// An arc of `radius` inches from where the robot is, turning it
+    /// `degrees` (clockwise positive)
+    MotionResult movePlannedArc(float radius, float degrees, float timeout = 0, const PlanParams& params = {}, bool async = false);
+
+    /// Straight ahead (negative = back), along the heading it starts with
+    MotionResult movePlannedDistance(float target, float timeout = 0, const PlanParams& params = {}, bool async = false);
+
+    /// Come to rest on a point close by: put right what a motion before left
+    MotionResult settleAt(float x, float y, float timeout = 0, const SettleParams& params = {}, bool async = false);
+
     /// Run any Motion (e.g. your own subclass) with the same queueing,
     /// exits, timeout, stall and cancellation handling as the built-in movements.
     MotionResult runMotion(std::unique_ptr<Motion> motion, float timeout = 0, bool async = false);
@@ -318,9 +379,14 @@ public:
     /// Block until isSettled()
     void waitUntilSettled();
 
-    /// Wait until the robot has traveled at least `dist` inches
-    /// (returns early if the motion ends first)
+    /// Wait until the robot has driven at least `dist` inches from here,
+    /// measured along its way, bends included (returns early if the motion
+    /// ends first)
     void waitUntilDist(float dist);
+
+    /// Wait until the robot has turned at least `degrees` from here, either
+    /// way (returns early if the motion ends first)
+    void waitUntilTurned(float degrees);
 
     /// How the most recently finished motion went (exit == Pending if none
     /// has finished yet). Inside a previewing task: its simulated motions.
@@ -398,6 +464,9 @@ public:
     /// Likewise for the exit conditions.
     void setExitConditions(const ExitConditions& exits);
     ExitConditions exitConditions() const;
+    /// Likewise for how hard the robot may go round a bend (ChassisConfig).
+    void setMaxLateralAccel(float inchesPerSec2);
+    float maxLateralAccel() const;
     void setThrottleCurve(const DriveCurve& curve);
     void setSteerCurve(const DriveCurve& curve);
 
@@ -460,6 +529,10 @@ private:
     MotionResult executeMotion(MotionRequest& req);
     /// A real motion is waiting to run next (and hasn't been cancelled)
     bool nextMotionQueued();
+    /// Keep a side of the drive still, held whatever its brake mode, until
+    /// releaseSides() gives its motors their own modes back
+    void holdSide(bool left);
+    void releaseSides();
     void ensureMotionTask();
 
     /// The last RESULT_LOG_SIZE results, by id (one log for the real robot,
@@ -492,6 +565,10 @@ private:
     Pose simulatedPose() const;
     /// Integrate drive commands into the simulated pose (ideal tank drive).
     void stepSimulation(float left, float right, float dt);
+    /// How far the robot has driven and turned so far (inches; radians,
+    /// counter-clockwise positive), the simulated one while previewing
+    float travelled() const;
+    float turned() const;
 
     // ========================================================================
     // Members
@@ -513,6 +590,14 @@ private:
     PIDGains mLateralGains;
     PIDGains mAngularGains;
     ExitConditions mExits;
+    float mMaxLateralAccel{0.0f};
+    SlideEstimate mSlides;             // (these two are the motion task's alone)
+    float mAhead{0.0f};                // MotionContext::ahead, kept from motion to motion
+
+    // The brake modes of the motors of a side that is held (holdSide())
+    pros::Mutex mHoldMutex;
+    std::vector<pros::MotorBrake> mHeldLeft;
+    std::vector<pros::MotorBrake> mHeldRight;
 
     // Results of finished motions
     mutable pros::Mutex mResultsMutex;
@@ -552,9 +637,13 @@ private:
 
     // Dry-run mode
     std::atomic<pros::task_t> mDryRunTask{nullptr};  // task previewing, or nullptr
-    mutable pros::Mutex mDryRunMutex;                // guards the two below
+    mutable pros::Mutex mDryRunMutex;                // guards the rest
     std::vector<Pose> mDryRunPath;
     Pose mDryRunPose;  // synthetic pose for dry-run simulation
+    float mDryRunLeft{0.0f};       // its wheels' speeds, inches/second
+    float mDryRunRight{0.0f};
+    float mDryRunTravelled{0.0f};  // inches driven, and radians turned
+    float mDryRunTurned{0.0f};
 };
 
 }  // namespace FBLIB
