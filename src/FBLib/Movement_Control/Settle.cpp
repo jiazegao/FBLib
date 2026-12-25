@@ -129,7 +129,7 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         const float aimError = angleDiffRad(facing, bearing);
         angular = turn(aimError, AIM_TOLERANCE);
         const float rolling = 0.5f * (ctx.leftSpeed + ctx.rightSpeed);
-        lateral = std::isfinite(rolling) ? -HOLD * rolling : 0.0f;
+        lateral = std::isfinite(rolling) && !ctx.preview ? -HOLD * rolling : 0.0f;
         const float back = angleDiffRad(wrapRad(bearing + (mBackwards ? PI : 0.0f)), mEnd.theta);
         remaining = way + (std::fabs(aimError) + std::fabs(back)) * halfTrack;
         if (std::fabs(aimError) < AIM_TOLERANCE && ctx.atRest) {

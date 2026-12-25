@@ -394,6 +394,23 @@ TEST(Pursuit_GetsBackOntoItsPath) {
     }
 }
 
+// To a point behind it the path sets off the way the robot faces and doubles
+// back, tighter than it can follow: it swings wide, further from the end for a
+// second or more, and is on its way all the same
+TEST(Pursuit_ReachesAPointBehindIt) {
+    for (float limit : {0.0f, 13.0f}) {
+        for (float degrees : {120.0f, 150.0f, 170.0f, 180.0f, -160.0f}) {
+            for (float inches : {8.0f, 24.0f, 40.0f}) {
+                TestRobot r(facingX(limit));
+                const float x = inches * std::cos(degToRad(degrees)), y = inches * std::sin(degToRad(degrees));
+                const MotionResult result = r.chassis.movePurePursuit({{x, y}});
+                CHECK(result.exit == MotionExit::Settled);
+                CHECK_LT(r.trueDistanceTo(x, y), 1.3f);
+            }
+        }
+    }
+}
+
 // Pushed a long way off for most of a second, it needs more than the second
 // that ends a motion Stalled to be nearer its end than it had been. What it is
 // told to drive back is new work, so it is given the time; a robot that is

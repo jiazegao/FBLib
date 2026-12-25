@@ -17,6 +17,7 @@ namespace FBLIB {
 namespace {
 constexpr float BOOMERANG_MAX_LEAD = 24.0f;      // inches, cap on the carrot offset
 constexpr float BOOMERANG_BLEND_RANGE = 12.0f;   // inches, start blending to the final heading
+constexpr float OPPOSITE = 150.0f * DEG_TO_RAD;
 }  // namespace
 
 BoomerangMotion::BoomerangMotion(float x, float y, float thetaRad, const BoomerangParams& params)
@@ -97,18 +98,19 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
         float carrotError = angleDiffRad(travelHeading, carrotBearing);
         float weight = clamp((dist - MOTION_CLOSE_RANGE) / (BOOMERANG_BLEND_RANGE - MOTION_CLOSE_RANGE),
                              0.0f, 1.0f);
-        if (std::fabs(carrotError) > HALF_PI) {
-            weight = 1.0f;
-            if (dist < BOOMERANG_BLEND_RANGE) {  // past the carrot (see the header)
-                mPast = mParams.minSpeed > 0.0f;
-                if (!mPast) {
-                    mClose = true;
-                    mSettle.start({mTargetX, mTargetY, mTargetTheta},
-                                  {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance});
-                    return mSettle.update(pose, dt, ctx);
-                }
+        // (Opposite ways, there's nothing between the two to steer at)
+        const bool behind = std::fabs(carrotError) > HALF_PI;
+        const bool opposite = std::fabs(angleDiffRad(carrotError, finalError)) > OPPOSITE;
+        if (dist < BOOMERANG_BLEND_RANGE && (behind || opposite)) {  // no curve left (see the header)
+            mPast = mParams.minSpeed > 0.0f;
+            if (!mPast) {
+                mClose = true;
+                mSettle.start({mTargetX, mTargetY, mTargetTheta},
+                              {mParams.maxSpeed, mParams.targetTolerance, mParams.headingTolerance});
+                return mSettle.update(pose, dt, ctx);
             }
         }
+        if (behind) weight = 1.0f;
         angularError = wrapRad(carrotError + (1.0f - weight) * angleDiffRad(carrotError, finalError));
 
         // To face the carrot, and from there to the final heading

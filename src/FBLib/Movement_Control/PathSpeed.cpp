@@ -62,6 +62,11 @@ void PathSpeed::start(const std::vector<Pose>& path, const Pose& pose, const Opt
     const float going = 0.5f * (ctx.leftSpeed + ctx.rightSpeed);
     mRisen = std::isfinite(going) ? clamp(going, 0.0f, mCruise) : 0.0f;
     mPush = {};
+    mLeast = std::numeric_limits<float>::infinity();
+    mSince = 0.0f;
+    mWas = pose;
+    mLooked = 0.0f;
+    mMoves = false;
 }
 
 float PathSpeed::place(const std::vector<Pose>& path, const Pose& pose, float window) {
@@ -156,6 +161,23 @@ PathSpeed::Command PathSpeed::update(float dt, const MotionContext& ctx) {
         command.speed = std::min(command.speed, std::max(command.brake / toMotor, edgeSpeed));
     }
     return command;
+}
+
+bool PathSpeed::underway(float remaining, const Pose& pose, float dt) {
+    constexpr float EVERY_S = 0.5f, FAR = 2.0f, FOR_S = 3.0f;  // seconds, inches, seconds
+    mLooked += dt;
+    if (mLooked >= EVERY_S) {
+        mMoves = distanceToPoint(pose, mWas.x, mWas.y) > FAR;
+        mWas = pose;
+        mLooked = 0.0f;
+    }
+    if (remaining < mLeast - 0.05f) {
+        mLeast = remaining;
+        mSince = 0.0f;
+        return false;  // (it shrinks: the exit sees that itself)
+    }
+    mSince += dt;
+    return mMoves && mSince < FOR_S;
 }
 
 float PathSpeed::push(bool atRest, float dt) {

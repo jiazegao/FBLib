@@ -472,6 +472,68 @@ TEST(Planned_ARobotThatIsHeldStalls) {
     CHECK(wall.exit == MotionExit::Stalled);
 }
 
+// Met at an angle, a wall lets the robot swing to and fro against it. That
+// isn't being carried off, however often: it gives up.
+TEST(Planned_GivesUpOnATargetInAWall) {
+    for (float x : {0.0f, 5.0f, -12.0f}) {
+        for (float y : {65.0f, 66.0f, 67.0f, 70.0f}) {
+            RobotOptions options;  // (with no drive model)
+            options.drive.walls = true;
+            options.start = {0.0f, 20.0f, HALF_PI};
+            TestRobot r(options);
+            r.chassis.movePlanned({{x, y}}, 0, {}, {}, true);  // no timeout
+            for (int i = 0; i < 2500 && !r.chassis.isSettled(); i++) pros::delay(10);
+            const bool over = r.chassis.isSettled();
+            CHECK(over);
+            if (!over) r.chassis.cancelMotion();
+        }
+    }
+}
+
+// What can't be driven to ends at once, with nothing on the motors
+TEST(Planned_ATargetThatIsNoNumberEndsAtOnce) {
+    constexpr float N = std::numeric_limits<float>::quiet_NaN(), I = std::numeric_limits<float>::infinity();
+    TestRobot r(planned());
+    Chassis& c = r.chassis;
+    for (const MotionResult& result :
+         {c.movePlannedDistance(N), c.movePlannedDistance(I), c.movePlannedArc(N, 90.0f), c.movePlannedArc(18.0f, I),
+          c.movePlanned({{N, 20.0f}}), c.settleAt(N, 2.0f), c.movePlannedDistance(1e6f), c.movePlannedArc(1e6f, 90.0f),
+          c.moveToPoint(N, 20.0f), c.moveArc(20.0f, 20.0f, N), c.moveBoomerang(N, 20.0f, 0.0f)}) {
+        CHECK(result.exit == MotionExit::Stalled);
+        CHECK_LT(result.durationMs, 100.0f);
+    }
+    CHECK(c.moveThrough({{N, 20.0f}}).durationMs < 200.0f);  // (a path without that point: nowhere to go)
+    CHECK(c.movePurePursuit({{N, 20.0f}}).durationMs < 200.0f);
+    CHECK_LT(r.trueDistanceTo(0.0f, 0.0f), 0.1f);
+}
+
+// A limit of its own is the motion's, and a negative one none at all
+TEST(Planned_ANegativeLimitIsNone) {
+    auto takes = [](float own) {
+        TestRobot r(planned(13.0f));
+        const MotionResult result = r.chassis.movePlannedArc(18.0f, 90.0f, 0, {.maxLateralAccel = own});
+        CHECK(result.exit == MotionExit::Settled);
+        return result.durationMs;
+    };
+    const float robots = takes(0.0f), own = takes(40.0f), none = takes(-1.0f);
+    fbtest::note(fbtest::format("%.0f ms at the robot's 13, %.0f at 40, %.0f with none", robots, own, none));
+    CHECK_LT(own, robots - 200.0f);
+    CHECK_LT(none, own + 20.0f);
+}
+
+// A drive model in other units, or for another robot, doesn't send it off
+TEST(Planned_AWildDriveModelIsReinedIn) {
+    for (float wrong : {0.2f, 2.0f, 10.0f}) {
+        RobotOptions options = planned();
+        options.config.driveModel.kV *= wrong;
+        TestRobot r(options);
+        const MotionResult result = r.chassis.movePlanned({{24.0f, 6.0f}, {36.0f, 30.0f}}, 8000);
+        fbtest::note(fbtest::format("kV x%.1f: %s after %.0f ms", wrong, toString(result.exit), result.durationMs));
+        CHECK(result.exit == MotionExit::Settled);
+        CHECK_LT(r.trueDistanceTo(36.0f, 30.0f), 1.5f);
+    }
+}
+
 // The plan waits for a robot that falls behind it, and goes on with it: held for
 // 0.6 s, the robot doesn't cut across to where it should have been, and the wait
 // isn't taken for a stall

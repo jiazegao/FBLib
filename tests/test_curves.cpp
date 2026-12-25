@@ -456,6 +456,38 @@ TEST(Curve_APathWithNowhereToGoTurnsToItsEnd) {
     }
 }
 
+// A preview is drawn for what the robot will do. Its ideal drive has no
+// friction to hold against and no momentum: a pose or a path that ends in a
+// tight turn went round and round there
+TEST(Curve_APreviewDoesWhatTheRobotDoes) {
+    using Go = std::function<MotionResult(Chassis&, float x, float y, float heading)>;
+    const std::vector<std::pair<const char*, Go>> motions = {
+        {"moveBoomerang", [](Chassis& c, float x, float y, float h) { return c.moveBoomerang(x, y, h, 0); }},
+        {"moveThrough", [](Chassis& c, float x, float y, float h) { return c.moveThrough({{x, y}}, 0, {}, {.endHeading = h}); }},
+    };
+    for (const auto& [name, go] : motions) {
+        float most = 0.0f;
+        for (const Pose& at : {Pose{0.0f, 24.0f}, Pose{8.0f, 24.0f}, Pose{16.0f, 12.0f}, Pose{24.0f, 36.0f}}) {
+            for (float heading = 0.0f; heading < 360.0f; heading += 60.0f) {
+                TestRobot driven, previewed;
+                const MotionResult real = go(driven.chassis, at.x, at.y, heading);
+                previewed.chassis.setDryRun(true);
+                previewed.chassis.setPose({0.0f, 0.0f, HALF_PI});
+                const MotionResult dry = go(previewed.chassis, at.x, at.y, heading);
+                const std::vector<Pose> path = previewed.chassis.dryRunPath();
+                previewed.chassis.setDryRun(false);
+                float turned = 0.0f;
+                for (std::size_t i = 1; i < path.size(); i++) turned += std::fabs(angleDiffRad(path[i - 1].theta, path[i].theta));
+                most = std::max(most, radToDeg(turned));
+                CHECK(real.exit == MotionExit::Settled);
+                CHECK(dry.exit == MotionExit::Settled);
+            }
+        }
+        fbtest::note(fbtest::format("%s: a preview turns %.0f deg in all at most", name, most));
+        CHECK_LT(most, 540.0f);
+    }
+}
+
 // Points that nearly coincide are one: a curve between two of them would be a
 // loop the size of the gap
 TEST(PathThrough_PointsThatNearlyCoincideAreOne) {

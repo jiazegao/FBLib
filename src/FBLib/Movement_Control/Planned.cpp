@@ -13,6 +13,8 @@ constexpr double UNIT_VOLTS = 0.094488;         // volts of a motor unit: 127 is
 constexpr double MOST_VOLTS = 11.5;             // what a side is told at most
 constexpr double SMOOTHING_S = 0.030;           // of the speeds measured from the poses
 
+constexpr double UNLIMITED = 1e6;               // in/s² sideways: no limit
+
 // Waiting for the robot
 constexpr double LEAD = 2.0, LEAD_FADE = 4.0;   // inches: it slows once the robot is so far behind, and
                                                 // waits that much further on
@@ -22,6 +24,7 @@ constexpr double HELD_S = 0.150;                  // though it's told more than 
 // What counts as progress
 constexpr double CARRIED = 2.0, CLOSER = 0.05;  // inches further from its target than it was, and nearer
 constexpr double PATIENCE_S = 0.75;             // how long it goes on without coming nearer
+constexpr int CARRIES = 8;                      // how often what counts as progress starts over for it
 
 // Holding it to the plan
 constexpr double SPEED_AHEAD_S = 0.010;         // the plan's speed is taken a tick ahead: it's when the
@@ -131,12 +134,14 @@ PlanLimits PlannedMotion::limits(const MotionContext& ctx) const {
     limits.wheelSpeed = first(drive.maxVelocity, 0.0f, 0.8 * top);
     limits.speed = first(mParams.maxVelocity, 0.0f, limits.wheelSpeed);
     limits.maxAccel = first(mParams.maxAccel, drive.maxAccel, 120.0);
-    limits.maxLateralAccel = first(bendLimit(mParams.maxLateralAccel, ctx), 0.0f, 20.0);
+    limits.maxLateralAccel =
+        mParams.maxLateralAccel < 0.0f ? UNLIMITED : first(bendLimit(mParams.maxLateralAccel, ctx), 0.0f, 20.0);
     limits.maxJerk = mParams.maxJerk;
     limits.trackWidth = ctx.trackWidth;
     limits.maxVolts = mParams.maxVolts;
     limits.kS = drive.kS;
-    limits.kV = first(drive.kV, 0.0f, 12.0 / top);
+    // (Near 12 V at its top speed, a drive's. One given in other units had the robot run away.)
+    limits.kV = std::clamp(first(drive.kV, 0.0f, 12.0 / top), 0.5 * 12.0 / top, 1.5 * 12.0 / top);
     limits.kA = drive.kA;
     limits.kT = drive.kT;
     limits.endSpeed = std::max(mParams.endVelocity, 0.0f);
@@ -147,6 +152,13 @@ void PlannedMotion::start(const Pose& pose, const MotionContext& ctx) {
     mLast = pose;
     mSlides = ctx.slides != nullptr ? *ctx.slides : SlideEstimate{0.0f, 0.0f};
     mLimits = limits(ctx);
+
+    // A target that isn't a number is no way to go, and a plan to it had no end
+    bool known = std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.theta) &&
+                 std::isfinite(mRadius) && std::isfinite(mDegrees) && std::isfinite(mDistance) &&
+                 !std::isinf(mPath.endHeading);
+    for (const Pose& point : mPoints) known = known && std::isfinite(point.x) && std::isfinite(point.y);
+    if (!known) return;  // (with no plan it ends at once: update())
 
     // A line's sign is the way it goes, as moveDistance()'s is
     const bool forwards = mKind == Kind::Straight ? mParams.forwards == (mDistance >= 0.0f) : mParams.forwards;
@@ -284,9 +296,17 @@ MotionOutput PlannedMotion::update(const Pose& pose, float dt, const MotionConte
 
 /// What the stall and "Stopped" exits should know besides the wheel travel left
 void PlannedMotion::countProgress(const Command& command, double dt, MotionOutput& out) {
-    // Carried off, as by another robot, it can't come any nearer: what counts starts over. (A
-    // robot that's held isn't carried anywhere, and stalls.)
-    if (out.remaining > mLeast + CARRIED) out.restartProgress = true;
+    // Carried off, as by another robot, it can't come any nearer: what counts starts over. By
+    // where it is, not by how it turns, and a few times only: at a wall short of its target a
+    // robot can swing to and fro for good. (One that's held isn't carried anywhere, and stalls.)
+    const double away = mArrived ? out.distanceError : out.remaining;  // (no turning in either)
+    if (out.restartProgress) mNearest = away;
+    if (away > mNearest + CARRIED && mCarried < CARRIES) {
+        mCarried++;
+        mNearest = away;
+        out.restartProgress = true;
+    }
+    mNearest = std::min(mNearest, away);
     if (out.restartProgress || out.remaining < mLeast - CLOSER) {
         mLeast = out.remaining;
         mStuck = 0.0;

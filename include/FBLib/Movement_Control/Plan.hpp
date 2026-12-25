@@ -95,8 +95,10 @@ inline double scrubShare(double omega) {
 // How the robot's speed and turning answer its error from the plan, worked out
 // for each moment of it: a finite-horizon discrete LQR on the unicycle's error
 // in the robot's frame. A plan's speed decides how much a turn does against an
-// error to the side, and so does how much of the plan is left. No solver, and
-// nothing is allocated while the motion runs.
+// error to the side, and so does how much of the plan is left. No solver: one
+// pass over the plan as it starts, and another where the robot turns out to
+// slide otherwise than it was thought to (some milliseconds on a Brain for a
+// long path, by estimate).
 // ============================================================================
 
 /// Metres and radians, as the costs are weighed in them

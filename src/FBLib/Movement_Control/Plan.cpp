@@ -14,6 +14,7 @@ constexpr double MOST_STATES = 6000;  // a minute's: a longer plan has them furt
 constexpr double SAME_TIME = 1e-9;    // seconds: a state this near the end is the end
 constexpr double STEP = 0.25;         // inches between the places a line or an arc is timed at
 constexpr double EASE = 1.0;          // inches either way that a path's bend is averaged over
+constexpr double LONGEST = 2000.0;    // inches: no way to go is longer, and a Brain has no room for its plan
 constexpr double M_PER_IN = 0.0254;
 
 /// A path's bend, averaged over EASE either way. Where two of its pieces join,
@@ -134,6 +135,7 @@ MotionPlan timed(const std::vector<PathPoint>& path, bool forwards, const PlanLi
     }
 
     const double end = t[n - 1], side = forwards ? 1.0 : -1.0;
+    if (!std::isfinite(end)) return {};
     const double period = std::max(PERIOD, end / MOST_STATES);
     MotionPlan plan;
     plan.reserve(static_cast<std::size_t>(end / period) + 2);
@@ -216,6 +218,7 @@ MotionPlan planThrough(double x, double y, double heading, const std::vector<Pos
         if (points.empty()) return standing(x, y, heading);
         return standing(points.back().x, points.back().y, std::isnan(endHeading) ? heading : endHeading);
     }
+    if (path.back().s > LONGEST) return {};
     ease(path);
     return timed(path, forwards, limits);
 }
@@ -224,6 +227,7 @@ MotionPlan planArc(double x, double y, double heading, double radius, double tur
                    const PlanLimits& limits) {
     const double length = std::fabs(radius * turn);
     if (length < 1e-6) return standing(x, y, heading + turn);
+    if (!(length <= LONGEST)) return {};
     return timed(bentLine(x, y, heading + (forwards ? 0.0 : M_PI), length, turn / length), forwards, limits);
 }
 
@@ -231,6 +235,7 @@ MotionPlan planStraight(double x, double y, double heading, double distance, boo
                         const PlanLimits& limits) {
     const double length = std::fabs(distance), jerk = limits.maxJerk;
     if (length < 1e-6) return standing(x, y, heading);
+    if (!(length <= LONGEST)) return {};
     auto line = [&](double inches, double accel) {
         PlanLimits within = limits;
         within.maxAccel = accel;

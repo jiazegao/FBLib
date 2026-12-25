@@ -712,6 +712,12 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
             ctx.ahead = mAhead = turnsAbout.ahead();
         }
         MotionOutput out = req.motion->update(pose, dt, ctx);
+        if (!std::isfinite(out.left) || !std::isfinite(out.right)) {
+            // A target (or a gain) that isn't a number: nothing to drive with, and no end to it
+            out.left = out.right = 0.0f;
+            out.done = true;
+            out.exit = MotionExit::Stalled;
+        }
         if (out.restartProgress) {
             // A new phase: progress counts from here, not against the old phase's best
             bestRemaining = std::numeric_limits<float>::infinity();

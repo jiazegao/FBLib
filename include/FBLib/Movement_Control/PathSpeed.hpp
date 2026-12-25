@@ -91,6 +91,13 @@ public:
     /// One control tick, once place() has run
     Command update(float dt, const MotionContext& ctx);
 
+    /// Whether the robot is getting on though `remaining`, what the motion has
+    /// left, doesn't shrink: it swings wide where its path sets off away from
+    /// where it leads, or is on its way back from a shove. While it gets
+    /// somewhere (2 inches in half a second), for three seconds at most, the
+    /// stall exit's clock starts over. Once a tick.
+    bool underway(float remaining, const Pose& pose, float dt);
+
     /// What to add to the forward command, while the robot sits still short
     /// of the end (motor units, see above). Once a tick.
     float push(bool atRest, float dt);
@@ -118,6 +125,11 @@ private:
     float mProgress{0.0f};
     int mClosest{0};
     Push mPush;
+    float mLeast{0.0f};             // the least there was left, inches
+    float mSince{0.0f};             // seconds since then
+    Pose mWas;                      // where the robot was when that was last looked at,
+    float mLooked{0.0f};            // so many seconds ago,
+    bool mMoves{false};             // and whether it had got anywhere by then
 };
 
 }  // namespace FBLIB

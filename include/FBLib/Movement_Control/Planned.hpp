@@ -24,7 +24,8 @@ struct PlanParams {
                                     // lets its wheels, and more than that does nothing
     float maxAccel{0.0f};           // in/s², speeding up and slowing down (0 = the drive model's)
     float maxLateralAccel{0.0f};    // in/s² sideways in a bend: lower it if the robot runs wide.
-                                    // 0 = the robot's (ChassisConfig), or 20 if it has none
+                                    // 0 = the robot's (ChassisConfig), or 20 if it has none;
+                                    // negative = no limit
     float startVelocity{std::numeric_limits<float>::quiet_NaN()};  // in/s as it starts. NaN = as
                                     // fast as the robot goes then
     float endVelocity{0.0f};        // in/s as it ends: > 0 hands over to the next motion at that
@@ -188,6 +189,8 @@ private:
     double mHeld{-1.0};            // seconds it has hardly moved though told to (-1: it moves)
     double mTold{0.0};             // the speed it was told last (in/s)
     double mLeast{std::numeric_limits<double>::infinity()};  // the least wheel travel it had left
+    double mNearest{std::numeric_limits<double>::infinity()};  // and the least of the way, without its turning
+    int mCarried{0};               // how often it was carried off from there
     double mStuck{0.0};            // seconds since then
     std::array<std::array<double, 2>, 2> mToldSides{};  // each side's, one and two ticks ago
 
