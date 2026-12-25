@@ -62,10 +62,11 @@ struct RAMSETEParams {
 // ============================================================================
 //
 // Path poses need meaningful theta (standard-math radians, the direction of
-// travel: driven backwards, the robot faces the other way). The reference is the path point `lookaheadDist` inches of arc
-// length ahead of the robot's progress, which only ever moves forward; the
-// speed comes from a profile along the path (maxSpeed, maxAccel), slowed for
-// the bends and for the end (PathSpeed, PathSpeed.hpp).
+// travel: driven backwards, the robot faces the other way). The reference is
+// the path point `lookaheadDist` inches of arc length ahead of the robot's
+// progress, which only ever moves forward; the speed comes from a profile
+// along the path (maxSpeed, maxAccel), slowed for the bends and for the end
+// (PathSpeed.hpp).
 //
 // The approach: over the last approachDist inches the robot steers with the
 // angular PID at the point of the path a little ahead of it (twice

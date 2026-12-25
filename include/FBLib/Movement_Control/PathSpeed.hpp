@@ -57,6 +57,8 @@ public:
         float maxLateralAccel{0.0f};  // in/s² sideways: 0 = the robot's (ChassisConfig), or half of
                                       // maxAccel if it has none; negative = no limit
         float push{100.0f};           // motor units per second (see above); 0 = never
+        float lag{0.0f};              // seconds the drive is late: it slows for a bend that much
+                                      // earlier than the profile says
     };
 
     /// How fast to drive now

@@ -137,7 +137,11 @@ PathSpeed::Command PathSpeed::update(float dt, const MotionContext& ctx) {
         const float accel = mOptions.maxAccel;
         const float rise = std::max(std::sqrt(edgeSpeed * edgeSpeed + 2.0f * accel * mProgress), mRisen);
         const float fall = std::sqrt(edgeSpeed * edgeSpeed + 2.0f * accel * std::max(left(), 0.0f));
-        command.speed = std::min(std::min(mCruise, bendSpeedAt(mProgress)), std::min(rise, fall));
+        command.speed = std::min({mCruise, bendSpeedAt(mProgress), rise, fall});
+        const float going = 0.5f * (ctx.leftSpeed + ctx.rightSpeed);
+        if (mOptions.lag > 0.0f && going > 0.0f) {  // (false where the wheels' speeds aren't known)
+            command.speed = std::min(command.speed, bendSpeedAt(mProgress + going * mOptions.lag));
+        }
         mRisen = std::min(mCruise, std::max(mRisen, edgeSpeed) + accel * dt);  // (from the next tick on)
     }
 
