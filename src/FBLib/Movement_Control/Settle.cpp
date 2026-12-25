@@ -134,6 +134,7 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         remaining = way + (std::fabs(aimError) + std::fabs(turnBack)) * halfTrack;
         if (std::fabs(aimError) < AIM_TOLERANCE && ctx.atRest) {
             mPhase = Phase::Drive;
+            mRestartProgress = true;  // (it may have been shoved further off as it turned)
             mHeading = pose.theta;
             mTurnPush = {};
             ctx.lateralPID.reset();
@@ -144,8 +145,11 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         lateral = ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt);
         angular = ctx.angularPID.update(angleDiffRad(pose.theta, mHeading), dt);
         remaining = way + std::fabs(headingError) * halfTrack;
-        // Reached it, or drew level with it: what's left is along the heading
-        if (way <= tol || (mBackwards ? along >= 0.0f : along <= 0.0f)) turnBack(ctx);
+        // Reached it, or drew level with it: what's left is along the heading.
+        // Or at rest beside it, nearer along the heading than the push works
+        // (a localization fix moved the pose on the way): it aims again.
+        const bool level = mBackwards ? along >= 0.0f : along <= 0.0f;
+        if (way <= tol || level || (ctx.atRest && std::fabs(along) <= PUSH_INSIDE * tol)) turnBack(ctx);
     } else if (mPhase == Phase::Turn) {
         lateral = ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt);
         angular = turn(headingError, degToRad(mOptions.headingTolerance));
