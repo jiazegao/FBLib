@@ -425,6 +425,30 @@ TEST(Planned_AShoveIsPutRight) {
     }
 }
 
+// A timeout doesn't cut it off on its way to a target beside it, facing that
+// way: it goes only with the time to be back, and turns back while there is time
+TEST(Planned_ATimeoutFindsItFacingTheRightWay) {
+    float shortest = 1e9f;
+    for (float timeout = 1700.0f; timeout <= 3500.0f; timeout += 150.0f) {
+        TestRobot r(planned());
+        r.chassis.movePlannedDistance(36, timeout, {}, true);
+        bool moved = false;
+        while (!r.chassis.isSettled()) {
+            const Pose p = r.chassis.getPose();
+            if (!moved && p.x >= 33.0f) {
+                r.chassis.setPosition(p.x, p.y + 5.0f);
+                moved = true;
+            }
+            pros::delay(10);
+        }
+        const MotionResult result = r.chassis.lastResult();
+        describe(fbtest::format("%.0f ms for it", timeout), result);
+        CHECK_LT(result.headingError, 8.0f);
+        if (result.exit == MotionExit::Settled) shortest = std::min(shortest, timeout);
+    }
+    CHECK_LT(shortest, 3500.0f);  // (and with time enough, it gets there)
+}
+
 // Held for good, it stalls: against a wall on its way, and at its target
 TEST(Planned_ARobotThatIsHeldStalls) {
     RobotOptions options = planned();

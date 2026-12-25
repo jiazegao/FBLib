@@ -46,6 +46,7 @@ constexpr double FASTEST_TURN = 3.5;            // rad/s: quicker, grippy wheels
 constexpr double ON_COURSE = M_PI / 6.0;        // it drives once it faces its way within this
 constexpr double AIM_S = 1.5;                   // how long one try may take, and its way at FASTEST
 constexpr int TRIES = 4;
+constexpr double LATE_S = 0.3;                  // a turn back is over this long before the timeout
 constexpr double ON_THE_SPOT = 1.5, AT_REST = 3.0;  // rad/s, in/s: such a turn waits for such a robot
 constexpr double REST_S = 0.4, RESTS_S = 2.0;       // at most so long, and in all
 
@@ -413,19 +414,27 @@ PlannedMotion::Command PlannedMotion::comeToRest(const Pose& pose, double dt, co
         const double first = std::remainder(bearing0 + (back ? M_PI : 0.0), TURN);
         return std::fabs(first) + (mFaces ? std::fabs(std::remainder(turn - first, TURN)) : 0.0);
     };
+    // (With the motion's timeout near, facing the way it should counts for more: it sets off
+    // only with the time to be back, and turns back while there's time for that.)
+    const bool late = mFaces && std::fabs(turn) / FASTEST_TURN + LATE_S > ctx.timeLeft;
     if (mAiming) {
-        if (away < CLOSE * near || (away <= near && ctx.speed < STILL) || mElapsed >= mAimBy) {
-            mAiming = false;  // there, or it won't get there: it has yet to turn back
+        const bool there = away < CLOSE * near || (away <= near && ctx.speed < STILL);
+        if (there || late || mElapsed >= mAimBy) {  // (or it won't get there: it has yet to turn back)
+            mAiming = false;
             out.restartProgress = true;
         }
     } else if (beside > tolerance && mTries < TRIES && (mTries == 0 || std::fabs(turn) < ON_COURSE)) {
         // (Until it has all but turned back, where that leaves it hangs on how well it knows
         // the point it turns about)
-        mAiming = true;
-        mTries++;
-        mReverse = turning(true) < turning(false);
-        mAimBy = mElapsed + AIM_S + away / FASTEST;
-        out.restartProgress = true;
+        const bool back = turning(true) < turning(false);
+        const double takes = turning(back) / FASTEST_TURN + away / FASTEST;
+        if (!mFaces || 1.2 * takes + LATE_S < ctx.timeLeft) {
+            mAiming = true;
+            mTries++;
+            mReverse = back;
+            mAimBy = mElapsed + AIM_S + away / FASTEST;
+            out.restartProgress = true;
+        }
     }
 
     double toFace = turn;  // before it drives

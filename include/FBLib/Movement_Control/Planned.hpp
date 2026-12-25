@@ -69,18 +69,19 @@ struct SettleParams {
 // instead of beside it. They are vexsim's motions (vexsim/bridge/cpp/motions),
 // so a route driven with them goes as vexsim's autonomous maker draws it.
 //
-// What they need. Three things of the robot, in ChassisConfig:
+// What they need, in ChassisConfig, besides a track width measured well:
 //   driveModel        how the drive answers voltage (DriveModel, Motion.hpp).
 //                     vexsim works it out from the robot's config, and its
-//                     calibration fits it to a real robot's log. Without one (0
-//                     for each), a drive without friction or inertia is taken,
-//                     and 4 kV volts for each in/s the wheels are behind make up
-//                     for it: it works, later and less exactly.
+//                     calibration fits it to a real robot's log. 15% off either
+//                     way hardly shows. Without one (0 for each), a drive without
+//                     friction or inertia is taken, and the volts for the speed
+//                     the wheels lack make up for the rest: that works too, a
+//                     little less exactly, at 120 in/s² where the drive may have
+//                     200.
 //   maxLateralAccel   how hard the wheels hold it in a bend. The plan is as good
 //                     as this number: on omni wheels alone 10 to 30, with a pair
 //                     of traction wheels in the middle about 70. 0 is taken as 20.
-//   trackWidth        measured well: the drivetrain's, as every motion has it.
-// And the drive's own encoders, whose speeds are fed back to it.
+//                     Too high, the robot slides out of its bends.
 //
 // How it's held to its plan. Each tick has the plan's speed and turning, and
 // what the regulator adds for how far off it the robot is (LTV: gains worked
@@ -97,13 +98,13 @@ struct SettleParams {
 // run is the least exact. The regulator steers against it ahead of time. Only
 // a sideways tracking wheel, MCL or RCL sees a slide. Odometry without them
 // measures none, and the robot really ends beside where it believes it is, by
-// an inch or two after a path on six omni wheels: lower maxLateralAccel, or
-// turn on MCL.
+// about an inch after a path on six omni wheels: lower maxLateralAccel, or turn
+// on MCL.
 //
 // The end. With the plan over, the robot takes up what's left along its
 // heading and turns to the way the plan ends. If it's out of tolerance to the
 // side by then, it turns to its target, drives there and turns back, four times
-// at most. A robot with its grip or its weight at one end turns about a point
+// at most, and only with the time for it before the timeout. A robot with its grip or its weight at one end turns about a point
 // off its middle, and each turn moves its middle aside: that point is measured
 // and allowed for too. Before it turns on the spot the robot comes to rest,
 // since nothing stops one on four omni wheels that slides while it turns.
