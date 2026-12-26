@@ -12,10 +12,11 @@ constexpr double PI = 3.14159265358979323846;
 
 double sgn(int port) { return port < 0 ? -1.0 : 1.0; }
 
-/// Target wheel speed (in/s) for one side from its motors' commands, the
-/// side's average voltage, and how fast its speed follows (time constant, s).
-double targetSpeed(const std::vector<int>& ports, const DriveSpec& spec, double freeSpeed, double& voltsOut,
-                   double& tauOut) {
+/// Target wheel speed (in/s) for one side from its motors' commands and what
+/// its wheels' scrub does to them (`scrub`, volts), the side's average voltage,
+/// and how fast its speed follows (time constant, s).
+double targetSpeed(const std::vector<int>& ports, const DriveSpec& spec, double freeSpeed, double scrub,
+                   double& voltsOut, double& tauOut) {
     double volts = 0.0;
     double velocityRpm = 0.0;
     int voltageMotors = 0;
@@ -44,6 +45,7 @@ double targetSpeed(const std::vector<int>& ports, const DriveSpec& spec, double 
     }
     volts = ports.empty() ? 0.0 : volts / static_cast<double>(ports.size());
     voltsOut = volts;
+    if (voltageMotors > 0) volts += scrub;
     const double magnitude = std::fabs(volts) - spec.staticVolts;
     if (magnitude <= 0.0) return 0.0;
     return (volts > 0 ? 1.0 : -1.0) * magnitude / (12.0 - spec.staticVolts) * freeSpeed;
@@ -83,10 +85,12 @@ double DriveWorld::freeSpeed() const { return mSpec.wheelRpm / 60.0 * PI * mSpec
 void DriveWorld::step(double dt) {
     const double vFree = freeSpeed();
     double targetL, targetR, voltsL, voltsR, tauL, tauR;
+    // (against the way it turns, all of it but in the gentlest of turns)
+    const double scrub = mSpec.scrubVolts * std::tanh((mVR - mVL) / mSpec.trackWidth / 0.15);
     {
         std::lock_guard<std::mutex> g(fakepros::deviceMutex());
-        targetL = targetSpeed(mSpec.leftPorts, mSpec, vFree, voltsL, tauL);
-        targetR = targetSpeed(mSpec.rightPorts, mSpec, vFree, voltsR, tauR);
+        targetL = targetSpeed(mSpec.leftPorts, mSpec, vFree, scrub, voltsL, tauL);
+        targetR = targetSpeed(mSpec.rightPorts, mSpec, vFree, -scrub, voltsR, tauR);
     }
 
     std::lock_guard<std::mutex> lock(mMutex);

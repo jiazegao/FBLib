@@ -69,7 +69,8 @@ RobotOptions withTrackingWheels(RobotOptions options) {
 }
 
 TestRobot::TestRobot(const RobotOptions& o)
-    : world(o.drive, o.start),
+    : turnsBehind(o.turnsBehind),
+      world(o.drive, o.start),
       left(ports(o.drive.leftPorts), pros::MotorGears::invalid),
       right(ports(o.drive.rightPorts), pros::MotorGears::invalid),
       imu(static_cast<std::uint8_t>(o.drive.imuPort)),
@@ -81,7 +82,7 @@ TestRobot::TestRobot(const RobotOptions& o)
                                  : nullptr),
       horizWheel(o.trackingWheels ? std::make_unique<FBLIB::TrackingWheel>(
                                         *horizRotation, static_cast<float>(o.drive.horizDiameter),
-                                        static_cast<float>(o.drive.horizOffset))
+                                        static_cast<float>(o.drive.horizOffset) - o.turnsBehind)
                                   : nullptr),
       distanceSensors(makeDistanceSensors(o)),
       drivetrain(&left, &right, static_cast<float>(o.drive.trackWidth), static_cast<float>(o.drive.wheelDiameter),
@@ -89,13 +90,20 @@ TestRobot::TestRobot(const RobotOptions& o)
       sensors(buildSensors(o, vertWheel.get(), horizWheel.get(), &imu, &drivetrain)),
       chassis(drivetrain, sensors, withSensors(o, distanceSensors)) {
     chassis.calibrate();
-    chassis.setPose(o.start);
+    chassis.setPose(trueCentre());
 }
 
 TestRobot::~TestRobot() = default;
 
+FBLIB::Pose TestRobot::trueCentre() const {
+    FBLIB::Pose p = world.pose();
+    p.x += turnsBehind * std::cos(p.theta);
+    p.y += turnsBehind * std::sin(p.theta);
+    return p;
+}
+
 float TestRobot::trueDistanceTo(float x, float y) const {
-    const FBLIB::Pose p = world.pose();
+    const FBLIB::Pose p = trueCentre();
     return std::hypot(p.x - x, p.y - y);
 }
 

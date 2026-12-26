@@ -44,6 +44,8 @@ struct TurntoHeadingParams {
     float minSpeed{0.0f};          // > 0: never slow below this; ends on reaching or passing
                                    // the heading without stopping (chaining)
     float targetTolerance{2.0f};   // VEX degrees
+    float earlyExitRange{0.0f};    // VEX degrees: end as soon as within this range, without
+                                   // stopping (0 = off)
 };
 
 struct TurnToPointParams {
@@ -52,6 +54,8 @@ struct TurnToPointParams {
     float minSpeed{0.0f};
     float targetTolerance{2.0f};   // VEX degrees
     float offset{0.0f};            // clockwise offset in VEX degrees (180 = face away from the point)
+    float earlyExitRange{0.0f};    // VEX degrees: end as soon as within this range, without
+                                   // stopping (0 = off)
 };
 
 struct SwingParams {
@@ -59,6 +63,8 @@ struct SwingParams {
     float maxSpeed{127.0f};
     float minSpeed{0.0f};
     float targetTolerance{2.0f};   // VEX degrees
+    float earlyExitRange{0.0f};    // VEX degrees: end as soon as within this range, without
+                                   // stopping (0 = off)
 };
 
 // ============================================================================
@@ -119,7 +125,9 @@ private:
     TurnDirectionResolver mResolver;
 };
 
-/// Pivot around one stationary side of the drive to an absolute heading.
+/// Pivot around one stationary side of the drive to an absolute heading. That
+/// side is held still, whatever the drive's brake mode: one that may roll is
+/// dragged along, and the robot drives off in place of pivoting.
 class SwingMotion : public Motion {
 public:
     SwingMotion(float targetHeadingRad, SwingSide side, const SwingParams& params);
@@ -130,6 +138,22 @@ private:
     float mTarget;
     SwingSide mSide;
     SwingParams mParams;
+    TurnDirectionResolver mResolver;
+};
+
+/// Pivot around one stationary side of the drive until the robot faces a
+/// field coordinate (optionally with an offset), from where the swing takes it.
+class SwingToPointMotion : public Motion {
+public:
+    SwingToPointMotion(float x, float y, SwingSide side, const TurnToPointParams& params);
+    MotionOutput update(const Pose& pose, float dt, const MotionContext& ctx) override;
+    MotionGoal goal() const override;
+
+private:
+    float mTargetX;
+    float mTargetY;
+    SwingSide mSide;
+    TurnToPointParams mParams;
     TurnDirectionResolver mResolver;
 };
 

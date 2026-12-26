@@ -16,6 +16,8 @@ struct MoveDistanceParams {
                                     // the target without stopping (chaining)
     float targetTolerance{1.0f};    // inches
     float earlyExitRange{0.0f};     // end as soon as within this range, without stopping (0 = off)
+    float slew{0.0f};               // motor units per second its command may grow by. 0 = the
+                                    // robot's (ChassisConfig), negative = no limit
 };
 
 struct MoveToPointParams {
@@ -27,6 +29,9 @@ struct MoveToPointParams {
     float earlyExitRange{0.0f};     // end as soon as within this range, without stopping (0 = off)
     float lead{0.0f};               // no effect: a point has no final heading to curve into.
                                     // Use moveBoomerang() for a curved approach.
+    float maxLateralAccel{0.0f};    // in/s² sideways while it curves to the point: it slows down
+                                    // for that. 0 = the robot's (ChassisConfig), negative = no limit
+    float slew{0.0f};               // motor units per second its command may grow by (likewise)
 };
 
 // ============================================================================
@@ -54,6 +59,7 @@ private:
     float mTargetX{0.0f};
     float mTargetY{0.0f};
     float mTravelSign{1.0f};  // +1 driving forwards, -1 backwards
+    Slew mSlew;
 };
 
 // ============================================================================
@@ -81,6 +87,8 @@ private:
     MoveToPointParams mParams;
     bool mLocked{false};         // aimed at the target inside MOTION_CLOSE_RANGE: heading held
     float mLockedHeading{0.0f};  // the heading held once locked (rad)
+    SpeedHold mHold;             // on its way round to the point at the bend limit
+    Slew mSlew;
 };
 
 }  // namespace FBLIB

@@ -112,6 +112,36 @@ float Drivetrain::averageWheelDeg() const {
     return (count > 0) ? static_cast<float>(sum / count) : 0.0f;
 }
 
+namespace {
+
+/// A side's wheel speed from its motors' (inches/second): their mean, those
+/// that don't answer left out
+float sideWheelSpeed(const pros::MotorGroup* side, float rpm, float wheelDiameter) {
+    if (side == nullptr) return std::numeric_limits<float>::quiet_NaN();
+    double sum = 0.0;
+    int count = 0;
+    // One motor at a time: this runs every tick, and the calls for all of them make a vector each
+    for (std::uint8_t i = 0; i < static_cast<std::uint8_t>(std::max<int>(side->size(), 0)); i++) {
+        const double speed = side->get_actual_velocity(i);
+        const float free = motorRpm(side->get_type(i), side->get_gearing(i));
+        if (free <= 0.0f || !std::isfinite(speed)) continue;  // (PROS_ERR_F is an infinity)
+        sum += speed * rpm / free;
+        count++;
+    }
+    if (count == 0) return std::numeric_limits<float>::quiet_NaN();
+    return static_cast<float>(sum / count / 60.0) * PI * wheelDiameter;
+}
+
+}  // namespace
+
+float Drivetrain::leftWheelSpeed() const {
+    return sideWheelSpeed(leftMotors, rpm, wheelDiameter);
+}
+
+float Drivetrain::rightWheelSpeed() const {
+    return sideWheelSpeed(rightMotors, rpm, wheelDiameter);
+}
+
 float Drivetrain::motorWatts() const {
     float watts = 0.0f;
     for (pros::MotorGroup* side : {leftMotors, rightMotors}) {
@@ -169,7 +199,8 @@ public:
 
     /// Speeds over the most recent span of at least windowMs; false until
     /// that much history exists.
-    bool speeds(float windowMs, float& linearInPerSec, float& angularDegPerSec) const {
+    /// The turning is signed: radians/second, counter-clockwise positive.
+    bool speeds(float windowMs, float& linearInPerSec, float& turnRadPerSec) const {
         const int newest = (mNext + SIZE - 1) % SIZE;
         for (int back = 1; back < mCount; back++) {
             const int i = (newest + SIZE - back) % SIZE;
@@ -177,7 +208,7 @@ public:
             if (spanMs >= windowMs) {
                 const float seconds = spanMs / 1000.0f;
                 linearInPerSec = distance(mPoses[i].x, mPoses[i].y, mPoses[newest].x, mPoses[newest].y) / seconds;
-                angularDegPerSec = std::fabs(radToDeg(angleDiffRad(mPoses[i].theta, mPoses[newest].theta))) / seconds;
+                turnRadPerSec = angleDiffRad(mPoses[i].theta, mPoses[newest].theta) / seconds;
                 return true;
             }
         }
@@ -221,6 +252,7 @@ Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
       mLateralGains(config.lateralGains),
       mAngularGains(config.angularGains),
       mExits(config.exits),
+      mMaxLateralAccel(config.maxLateralAccel),
       mThrottleCurve(config.throttleCurve),
       mSteerCurve(config.steerCurve)
 {
@@ -461,6 +493,32 @@ MotionResult Chassis::swingToHeading(float thetaDeg, SwingSide side, float timeo
     return enqueueMotion(std::make_unique<SwingMotion>(vexToStdRad(thetaDeg), side, params), timeout, async);
 }
 
+MotionResult Chassis::swingToPoint(float x, float y, SwingSide side, float timeout, const TurnToPointParams& params, bool async) {
+    return enqueueMotion(std::make_unique<SwingToPointMotion>(x, y, side, params), timeout, async);
+}
+
+MotionResult Chassis::movePurePursuit(const std::vector<Pose>& points, float timeout, const PurePursuitParams& params,
+                                      const PathParams& path, bool async) {
+    return enqueueMotion(std::make_unique<PurePursuitMotion>(points, path, params), timeout, async);
+}
+
+MotionResult Chassis::movePlanned(const std::vector<Pose>& points, float timeout, const PlanParams& params,
+                                  const PathParams& path, bool async) {
+    return enqueueMotion(PlannedMotion::through(points, path, params), timeout, async);
+}
+
+MotionResult Chassis::movePlannedArc(float radius, float degrees, float timeout, const PlanParams& params, bool async) {
+    return enqueueMotion(PlannedMotion::arc(radius, degrees, params), timeout, async);
+}
+
+MotionResult Chassis::movePlannedDistance(float target, float timeout, const PlanParams& params, bool async) {
+    return enqueueMotion(PlannedMotion::straight(target, params), timeout, async);
+}
+
+MotionResult Chassis::settleAt(float x, float y, float timeout, const SettleParams& params, bool async) {
+    return enqueueMotion(PlannedMotion::settle(x, y, params), timeout, async);
+}
+
 MotionResult Chassis::runMotion(std::unique_ptr<Motion> motion, float timeout, bool async) {
     return enqueueMotion(std::move(motion), timeout, async);
 }
@@ -570,11 +628,13 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
 
     // Start every motion with clean controllers and the latest settings.
     ExitConditions exits;
+    float maxLateralAccel;
     {
         std::lock_guard<pros::Mutex> lock(mGainsMutex);
         mLateralPID.setGains(mLateralGains);
         mAngularPID.setGains(mAngularGains);
         exits = mExits;
+        maxLateralAccel = mMaxLateralAccel;
     }
     mLateralPID.reset();
     mAngularPID.reset();
@@ -582,7 +642,29 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
 
     MotionContext ctx{mLateralPID, mAngularPID, mDrivetrain.trackWidth, mDrivetrain.maxSpeedInPerSec(),
                       exits.nearFactor};
-    req.motion->start(simulate ? simulatedPose() : mOdom.getPose(), ctx);
+    ctx.maxLateralAccel = maxLateralAccel;
+    ctx.slew = mConfig.slew;
+    ctx.drive = mConfig.driveModel;
+    ctx.preview = simulate;
+    ctx.slides = simulate ? nullptr : &mSlides;
+    auto measureWheels = [&] {
+        if (simulate) {
+            std::lock_guard<pros::Mutex> lock(mDryRunMutex);
+            ctx.leftSpeed = mDryRunLeft;
+            ctx.rightSpeed = mDryRunRight;
+        } else {
+            ctx.leftSpeed = mDrivetrain.leftWheelSpeed();
+            ctx.rightSpeed = mDrivetrain.rightWheelSpeed();
+        }
+    };
+    measureWheels();  // (a motion that takes over from a chained one starts at speed)
+    const Pose from = simulate ? simulatedPose() : mOdom.getPose();
+    TurningPoint turnsAbout;
+    if (!simulate) {
+        ctx.ahead = mAhead;
+        turnsAbout.start(from, mAhead);
+    }
+    req.motion->start(from, ctx);
     if (!simulate) simulator::motionStarted(req.seq, req.motion->goal());  // (nothing on the robot)
 
     MotionResult result;
@@ -615,30 +697,50 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         // Odometry freshness comes from the background odometry task.
         Pose pose = simulate ? simulatedPose() : mOdom.getPose();
         window.add(elapsedMs, pose);
-        float speed = 0.0f;
-        float turnSpeed = 0.0f;
-        const bool measured = window.speeds(windowMs, speed, turnSpeed);
+        ctx.speed = 0.0f;
+        ctx.turnRate = 0.0f;
+        const bool measured = window.speeds(windowMs, ctx.speed, ctx.turnRate);
+        const float speed = ctx.speed;
+        const float turnSpeed = std::fabs(radToDeg(ctx.turnRate));
         const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
         ctx.atRest = stopped;
+        if (req.timeout > 0) ctx.timeLeft = std::max(req.timeout - elapsedMs, 0.0f) / 1000.0f;
+        if (iteration > 0) measureWheels();
+        if (!simulate) {
+            turnsAbout.update(pose, dt);
+            ctx.ahead = mAhead = turnsAbout.ahead();
+        }
         MotionOutput out = req.motion->update(pose, dt, ctx);
+        if (!std::isfinite(out.left) || !std::isfinite(out.right)) {
+            // A target (or a gain) that isn't a number: nothing to drive with, and no end to it
+            out.left = out.right = 0.0f;
+            out.done = true;
+            out.exit = MotionExit::Stalled;
+        }
         if (out.restartProgress) {
             // A new phase: progress counts from here, not against the old phase's best
             bestRemaining = std::numeric_limits<float>::infinity();
             lastProgressMs = elapsedMs;
             nearSinceMs = -1.0f;
             nearBest = std::numeric_limits<float>::infinity();
+        } else if (out.underway) {  // (it only gets the time)
+            lastProgressMs = elapsedMs;
+            nearSinceMs = -1.0f;
         }
 
         if (simulate) {
             stepSimulation(out.brakeLeft ? 0.0f : out.left, out.brakeRight ? 0.0f : out.right, MOTION_PERIOD_S);
         } else {
+            if (std::isfinite(out.planX) && std::isfinite(out.planY)) {
+                simulator::reportPlan(elapsedMs / 1000.0f, out.planX, out.planY);  // (nothing on the robot)
+            }
             if (out.brakeLeft) {
-                mDrivetrain.brakeLeft();
+                holdSide(true);
             } else {
                 mDrivetrain.setLeftVoltage(out.left);
             }
             if (out.brakeRight) {
-                mDrivetrain.brakeRight();
+                holdSide(false);
             } else {
                 mDrivetrain.setRightVoltage(out.right);
             }
@@ -713,9 +815,17 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
         }
     }
 
-    if (!simulate) {
+    const bool handsOver = result.exit == MotionExit::Passed || result.exit == MotionExit::EarlyExit;
+    if (simulate) {
+        if (!handsOver) {  // at rest where it ended
+            std::lock_guard<pros::Mutex> lock(mDryRunMutex);
+            mDryRunLeft = 0.0f;
+            mDryRunRight = 0.0f;
+        }
+    } else {
         simulator::motionEnded(result);  // (nothing on the robot)
-        if (result.exit != MotionExit::Passed) {
+        releaseSides();
+        if (!handsOver) {
             // Hold where it ended, using the brake mode (0 V would ignore it)
             mDrivetrain.brake();
         } else if (!nextMotionQueued()) {
@@ -729,6 +839,33 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
     mLateralPID.reset();
     mAngularPID.reset();
     return result;
+}
+
+void Chassis::holdSide(bool left) {
+    const pros::MotorGroup* side = left ? mDrivetrain.leftMotors : mDrivetrain.rightMotors;
+    if (side == nullptr) return;
+    {
+        std::lock_guard<pros::Mutex> lock(mHoldMutex);
+        std::vector<pros::MotorBrake>& modes = left ? mHeldLeft : mHeldRight;
+        if (modes.empty()) {
+            modes = side->get_brake_mode_all();
+            side->set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+        }
+    }
+    side->brake();
+}
+
+void Chassis::releaseSides() {
+    std::lock_guard<pros::Mutex> lock(mHoldMutex);
+    for (const bool left : {true, false}) {
+        const pros::MotorGroup* side = left ? mDrivetrain.leftMotors : mDrivetrain.rightMotors;
+        std::vector<pros::MotorBrake>& modes = left ? mHeldLeft : mHeldRight;
+        for (std::size_t i = 0; side != nullptr && i < modes.size(); i++) {
+            // (a motor that didn't answer has none to go back to)
+            if (modes[i] != pros::MotorBrake::invalid) side->set_brake_mode(modes[i], static_cast<std::uint8_t>(i));
+        }
+        modes.clear();
+    }
 }
 
 bool Chassis::nextMotionQueued() {
@@ -915,12 +1052,35 @@ void Chassis::runFinishTask() {
     }
 }
 
+float Chassis::travelled() const {
+    if (!previewing()) return mOdom.travelled();
+    std::lock_guard<pros::Mutex> lock(mDryRunMutex);
+    return mDryRunTravelled;
+}
+
+float Chassis::turned() const {
+    if (!previewing()) return mOdom.turned();
+    std::lock_guard<pros::Mutex> lock(mDryRunMutex);
+    return mDryRunTurned;
+}
+
+// Both wait for the simulated robot while previewing, and stop waiting when
+// the motion ends: it may finish (or time out) short of what was asked. The
+// distance is the wheels' own, so neither a bend nor a correction by MCL or
+// RCL, which moves the pose and not the robot, upsets it.
+
 void Chassis::waitUntilDist(float dist) {
-    // getPose() follows the simulated pose while previewing. Stop waiting when
-    // the motion ends — it may finish (or time out) short of `dist`.
-    Pose start = getPose();
+    const float start = travelled();
     const bool simulate = previewing();
-    while (!isSettled() && distanceToPoint(getPose(), start.x, start.y) < dist) {
+    while (!isSettled() && travelled() - start < dist) {
+        pros::delay(simulate ? 1 : 10);
+    }
+}
+
+void Chassis::waitUntilTurned(float degrees) {
+    const float start = turned();
+    const bool simulate = previewing();
+    while (!isSettled() && std::fabs(radToDeg(turned() - start)) < degrees) {
         pros::delay(simulate ? 1 : 10);
     }
 }
@@ -975,6 +1135,16 @@ void Chassis::setExitConditions(const ExitConditions& exits) {
     mExits = exits;
 }
 
+void Chassis::setMaxLateralAccel(float inchesPerSec2) {
+    std::lock_guard<pros::Mutex> lock(mGainsMutex);
+    mMaxLateralAccel = inchesPerSec2;
+}
+
+float Chassis::maxLateralAccel() const {
+    std::lock_guard<pros::Mutex> lock(mGainsMutex);
+    return mMaxLateralAccel;
+}
+
 ExitConditions Chassis::exitConditions() const {
     std::lock_guard<pros::Mutex> lock(mGainsMutex);
     return mExits;
@@ -989,7 +1159,17 @@ void Chassis::setSteerCurve(const DriveCurve& curve) {
 }
 
 void Chassis::setBrakeMode(pros::motor_brake_mode_e mode) {
-    mDrivetrain.setBrakeMode(mode);
+    std::lock_guard<pros::Mutex> lock(mHoldMutex);
+    // A side held for a swing stays held, and has this mode once it's over
+    for (std::vector<pros::MotorBrake>* held : {&mHeldLeft, &mHeldRight}) {
+        for (pros::MotorBrake& kept : *held) kept = static_cast<pros::MotorBrake>(mode);
+    }
+    if (mHeldLeft.empty() && mHeldRight.empty()) {
+        mDrivetrain.setBrakeMode(mode);
+        return;
+    }
+    if (mHeldLeft.empty() && mDrivetrain.leftMotors != nullptr) mDrivetrain.leftMotors->set_brake_mode_all(mode);
+    if (mHeldRight.empty() && mDrivetrain.rightMotors != nullptr) mDrivetrain.rightMotors->set_brake_mode_all(mode);
 }
 
 void Chassis::setDistanceSensors(const std::array<pros::Distance*, MAX_DISTANCE_SENSORS>& sensors) {
@@ -1025,6 +1205,10 @@ void Chassis::stepSimulation(float left, float right, float dt) {
     mDryRunPose.x += v * std::cos(midHeading) * dt;
     mDryRunPose.y += v * std::sin(midHeading) * dt;
     mDryRunPose.theta = wrapRad(mDryRunPose.theta + omega * dt);
+    mDryRunLeft = vLeft;
+    mDryRunRight = vRight;
+    mDryRunTravelled += std::fabs(v) * dt;
+    mDryRunTurned += omega * dt;
     mDryRunPath.push_back(mDryRunPose);
 }
 
@@ -1036,6 +1220,8 @@ void Chassis::setDryRun(bool enabled) {
             // Start from the real pose; the previewed auton's own setPose()
             // (if any) re-baselines it.
             mDryRunPose = start;
+            mDryRunLeft = 0.0f;
+            mDryRunRight = 0.0f;
             mDryRunPath.clear();
             mDryRunPath.push_back(start);
         }

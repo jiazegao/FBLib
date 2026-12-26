@@ -183,6 +183,23 @@ double MotorGroup::get_actual_velocity(std::uint8_t index) const {
     return sgn(p) * s.actualRpm;
 }
 
+std::vector<double> MotorGroup::get_actual_velocity_all() const {
+    std::vector<double> out;
+    for (std::uint8_t i = 0; i < mPorts.size(); i++) out.push_back(get_actual_velocity(i));
+    return out;
+}
+
+MotorBrake MotorGroup::get_brake_mode(std::uint8_t index) const {
+    if (index >= mPorts.size()) return MotorBrake::invalid;
+    return static_cast<MotorBrake>(fakepros::motor(mPorts[index]).brakeMode);
+}
+
+std::vector<MotorBrake> MotorGroup::get_brake_mode_all() const {
+    std::vector<MotorBrake> out;
+    for (std::uint8_t i = 0; i < mPorts.size(); i++) out.push_back(get_brake_mode(i));
+    return out;
+}
+
 MotorGears MotorGroup::get_gearing(std::uint8_t index) const {
     if (index >= mPorts.size()) return MotorGears::invalid;
     Guard g(deviceMutex());

@@ -201,6 +201,9 @@ void OdomTracking::update() {
     mPose.y += chordScale * (dVert * sinMid + dHoriz * cosMid);
     mPose.theta = wrapRad(mPose.theta + dThetaRad);
 
+    mTravelled += std::hypot(dVert, dHoriz);
+    mTurned += dThetaRad;
+
     // — Store for next update —
     mPrevVertDist    = vertDist;
     mPrevHorizDist   = horizDist;
@@ -214,6 +217,16 @@ void OdomTracking::update() {
     mAccumDelta.dVert  += dVert;
     mAccumDelta.dHoriz += dHoriz;
     mAccumDelta.dTheta += dThetaRad;
+}
+
+float OdomTracking::travelled() const {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    return mTravelled;
+}
+
+float OdomTracking::turned() const {
+    std::lock_guard<pros::Mutex> lock(mMutex);
+    return mTurned;
 }
 
 OdomDelta OdomTracking::getLastDelta() const {

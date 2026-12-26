@@ -124,6 +124,13 @@ public:
     // than one task may be calling update().
     void update();
 
+    // How far the tracking center has driven since the program began (inches,
+    // along its way, back or forth) and how far it has turned (radians,
+    // counter-clockwise positive, whole turns counted). What moves the pose
+    // and not the robot, setPose() or a correction by MCL or RCL, isn't in them.
+    float travelled() const;
+    float turned() const;
+
     // Retrieve the decomposed delta from the last update() call: motion of the
     // tracking center in the robot frame (wheel offsets already removed).
     // WARNING: single-tick only. If update() runs more than once between two
@@ -189,6 +196,8 @@ private:
     // Most recent decomposed delta, stored for MCL per-axis noise.
     // Updated at the end of each update() call.
     OdomDelta mLastDelta;
+    float mTravelled{0.0f};  // travelled(), turned()
+    float mTurned{0.0f};
 
     // Accumulated delta since last consumeDelta() — survives multiple
     // update() ticks so consumers never miss motion.

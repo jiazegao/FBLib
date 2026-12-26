@@ -29,10 +29,11 @@ void checkHonestSettle(const TestRobot& r, const MotionResult& result, float dis
     CHECK_LT(result.exitSpeed, exits.stopSpeed);
     CHECK_LT(result.exitTurnSpeed, exits.stopTurnSpeed);
     // The true speeds a moment later. The exit measures odometry over a 30 ms
-    // window that lags the truth by 10-20 ms, so allow some slack: the bug
-    // this catches ended turns still spinning at over 100 deg/s.
+    // window that lags the truth by 10-20 ms, so allow some slack (one run in
+    // 400 is still at 21 deg/s): the bug this catches ended turns still
+    // spinning at over 100 deg/s.
     CHECK_LT(std::fabs(r.world.speed()), exits.stopSpeed + 2.0);
-    CHECK_LT(std::fabs(radToDeg(static_cast<float>(r.world.turnRate()))), exits.stopTurnSpeed + 7.0f);
+    CHECK_LT(std::fabs(radToDeg(static_cast<float>(r.world.turnRate()))), exits.stopTurnSpeed + 10.0f);
     if (!std::isnan(result.distanceError)) CHECK_LT(result.distanceError, distTol);
     if (!std::isnan(result.headingError)) CHECK_LT(result.headingError, headingTolDeg);
 }
@@ -79,7 +80,7 @@ TEST(Exit_NoSettledWhileMovingAnyMotion) {
     check("turn to point", r.chassis.turnToPoint(30.0f, 30.0f, 4000), 0.0f, 2.0f);
     check("boomerang", r.chassis.moveBoomerang(30.0f, 40.0f, 0.0f, 5000), 1.0f, 2.0f);
     check("swing", r.chassis.swingToHeading(270.0f, SwingSide::Left, 4000), 0.0f, 2.0f);
-    check("arc", r.chassis.moveArc(10.0f, 20.0f, 20.0f, 5000), 1.0f, 0.0f);
+    check("arc", r.chassis.moveArc(10.0f, 20.0f, 20.0f, 5000), 1.0f, 5.0f);  // (it ends facing the way the arc goes)
     check("backwards", r.chassis.moveToPoint(0.0f, 0.0f, 5000, {.forwards = false}), 1.0f, 0.0f);
     check("back up", r.chassis.moveDistance(-12.0f, 3000), 1.0f, 0.0f);
     check("boomerang 2", r.chassis.moveBoomerang(-20.0f, 20.0f, 270.0f, 5000), 1.0f, 2.0f);
@@ -214,18 +215,29 @@ TEST(Exit_TimeoutAndCancelAreReported) {
     CHECK_GE(cancelled.durationMs, 190.0f);
 }
 
-// Close in, boomerang only drives along the final heading. A target beside
-// the robot used to count as reached on the first tick (packet, P0-2).
-TEST(Exit_BoomerangBesideTargetIsNotReached) {
+// A target beside the robot, with the heading it has already, used to count
+// as reached on the first tick (packet, P0-2). It is reached by turning to it,
+// driving there and turning back; without the time for that, the miss is
+// reported as it is.
+TEST(Exit_BoomerangBesideTargetIsReachedOnlyByGoingThere) {
     RobotOptions o;
     o.start = {0.0f, 0.0f, 0.0f};  // facing +X
+    {
+        TestRobot r(o);
+        // 6" to the robot's left, same heading (VEX 90 = +X)
+        const MotionResult beside = r.chassis.moveBoomerang(0.0f, 6.0f, 90.0f, 3000);
+        describe("beside", beside);
+        CHECK(beside.exit == MotionExit::Settled);
+        CHECK_GT(beside.durationMs, 500.0f);  // not the first tick
+        pros::delay(300);
+        CHECK_LT(r.trueDistanceTo(0.0f, 6.0f), 1.3f);
+        CHECK_LT(r.trueHeadingErrorDeg(90.0f), 3.5f);
+    }
     TestRobot r(o);
-    // 6" to the robot's left, same heading (VEX 90 = +X)
-    const MotionResult beside = r.chassis.moveBoomerang(0.0f, 6.0f, 90.0f, 3000);
-    describe("beside", beside);
-    CHECK(!beside.reached());
-    CHECK_GT(beside.distanceError, 5.0f);
-    CHECK_GT(beside.durationMs, 100.0f);  // not the first tick
+    const MotionResult cut = r.chassis.moveBoomerang(0.0f, 6.0f, 90.0f, 300);
+    describe("cut off", cut);
+    CHECK(!cut.reached());
+    CHECK_GT(cut.distanceError, 5.0f);
 }
 
 TEST(Exit_BoomerangShortDiagonalReportsTrueError) {
@@ -355,6 +367,32 @@ TEST(Exit_RestartProgressForANewPhase) {
 
 // moveToPoint holds the heading it locked onto, so a knock near the end
 // doesn't send it off sideways (the README always said it did).
+/// A robot on a way round: what's left grows from 10 to 20 inches while it is
+/// underway, and falls back to 12
+class WayRound : public Motion {
+public:
+    MotionOutput update(const Pose&, float dt, const MotionContext&) override {
+        mTime += dt;
+        MotionOutput out;
+        out.underway = mTime < 2.0f;
+        out.remaining = mTime < 0.5f ? 15.0f - 10.0f * mTime : out.underway ? 20.0f : std::max(20.0f - 5.0f * (mTime - 2.0f), 12.0f);
+        return out;
+    }
+
+private:
+    float mTime{0.0f};
+};
+
+// A motion that is underway gets the time for it. But what it had left at the
+// least counts all the same: coming nearer than it is now isn't progress.
+TEST(Exit_UnderwayWaitsAndForgetsNothing) {
+    TestRobot r;
+    const MotionResult result = r.chassis.runMotion(std::make_unique<WayRound>());
+    fbtest::note(fbtest::format("%s after %.0f ms", toString(result.exit), result.durationMs));
+    CHECK(result.exit == MotionExit::Stalled);
+    CHECK_NEAR(result.durationMs, 3000.0f, 100.0f);  // stallTimeoutMs after it stopped being so
+}
+
 TEST(Exit_MoveToPointHoldsLockedHeading) {
     TestRobot r;  // facing +Y
     r.chassis.moveToPoint(0.0f, 7.0f, 3000, {}, true);  // inside 7.5": locked from the start

@@ -63,6 +63,7 @@ public:
     double get_position(std::uint8_t index = 0) const;
     std::vector<double> get_position_all() const;
     double get_actual_velocity(std::uint8_t index = 0) const;
+    std::vector<double> get_actual_velocity_all() const;
     MotorGears get_gearing(std::uint8_t index = 0) const;
     std::vector<MotorGears> get_gearing_all() const;
     MotorType get_type(std::uint8_t index = 0) const;
@@ -80,6 +81,8 @@ public:
     std::int32_t set_brake_mode(motor_brake_mode_e_t mode, std::uint8_t index = 0) const;
     std::int32_t set_brake_mode_all(MotorBrake mode) const;
     std::int32_t set_brake_mode_all(motor_brake_mode_e_t mode) const;
+    MotorBrake get_brake_mode(std::uint8_t index = 0) const;
+    std::vector<MotorBrake> get_brake_mode_all() const;
     std::int32_t set_gearing(MotorGears gearset, std::uint8_t index = 0) const;
     std::int32_t set_gearing_all(MotorGears gearset) const;
 
