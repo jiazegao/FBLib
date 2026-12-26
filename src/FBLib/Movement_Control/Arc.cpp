@@ -75,6 +75,11 @@ namespace {
 /// Distance over which the robot steers back onto the circle when it has
 /// drifted off it radially (larger = gentler correction).
 constexpr float ARC_CORRECTION_DIST = 8.0f;  // inches
+/// The last of the arc, over which it settles on the target
+constexpr float ARC_SETTLE_DIST = 2.0f;  // inches
+/// It is turning onto the arc, not going round it, while it turns harder than
+/// its limit by this
+constexpr float TURNS_IN = 1.5f;
 }  // namespace
 
 ArcMotion::ArcMotion(float x, float y, float radius, const ArcParams& params)
@@ -92,6 +97,9 @@ void ArcMotion::start(const Pose& pose, const MotionContext& ctx) {
         line.maxSpeed = mParams.maxSpeed;
         line.minSpeed = mParams.minSpeed;
         line.targetTolerance = mParams.targetTolerance;
+        line.maxLateralAccel = mParams.maxLateralAccel;
+        line.earlyExitRange = mParams.earlyExitRange;
+        line.slew = mParams.slew;
         mLine = std::make_unique<MoveToPointMotion>(mTargetX, mTargetY, line);
         mLine->start(pose, ctx);
         return;
@@ -115,8 +123,17 @@ MotionGoal ArcMotion::goal() const {
     goal.name = "moveArc";
     goal.x = mTargetX;
     goal.y = mTargetY;
-    goal.tolerance = mParams.targetTolerance;
+    goal.tolerance = std::max(mParams.targetTolerance, mParams.earlyExitRange);
+    if (!mLine && mR > 0.0f) {  // (known once it has started)
+        goal.theta = endHeading();
+        goal.headingTolerance = mParams.headingTolerance;
+    }
     return goal;
+}
+
+float ArcMotion::endHeading() const {
+    const float tangent = std::atan2(mTargetY - mCenterY, mTargetX - mCenterX) + mSign * HALF_PI;
+    return wrapRad(mParams.forwards ? tangent : tangent + PI);
 }
 
 MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
@@ -128,6 +145,7 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
         return out;
     }
     if (mLine) return mLine->update(pose, dt, ctx);
+    if (mSettling) return mSettle.update(pose, dt, ctx);
 
     // Where the robot is around the circle, and how much arc is left
     float rx = pose.x - mCenterX;
@@ -138,6 +156,23 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
     mPrevAngle = angle;
     float remaining = (mSweep - mProgress) * mR;  // signed; negative once past the target
 
+    if (mParams.earlyExitRange > 0.0f && remaining < mParams.earlyExitRange) {
+        MotionOutput out;
+        out.done = true;
+        out.exit = MotionExit::EarlyExit;
+        out.distanceError = distanceToPoint(pose, mTargetX, mTargetY);
+        out.headingError = std::fabs(radToDeg(angleDiffRad(pose.theta, endHeading())));
+        return out;
+    }
+    if (!(mParams.minSpeed > 0.0f) && remaining < ARC_SETTLE_DIST) {
+        mSettling = true;
+        mSettle.start({mTargetX, mTargetY, endHeading()}, {.maxSpeed = mParams.maxSpeed,
+                                                           .targetTolerance = mParams.targetTolerance,
+                                                           .headingTolerance = mParams.headingTolerance,
+                                                           .maxLateralAccel = bendLimit(mParams.maxLateralAccel, ctx)});
+        return mSettle.update(pose, dt, ctx);
+    }
+
     // Steer along the tangent, turning back toward the circle if off it
     float tangent = angle + mSign * HALF_PI;
     float radialError = rho - mR;  // + = outside the circle
@@ -147,7 +182,13 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
 
     // Speed along the direction of travel (negative = backing up after an overshoot)
     float travel = clamp(ctx.lateralPID.update(remaining, dt), -mParams.maxSpeed, mParams.maxSpeed);
-    travel = applyMinSpeed(travel, mParams.minSpeed, 1.0f);
+    // It knows its bend. But an arc that doesn't leave along the robot's
+    // heading begins with a turn onto it, and that is a much tighter one.
+    const float limit = bendLimit(mParams.maxLateralAccel, ctx);
+    const float bend = bendSpeed(limit, 1.0f / mR, ctx), now = turningSpeed(TURNS_IN * limit, ctx);
+    const float ahead = mParams.forwards ? 1.0f : -1.0f;
+    travel = ahead * mHold.within(ahead * travel, std::min(bend, now), bend <= now ? 1.0f : 0.5f, dt, ctx);
+    travel = applyMinSpeed(ahead * mSlew(ahead * travel, mParams.slew, dt, ctx), mParams.minSpeed, 1.0f);
     travel *= std::max(std::cos(angularError), 0.0f);  // turn first if facing away from the arc
 
     // Following a circle of radius r at speed v needs (vR - vL) = v * W / r;
@@ -163,6 +204,7 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
     // Arrival is judged on the distance to the target point itself, not just
     // the arc length left, so drifting off the circle shows up as a miss.
     out.distanceError = distanceToPoint(pose, mTargetX, mTargetY);
+    out.headingError = std::fabs(radToDeg(angleDiffRad(pose.theta, endHeading())));
     out.proximity = proximityOf(out.distanceError, mParams.targetTolerance, ctx.nearFactor);
     // With a minimum speed the robot can't stop on the target: hand over to
     // the next motion once it gets there or passes it.

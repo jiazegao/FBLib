@@ -5,6 +5,7 @@
 // kept for a test to read. vexsim's own is at
 // https://github.com/jiazegao/vexsim (vexsim/bridge/cpp/include/vexsim/sim.hpp).
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -17,7 +18,8 @@
 
 #define VEXSIM_ROUTES 1      // (as vexsim's own header says it runs routes,
 #define VEXSIM_SETTINGS 1    // takes what a program says of its settings,
-#define VEXSIM_SENSOR_USE 1  // and shows which distance sensors' readings MCL used)
+#define VEXSIM_SENSOR_USE 1  // shows which distance sensors' readings MCL used,
+#define VEXSIM_PLAN 1        // and scores a benchmark against the code's own plan)
 
 namespace vexsim {
 
@@ -78,6 +80,7 @@ struct Calls {
     double x = 0, y = 0, theta = 0;  // the last pose reported
     std::vector<Started> started;
     std::vector<Ended> ended;
+    std::vector<std::array<double, 3>> plan;  // t, x, y of each report of a motion's plan
     std::vector<std::pair<std::string, bool>> elements;
     std::vector<Said> settings;  // (kept for the whole run: each is said once, as the program starts)
     void (*route)() = nullptr;  // the route the run has, if a test gives it one
@@ -98,6 +101,7 @@ inline void forget() {
     made.poses = 0;
     made.started.clear();
     made.ended.clear();
+    made.plan.clear();
     made.elements.clear();
     made.route = nullptr;
     made.routeRuns = 0;
@@ -139,6 +143,13 @@ inline void motion_ended(int id, const std::string& result, MotionEnd end = Moti
     test::Calls& made = test::calls();
     std::lock_guard<std::mutex> lock(made.mutex);
     made.ended.push_back({id, result, end});
+}
+
+/// Where a motion's own plan has the robot, t seconds after it started
+inline void report_plan(double t, double x, double y) {
+    test::Calls& made = test::calls();
+    std::lock_guard<std::mutex> lock(made.mutex);
+    made.plan.push_back({t, x, y});
 }
 
 /// Which distance sensors' readings MCL used, by port; an empty list clears the report

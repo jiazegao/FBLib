@@ -1,5 +1,6 @@
 #include "FBLib/Movement_Control/TurnToPoint.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "FBLib/Util/Util.hpp"
@@ -90,12 +91,17 @@ TurnCommand computeTurn(float rawErrorRad, TurnDirectionResolver& resolver, floa
     return cmd;
 }
 
-/// Heading error, proximity and the chained exit, shared by every turn.
+/// Heading error, proximity and the exits that don't stop, shared by every turn.
 void reportTurn(MotionOutput& out, const TurnCommand& cmd, const TurnDirectionResolver& resolver,
-                float minSpeed, float toleranceDeg, const MotionContext& ctx) {
+                float minSpeed, float toleranceDeg, float earlyExitDeg, const MotionContext& ctx) {
     const float errorDeg = std::fabs(radToDeg(cmd.error));
     out.headingError = errorDeg;
     out.proximity = proximityOf(errorDeg, toleranceDeg, ctx.nearFactor);
+    if (earlyExitDeg > 0.0f && errorDeg < earlyExitDeg) {
+        out.done = true;
+        out.exit = MotionExit::EarlyExit;
+        return;
+    }
     // With a minimum speed the robot can't stop on the heading: hand over to
     // the next motion once it gets there or passes it.
     if (minSpeed > 0.0f && (out.proximity == Proximity::InTolerance || resolver.crossedTarget())) {
@@ -107,6 +113,26 @@ void reportTurn(MotionOutput& out, const TurnCommand& cmd, const TurnDirectionRe
 MotionOutput inPlaceTurn(const TurnCommand& cmd, float maxSpeed, float trackWidth) {
     MotionOutput out = mixDrive(0.0f, cmd.angular, maxSpeed);
     out.remaining = std::fabs(cmd.error) * trackWidth * 0.5f;  // wheel arc length
+    return out;
+}
+
+/// One tick of a swing with `error` radians to go
+template <class Params>
+MotionOutput swing(float error, SwingSide side, const Params& params, TurnDirectionResolver& resolver, float dt,
+                   const MotionContext& ctx) {
+    const TurnCommand cmd = computeTurn(error, resolver, params.maxSpeed, params.minSpeed, dt, ctx);
+    MotionOutput out;
+    // Pivoting on a stationary side: the moving side alone sets the rotation.
+    // Counter-clockwise needs the right side forward or the left side back.
+    if (side == SwingSide::Left) {
+        out.brakeLeft = true;
+        out.right = cmd.angular;
+    } else {
+        out.left = -cmd.angular;
+        out.brakeRight = true;
+    }
+    out.remaining = std::fabs(cmd.error) * ctx.trackWidth;  // the moving wheel's arc
+    reportTurn(out, cmd, resolver, params.minSpeed, params.targetTolerance, params.earlyExitRange, ctx);
     return out;
 }
 
@@ -123,7 +149,7 @@ MotionGoal TurnToHeadingMotion::goal() const {
     MotionGoal goal;
     goal.name = "turnToHeading";
     goal.theta = mTarget;
-    goal.headingTolerance = mParams.targetTolerance;
+    goal.headingTolerance = std::max(mParams.targetTolerance, mParams.earlyExitRange);
     return goal;
 }
 
@@ -131,7 +157,7 @@ MotionOutput TurnToHeadingMotion::update(const Pose& pose, float dt, const Motio
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, mTarget), mResolver, mParams.maxSpeed,
                                   mParams.minSpeed, dt, ctx);
     MotionOutput out = inPlaceTurn(cmd, mParams.maxSpeed, ctx.trackWidth);
-    reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, ctx);
+    reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, mParams.earlyExitRange, ctx);
     return out;
 }
 
@@ -149,7 +175,7 @@ MotionGoal TurnToPointMotion::goal() const {
     goal.y = mTargetY;
     goal.facing = true;
     goal.theta = -degToRad(mParams.offset);  // the offset is clockwise
-    goal.headingTolerance = mParams.targetTolerance;
+    goal.headingTolerance = std::max(mParams.targetTolerance, mParams.earlyExitRange);
     return goal;
 }
 
@@ -159,7 +185,7 @@ MotionOutput TurnToPointMotion::update(const Pose& pose, float dt, const MotionC
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, desired), mResolver, mParams.maxSpeed,
                                   mParams.minSpeed, dt, ctx);
     MotionOutput out = inPlaceTurn(cmd, mParams.maxSpeed, ctx.trackWidth);
-    reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, ctx);
+    reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, mParams.earlyExitRange, ctx);
     return out;
 }
 
@@ -174,30 +200,31 @@ MotionGoal SwingMotion::goal() const {
     MotionGoal goal;
     goal.name = "swingToHeading";
     goal.theta = mTarget;
-    goal.headingTolerance = mParams.targetTolerance;
+    goal.headingTolerance = std::max(mParams.targetTolerance, mParams.earlyExitRange);
     return goal;
 }
 
 MotionOutput SwingMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
-    TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, mTarget), mResolver, mParams.maxSpeed,
-                                  mParams.minSpeed, dt, ctx);
-    MotionOutput out;
-    // Pivoting on a stationary side: the moving side alone sets the rotation.
-    // Counter-clockwise needs the right side forward or the left side back.
-    // The pivot side brakes (its brake mode holds it; 0 V would let it be
-    // dragged along).
-    if (mSide == SwingSide::Left) {
-        out.left = 0.0f;
-        out.brakeLeft = true;
-        out.right = cmd.angular;
-    } else {
-        out.left = -cmd.angular;
-        out.right = 0.0f;
-        out.brakeRight = true;
-    }
-    out.remaining = std::fabs(cmd.error) * ctx.trackWidth;  // the moving wheel's arc
-    reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, ctx);
-    return out;
+    return swing(angleDiffRad(pose.theta, mTarget), mSide, mParams, mResolver, dt, ctx);
+}
+
+// ============================================================================
+// SwingToPointMotion
+// ============================================================================
+
+SwingToPointMotion::SwingToPointMotion(float x, float y, SwingSide side, const TurnToPointParams& params)
+    : mTargetX(x), mTargetY(y), mSide(side), mParams(params), mResolver(params.direction) {}
+
+MotionGoal SwingToPointMotion::goal() const {
+    MotionGoal goal = TurnToPointMotion(mTargetX, mTargetY, mParams).goal();
+    goal.name = "swingToPoint";
+    return goal;
+}
+
+MotionOutput SwingToPointMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
+    // Its centre moves as it swings, and the way to the point with it
+    const float desired = bearingToPoint(pose, mTargetX, mTargetY) - degToRad(mParams.offset);
+    return swing(angleDiffRad(pose.theta, desired), mSide, mParams, mResolver, dt, ctx);
 }
 
 }  // namespace FBLIB

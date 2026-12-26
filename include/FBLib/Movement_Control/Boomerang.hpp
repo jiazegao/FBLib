@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FBLib/Movement_Control/Motion.hpp"
+#include "FBLib/Movement_Control/Settle.hpp"
 #include "FBLib/Util/Util.hpp"
 
 namespace FBLIB {
@@ -20,6 +21,11 @@ struct BoomerangParams {
     float leadDecay{0.0f};          // fraction of the carrot offset dropped while far from the target
                                     // (0 = constant lead; larger values straighten the approach
                                     // early but leave less room to line up with the final heading)
+    float maxLateralAccel{0.0f};    // in/s² sideways while it curves: it slows down for that.
+                                    // 0 = the robot's (ChassisConfig), negative = no limit
+    float earlyExitRange{0.0f};     // end as soon as within this range, without stopping (0 = off)
+    float slew{0.0f};               // motor units per second its command may grow by. 0 = the
+                                    // robot's (ChassisConfig), negative = no limit
 };
 
 // ============================================================================
@@ -32,8 +38,15 @@ struct BoomerangParams {
 // MOTION_CLOSE_RANGE the steering blends from the carrot to the final
 // heading; inside it the robot only holds the final heading and drives on
 // the signed distance, so it cannot orbit the target. Arrival needs both the
-// true distance and the heading in tolerance, so a sideways miss is reported
-// as one (the robot can't correct it this close in).
+// true distance and the heading in tolerance. A robot that has come to rest
+// beside the target turns to it, drives there and turns back (PoseSettle,
+// Settle.hpp), unless it is chained (minSpeed > 0).
+//
+// So near, a robot that would have to turn well round to arrive as it should
+// has no curve left to drive: the carrot is behind it, or the way to it and the
+// final heading are opposite ways. It goes straight to the target from there
+// and turns on it. A chained one goes on to the target, and past it, facing
+// another way than it was asked to.
 // ============================================================================
 
 class BoomerangMotion : public Motion {
@@ -45,11 +58,18 @@ public:
     MotionGoal goal() const override;
 
 private:
+    void settle(const MotionContext& ctx, bool there);
+
     float mTargetX;
     float mTargetY;
     float mTargetTheta;
     BoomerangParams mParams;
     bool mClose{false};
+    bool mPast{false};   // chained: it is past the carrot, and goes for the target itself
+    bool mFaced{false};  // ... which it has faced since
+    PoseSettle mSettle;  // once it is close
+    SpeedHold mHold;     // on its curve at the bend limit
+    Slew mSlew;
 };
 
 }  // namespace FBLIB
