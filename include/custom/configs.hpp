@@ -117,23 +117,23 @@ inline pros::Distance back_right_dist(11);
 inline std::array<pros::Distance*, 6> DISTANCE_COLLECTION = {&front_dist, &back_dist, &left_dist, &right_dist, &back_left_dist, &back_right_dist};
 
 // Rcl setup
-/*front
-2.754921 forward, 6.500079 left, 3.327301 high
+/*front (these places: the six-bar branch at a145d46, 12/26/26)
+2.754921 forward, 6.510890 left, 5.327048 high
 
-left (front to back measured on the robot, 12/26; it was 0.289449 forward here)
-4.5 back, 6.759719 left, 2.077872 high
+left
+4.256890 back, 6.757952 left, 5.525000 high
 
 backLeft
 5.833577 back, 6.104867 left, 5.525000 high, 45deg angle facing back left corner
 
 back
-5.374094 back, 4.756890 right, 3.025004 high
+5.374094 back, 4.243109 right, 5.525003 high
 
 backRight
 5.833577 back, 6.104868 right, 5.525000 high, 45deg angle facing back right corner
 
-right (front to back measured on the robot, 12/26; it was 0.289449 forward here)
-4.5 back, 6.759720 right, 2.077872 high
+right
+4.256890 back, 6.757952 right, 5.525000 high
 */
 // FBLib's MCL and RCL share one list of sensor mounts (the six-bar listed them twice: these were
 // MclTracking.hpp's sensor_mounts, and the RclSensor objects here said the same with a 15 deg angle
@@ -162,10 +162,10 @@ inline FBLIB::ChassisConfig chassisConfig = {
     .sensorMounts = {{
         // x (fwd/back), y (left/right), theta (angle sensor is pointing)
         // Front, Back, Left, Right, Back Left, Back Right
-        {2.754921f, 6.500079f, 0.0},
-        {-5.374094f, -4.756890f, std::numbers::pi},
-        {-4.5f, 6.759719f, std::numbers::pi/2},
-        {-4.5f, -6.759720f, std::numbers::pi*3/2},
+        {2.754921f, 6.510890f, 0.0},
+        {-5.374094f, -4.243109f, std::numbers::pi},
+        {-4.256890f, 6.757952f, std::numbers::pi/2},
+        {-4.256890f, -6.757952f, std::numbers::pi*3/2},
         {-5.833577f, 6.104867f, std::numbers::pi*3/4},
         {-5.833577f, -6.104868f, std::numbers::pi*5/4}
     }},
