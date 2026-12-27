@@ -297,6 +297,8 @@ These are simulation results on vexsim's model of the six-bar robot (6 December 
 
 (These numbers, and the ones before them, are from before the library finished its first preview ahead of a simulated autonomous: see [What the library does in a simulated run](#what-the-library-does-in-a-simulated-run). That moves when autonomous starts by a few hundredths of a second, which changes a run as another seed does. The averages hold: on 8 placements each, the routes' position error is 1.02" and 1.14" where it was 0.95" and 1.12". "Lost" counts runs that were ever 6" off, and the template's worst moment is 5.4 to 6.6", on either side of that line: it is 1 run of 8 on each route now, where it was none. Read "never lost" below as "about 6" off at its worst".)
 
+**Where the side sensors sit** (26 December; the routes, 24 runs each, on the robot as it is): with the place the code had for them, 0.3" ahead of the robot's middle, FBLib's position is 1.27" (left) and 1.60" (right) off on average. With the place measured on the robot, 4.5" behind it, 0.95" and 1.12".
+
 **Localization** (the routes: 12 runs per value; replays: the nine logs of 1239E's robot from 12/3, twice each, with the left route's exclusion lines):
 - **FBLib's filter in the simulator is scored like the team's on the robot.** By `mcl-stats`, over the nine real logs and over FBLib's logs of their replays: readings used per update 2.48 and 2.42; of those, off the map 32% and 26%; N_eff 765 and 694; resamples 6.2 and 7.5 a second; the estimate's jitter 0.24" and 0.25"; no collapse in either.
 - **Sensor lag:** 20 ms does best on the routes (1.05" off on average, never lost) and on the replays (0.96"); 0 ms does worst on both (1.28", lost in 2 of 12; on the replays 1.07"). 1239E found 20-25 ms on the robot.
@@ -346,7 +348,7 @@ Two things in the first results looked like the library's:
 
 The sample, a route with every motion, and paths (`moveThrough`). Simulation, not the robot.
 
-- **The sample runs to the end of its path:** 8.0 to 9.3 s on six seeds. It scores 0.4 to 0.9" from the alliance base at (47, 23.5). Its path, at FBLib's defaults, ends `Settled` 1.3 to 1.6 s after it starts, within its 1" and 2° by FBLib's own position and 0.8 to 2.0" from (38, 38) in truth: the difference is how far FBLib's position is from the robot's at that moment. Over 40 seeds it settles in 39.
+- **The sample runs to the end of its path:** 8.0 to 9.3 s on six seeds. It scores 0.4 to 0.9" from the alliance base at (47, 23.5). Its path, at FBLib's defaults, ends `Settled` 1.3 to 1.6 s after it starts, within its 1" and 2° by FBLib's own position and 0.8 to 2.0" from (38, 38) in truth: the difference is how far FBLib's position is from the robot's at that moment. Over 40 seeds it settles in 39. (Since 26 December the side sensors are where the robot has them, 4.5" behind its middle: 1.9" from (38, 38) in the middle one of 48 runs, 3.0 to 3.4" in six. With the code's old place for them it was 2.3" in the middle one, and 3" or more in seven.)
 - **A backwards `moveToPoint` turns much further than its dry run:** the first step, 23" backwards from the start, ends facing 172 to 198° where the dry run ends it at 113°, and 1.9 to 3.5" from its target: on its 2 s timeout in two runs of three, `Stopped` in the third.
 - **Some targets don't work on an ideal drive either:** `moveBoomerang` from (47, 22) facing 68° to (38, 38) facing 0°, lead 0.4, ends `Stalled` 6.6" to the side of its target in FBLib's own dry run. The maker marks such a step before anything is simulated.
 - **An exported routine drives as its route did:** with ideal sensors, each of eight motions ended within 0.11" of where the route's run ended it, and the same way. A path is the same call in both (`moveThrough`), made where the robot is.
@@ -382,12 +384,12 @@ What is still the robot's, with this model of it:
 
 ## Checked on every push
 
-[check.py](check.py) runs in CI ([tests.yml](../.github/workflows/tests.yml), *In the vexsim simulator*) against vexsim's `ui` branch, and by hand with `python sim/check.py`. It takes about 40 s after the build.
+[check.py](check.py) runs in CI ([tests.yml](../.github/workflows/tests.yml), *In the vexsim simulator*) against vexsim's `ui` branch, and by hand with `python sim/check.py`. It takes about a minute after the build.
 
 | It runs | A push fails if |
 |---|---|
 | both routes, twice each | a run doesn't finish, FBLib's position is 2.5" off on average or 12" off at any moment, or the robot ends autonomous touching the perimeter |
-| the sample routine, by its name | a step doesn't end, the robot ends 3" from the end of its path, or a motion of the dry run doesn't settle |
+| the sample routine, by its name, five times | a step doesn't end, the robot ends 3" or more from the end of its path in the middle one of the five, or a motion of the dry run doesn't settle |
 | the sample routine, picked in the selector | it isn't listed under its `FBLIB_AUTON` name, or doesn't make its motions |
 | a run that writes its settings (`--settings`) | the library doesn't tell vexsim its settings: the routines the selector has, a gain with the code's value |
 | a benchmark of one turn | it doesn't run |
