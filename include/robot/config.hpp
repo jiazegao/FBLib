@@ -228,8 +228,9 @@ inline Layout makeFieldLayout() {
     addBase(field, 23.5f, -47.0f);
     // Alliance bases: only once scored. 1239E finds no sensor sees one
     // without a pin on it, though the sensor heights in chassisConfig don't
-    // obviously say so: to double-check, see
-    // https://github.com/jiazegao/FBLib/issues/2
+    // obviously say so (https://github.com/jiazegao/FBLib/issues/2). Its MCL
+    // logs of 11/29 agree with it. Its calibration runs of 12/26 only do up
+    // close: from over 20" away, 80 of 187 readings were of a base.
     const float allianceBases[ALLIANCE_BASES][2] = {
         {-47.0f, -23.5f}, {-23.5f, -47.0f}, {47.0f, 23.5f}, {23.5f, 47.0f},
     };
@@ -261,9 +262,10 @@ inline Layout makeFieldLayout() {
     // For RCL alone (MCL's map is the above): the whole of every goal base,
     // scored or not. MCL's map has no sensor see an alliance base before
     // something is scored on it, or the centre base's low part; the sensor
-    // heights in chassisConfig don't obviously agree (issue 2), and vexsim's
-    // field, at those heights, has the side and back sensors see both. MCL
-    // can afford the doubt; RCL, which would take a base for the wall, can't.
+    // heights in chassisConfig don't obviously agree (issue 2), and the
+    // simulated field (sim/field.yaml) has the side and back sensors see the
+    // centre's. MCL can afford the doubt; RCL, which would take a base for the
+    // wall, can't.
     // (1239E's RCL keeps clear of every base, scored or not, too.)
     for (int i = 0; i < ALLIANCE_BASES; i++) {
         field.addRect(allianceBases[i][0], allianceBases[i][1], 5.0f, 5.0f, {.inMclMap = false});
