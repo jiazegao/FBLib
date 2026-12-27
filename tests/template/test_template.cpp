@@ -260,7 +260,7 @@ TEST(Template_AWallResetSkipsTheBasesMclsMapThinksUnseen) {
         float wallIn;  // its wall's distance from the sensor (more or less)
     };
     const Case cases[] = {
-        {"left, past alliance base 2", {47.0f, 6.0f, degToRad(5.0f)}, robot::LEFT, &robot::leftDist, 57.0f},
+        {"left, past alliance base 2", {51.8f, 6.4f, degToRad(5.0f)}, robot::LEFT, &robot::leftDist, 57.0f},
         {"back, past the centre base", {-12.0f, -6.0f, degToRad(170.0f)}, robot::BACK, &robot::backDist, 76.0f},
     };
     // RCL as it would be with only MCL's map
