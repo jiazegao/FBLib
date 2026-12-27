@@ -28,8 +28,8 @@
 # Changed here since, not in vexsim's file: no distance sensor sees an alliance base with nothing on
 # it (seen_within_in), as 1239E finds: in the team's MCL logs of 11/29, 0-9% of the beams that meet
 # one give a reading the code uses (vexsim's docs/mcl-replay.md). The robot's calibration runs of
-# 2026-12-26 say less: within 20 in the low sensors looked past two of them in 21 readings of 24, but
-# from further off 80 of 187 were of a base.
+# 2026-12-26 say less: within 20 in the sensors then noted as low looked past two of them in 21
+# readings of 24, but from further off 80 of 187 were of a base.
 #
 version: 1
 name: 2026-27 field (1239E six-bar), as the sensors see it
