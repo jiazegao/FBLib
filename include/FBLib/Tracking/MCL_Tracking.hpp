@@ -249,7 +249,8 @@ public:
     void resample();
 
     /// Weighted mean of the particles (heading: odometry's) and the effective
-    /// number of particles, N_eff
+    /// number of particles, N_eff. The position is where the robot was as the
+    /// last update began; Chassis::getPose() has what it drove since
     std::pair<Pose, float> getEstimate() const;
 
     /// Run one full iteration: predict, weigh, resample if needed, sync.
@@ -529,6 +530,8 @@ private:
     // Estimate and filter state
     Pose mLastResamplePose{};
     Pose mRawEstimate{};
+    Pose mOdomThen{};  // odometry's pose at the moment mRawEstimate is of (as the last
+                       // update began), with what syncing has moved it since
     float mLastNEff{0.0f};
     int mValidParticles{0};
     int mSensorsUsed{0};

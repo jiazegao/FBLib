@@ -416,6 +416,7 @@ void MclTracking::initParticlesAround(const Pose& pose, float spread) {
         p = {xDist(mGen), yDist(mGen), 1.0f};
     }
     mRawEstimate = pose;
+    mOdomThen = pose;
     mLastResamplePose = pose;
     mLatestSpeed = 0.0f;
     mStepX = mStepY = mStepTheta = 0.0f;
@@ -427,7 +428,8 @@ void MclTracking::scatterParticles() {
     for (auto& p : particles) {
         p = {dist(mGen), dist(mGen), 1.0f};
     }
-    mRawEstimate = {0.0f, 0.0f, mOdom.getPose().theta};
+    mOdomThen = mOdom.getPose();
+    mRawEstimate = {0.0f, 0.0f, mOdomThen.theta};
     mLastResamplePose = mRawEstimate;
     mLatestSpeed = 0.0f;
     mStepX = mStepY = mStepTheta = 0.0f;
@@ -451,11 +453,11 @@ void MclTracking::predictUnlocked(float dtMs) {
     //     walk, horizDependentVarianceProp × |dVert| + horizConstantNoise.
     // consumeDelta() returns everything since the last call, however many
     // 10 ms odometry ticks that covers.
-    const OdomDelta delta = mOdom.consumeDelta();
+    const OdomDelta delta = mOdom.consumeDelta(mOdomThen);
 
     // Every particle has odometry's heading (the IMU's): move them all along
     // the heading at the middle of the step
-    const float heading = mOdom.getPose().theta;
+    const float heading = mOdomThen.theta;
     const float dTheta = delta.dTheta;
     const float mid = heading - 0.5f * dTheta;
     const float half = 0.5f * dTheta;
@@ -646,7 +648,7 @@ void MclTracking::updateWeightsUnlocked(float dtMs) {
     // — Which particles can be the robot, and the box around them —
     auto& particles = *mParticles;
     const int n = mConfig.particleCount;
-    const Pose odom = mOdom.getPose();
+    const Pose& odom = mOdomThen;
     const float bound = mConfig.particleBound;
     const float maxD2 = mConfig.maxDistFromOdom * mConfig.maxDistFromOdom;
     auto possible = [&](const Particle& p) {
@@ -712,10 +714,11 @@ bool MclTracking::normalizeUnlocked(float& nEff) {
     for (int i = 0; i < n; i++) total += particles[i].weight;
 
     // Nothing explains the readings, or every particle is off the field or
-    // too far from odometry: start again around odometry
+    // too far from odometry: start again around odometry (the next predict()
+    // adds what the robot has driven since the update began)
     if (total < 1e-20) {
         mCollapses++;
-        initParticlesAround(mOdom.getPose(), mConfig.collapseSpread);
+        initParticlesAround(mOdomThen, mConfig.collapseSpread);
         nEff = 0.0f;
         return false;
     }
@@ -911,7 +914,7 @@ void MclTracking::logUpdateUnlocked(float dtMs, bool resampled, bool collapsed, 
     u.theta = mRawEstimate.theta;
 
     const float dtSec = std::max(dtMs, 1.0f) / 1000.0f;
-    const Pose odom = mOdom.getPose();  // after this update's sync
+    const Pose odom = mOdom.getPose();  // after this update's sync, now (as the entry's time is)
     const auto [stdX, stdY] = spreadUnlocked();
     const float degPerInch = 360.0f / (PI * std::max(mLogOptions.wheelDiameter, 0.1f));
     mLogVertIn += mStepVert;
@@ -971,11 +974,17 @@ void MclTracking::syncUnlocked() {
     // Close a fraction of the gap: more while driving, when odometry's own
     // error grows fastest
     const float prop = (mLatestSpeed > mConfig.drivingSpeed) ? mConfig.syncPropDriving : mConfig.syncPropIdle;
-    const Pose odomPose = mOdom.getPose();
-    // Applied as one atomic correction, so odometry motion integrated between
-    // the read above and the write is not lost. Heading is not synced: the
-    // IMU stays authoritative for orientation.
-    mOdom.translate(prop * (mRawEstimate.x - odomPose.x), prop * (mRawEstimate.y - odomPose.y));
+    // The estimate is of where the robot was as the update began, so the gap is
+    // to odometry's pose then (mOdomThen). An update takes a Brain 10-25 ms:
+    // against odometry's pose now, what the robot drove meanwhile would count as
+    // an error, and part of it be taken back out at every update.
+    const float dx = prop * (mRawEstimate.x - mOdomThen.x);
+    const float dy = prop * (mRawEstimate.y - mOdomThen.y);
+    // Applied as one atomic correction, so the motion since is not lost.
+    // Heading is not synced: the IMU stays authoritative for orientation.
+    mOdom.translate(dx, dy);
+    mOdomThen.x += dx;
+    mOdomThen.y += dy;
     mLastSyncProp = prop;
 }
 

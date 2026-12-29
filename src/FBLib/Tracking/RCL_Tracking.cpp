@@ -694,7 +694,8 @@ void RclTracking::syncUnlocked() {
 
 bool RclTracking::updateBotPoseFromBestSensor() {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    updateSensorPosesUnlocked(mOdom.getPose());
+    const Pose odomPose = mOdom.getPose();
+    updateSensorPosesUnlocked(odomPose);
 
     int bestIndex = -1;
     float bestDist = 999.0f;
@@ -715,8 +716,8 @@ bool RclTracking::updateBotPoseFromBestSensor() {
     if (type == CoordType::INVALID) return false;
 
     // Only update the coordinate that this sensor constrains.
-    // The other coordinate stays at the odometry value.
-    Pose odomPose = mOdom.getPose();
+    // The other coordinate stays at the odometry value. (Against the pose the
+    // sensors were placed by, so that what the robot drove since is kept.)
     if (type == CoordType::X) {
         mOdom.translate(coord - odomPose.x, 0.0f);
     } else {

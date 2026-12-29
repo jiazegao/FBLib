@@ -262,6 +262,38 @@ TEST(Mcl_CompensatesSensorLagWhileDriving) {
     CHECK_LT(worst[1], worst[0] * 0.55f);
 }
 
+// An update takes a Brain 10-25 ms, and its estimate is of where the robot was
+// as it began. So it's compared with odometry's pose then: what the robot has
+// driven since is no error, and isn't pulled back out. (No time passes in a
+// test's update, so here it passes between the update and its sync.)
+TEST(Mcl_ComparesWithOdometryAsTheUpdateBegan) {
+    RobotOptions o;  // no distance sensors: the estimate is odometry's motion
+    o.start = {0.0f, 0.0f, 0.0f};
+    o.config.mclConfig.resampleJitter = 1e-4f;  // start as a point
+    o.config.mclConfig.autoSync = false;
+    TestRobot r(o);
+    MclTracking& mcl = r.chassis.mcl();
+    r.chassis.moveDistance(48.0f, 3000, {}, true);
+    pros::delay(400);
+    mcl.update();
+    const float before = r.chassis.getPose().x;
+    pros::delay(20);
+    const float since = r.chassis.getPose().x - before;
+    mcl.syncToOdometry();
+    const float kept = r.chassis.getPose().x - before;
+    fbtest::note(fbtest::format("%.2f in driven since the update began, %.2f of it kept", since, kept));
+    CHECK_GT(since, 0.5f);
+    CHECK_NEAR(kept, since, 0.05f);
+
+    // Nor is a pose set meanwhile taken back towards the old one
+    r.chassis.waitUntilSettled();
+    mcl.update();
+    r.chassis.odom().setPosition(-40.0f, 30.0f);
+    mcl.syncToOdometry();
+    CHECK_NEAR(r.chassis.getPose().x, -40.0f, 0.1f);
+    CHECK_NEAR(r.chassis.getPose().y, 30.0f, 0.1f);
+}
+
 // A sensor that reads 3% long and 1" over: a fit from readings at three
 // known distances corrects it, for MCL and for RCL resets.
 TEST(Mcl_CalibrationCorrectsABiasedSensor) {
