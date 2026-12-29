@@ -333,7 +333,9 @@ TEST(Mcl_ComparesWithOdometryAsTheUpdateBegan) {
     TestRobot r(o);
     MclTracking& mcl = r.chassis.mcl();
     r.chassis.moveDistance(48.0f, 3000, {}, true);
-    pros::delay(400);
+    // (between two of odometry's own updates, every 10 ms: read at the moment of
+    // one, the pose may be from before it once and from after it the next time)
+    pros::delay(405);
     mcl.update();
     const float before = r.chassis.getPose().x;
     pros::delay(20);
