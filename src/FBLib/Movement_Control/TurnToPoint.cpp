@@ -75,6 +75,7 @@ namespace {
 
 struct TurnCommand {
     float angular;  // CCW-positive command, limited to maxSpeed
+    float asked;    // what the PID asked for
     float error;    // resolved heading error (rad)
 };
 
@@ -82,7 +83,8 @@ TurnCommand computeTurn(float rawErrorRad, TurnDirectionResolver& resolver, floa
                         float minSpeed, float dt, const MotionContext& ctx) {
     TurnCommand cmd{};
     cmd.error = resolver.resolve(rawErrorRad);
-    cmd.angular = clamp(ctx.angularPID.update(cmd.error, dt), -maxSpeed, maxSpeed);
+    cmd.asked = ctx.angularPID.update(cmd.error, dt);
+    cmd.angular = clamp(cmd.asked, -maxSpeed, maxSpeed);
     // Toward the target; on the tick it is crossed (the motion's last), keep
     // turning the way it was
     float toward = (cmd.error >= 0.0f) ? 1.0f : -1.0f;
@@ -110,25 +112,26 @@ void reportTurn(MotionOutput& out, const TurnCommand& cmd, const TurnDirectionRe
     }
 }
 
-MotionOutput inPlaceTurn(const TurnCommand& cmd, float maxSpeed, float trackWidth) {
-    MotionOutput out = mixDrive(0.0f, cmd.angular, maxSpeed);
-    out.remaining = std::fabs(cmd.error) * trackWidth * 0.5f;  // wheel arc length
+MotionOutput inPlaceTurn(const TurnCommand& cmd, float maxSpeed, SpeedHold& hold, float dt, const MotionContext& ctx) {
+    MotionOutput out = hold.mix(0.0f, cmd.angular, cmd.asked, maxSpeed, dt, ctx);
+    out.remaining = std::fabs(cmd.error) * ctx.trackWidth * 0.5f;  // wheel arc length
     return out;
 }
 
 /// One tick of a swing with `error` radians to go
 template <class Params>
-MotionOutput swing(float error, SwingSide side, const Params& params, TurnDirectionResolver& resolver, float dt,
-                   const MotionContext& ctx) {
+MotionOutput swing(float error, SwingSide side, const Params& params, TurnDirectionResolver& resolver, SpeedHold& hold,
+                   float dt, const MotionContext& ctx) {
     const TurnCommand cmd = computeTurn(error, resolver, params.maxSpeed, params.minSpeed, dt, ctx);
+    const float drives = hold.swing(cmd.angular, cmd.asked, params.maxSpeed, dt, ctx);
     MotionOutput out;
     // Pivoting on a stationary side: the moving side alone sets the rotation.
     // Counter-clockwise needs the right side forward or the left side back.
     if (side == SwingSide::Left) {
         out.brakeLeft = true;
-        out.right = cmd.angular;
+        out.right = drives;
     } else {
-        out.left = -cmd.angular;
+        out.left = -drives;
         out.brakeRight = true;
     }
     out.remaining = std::fabs(cmd.error) * ctx.trackWidth;  // the moving wheel's arc
@@ -156,7 +159,7 @@ MotionGoal TurnToHeadingMotion::goal() const {
 MotionOutput TurnToHeadingMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, mTarget), mResolver, mParams.maxSpeed,
                                   mParams.minSpeed, dt, ctx);
-    MotionOutput out = inPlaceTurn(cmd, mParams.maxSpeed, ctx.trackWidth);
+    MotionOutput out = inPlaceTurn(cmd, mParams.maxSpeed, mHold, dt, ctx);
     reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, mParams.earlyExitRange, ctx);
     return out;
 }
@@ -184,7 +187,7 @@ MotionOutput TurnToPointMotion::update(const Pose& pose, float dt, const MotionC
     float desired = bearingToPoint(pose, mTargetX, mTargetY) - degToRad(mParams.offset);
     TurnCommand cmd = computeTurn(angleDiffRad(pose.theta, desired), mResolver, mParams.maxSpeed,
                                   mParams.minSpeed, dt, ctx);
-    MotionOutput out = inPlaceTurn(cmd, mParams.maxSpeed, ctx.trackWidth);
+    MotionOutput out = inPlaceTurn(cmd, mParams.maxSpeed, mHold, dt, ctx);
     reportTurn(out, cmd, mResolver, mParams.minSpeed, mParams.targetTolerance, mParams.earlyExitRange, ctx);
     return out;
 }
@@ -205,7 +208,7 @@ MotionGoal SwingMotion::goal() const {
 }
 
 MotionOutput SwingMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
-    return swing(angleDiffRad(pose.theta, mTarget), mSide, mParams, mResolver, dt, ctx);
+    return swing(angleDiffRad(pose.theta, mTarget), mSide, mParams, mResolver, mHold, dt, ctx);
 }
 
 // ============================================================================
@@ -224,7 +227,7 @@ MotionGoal SwingToPointMotion::goal() const {
 MotionOutput SwingToPointMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
     // Its centre moves as it swings, and the way to the point with it
     const float desired = bearingToPoint(pose, mTargetX, mTargetY) - degToRad(mParams.offset);
-    return swing(angleDiffRad(pose.theta, desired), mSide, mParams, mResolver, dt, ctx);
+    return swing(angleDiffRad(pose.theta, desired), mSide, mParams, mResolver, mHold, dt, ctx);
 }
 
 }  // namespace FBLIB

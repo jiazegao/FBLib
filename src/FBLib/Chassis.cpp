@@ -273,7 +273,7 @@ Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
     // MCL consume accumulated deltas without losing any ticks. It also keeps
     // the pose fresh during driver control, when no motion is running.
     mOdomTaskShouldStop = false;
-    mOdomTask = new pros::Task([this]() { runOdomTask(); });
+    mOdomTask = new pros::Task([this]() { runOdomTask(); }, "FBLib odometry");
 }
 
 void Chassis::joinTask(pros::Task*& task, uint32_t timeoutMs) {
@@ -897,7 +897,7 @@ void Chassis::recordResult(const MotionResult& result, bool dryRun) {
 void Chassis::ensureMotionTask() {
     if (mMotionTask == nullptr) {
         mTaskShouldStop = false;
-        mMotionTask = new pros::Task([this]() { runMotionTask(); });
+        mMotionTask = new pros::Task([this]() { runMotionTask(); }, "FBLib motion");
     }
 }
 
@@ -1028,7 +1028,7 @@ void Chassis::finishOffWallAt(uint32_t atMs, float distance, float onlyWithin, u
     mFinishArmed = true;
     if (mFinishTask == nullptr) {
         mFinishTaskShouldStop = false;
-        mFinishTask = new pros::Task([this]() { runFinishTask(); });
+        mFinishTask = new pros::Task([this]() { runFinishTask(); }, "FBLib finish");
     }
 }
 

@@ -55,7 +55,7 @@ void leftGeneralStart() {
     wait(300);
     drive(-30, -15);
     wait(400);
-    openClaw(150, 127);
+    openClaw(150, 70);
     wait(400);
     setAllianceBaseScored(2, true);
 
@@ -74,18 +74,17 @@ void leftGeneralStart() {
     clawListen(23.5, 23.5, 10.0f, 2500, 100);
     wait(500);
 
-    // Score second pin
+ // Score second pin
     setPinAndCupDisability(3, true);
-    setLift(LIFT_HEIGHTS[FIRST_STACK]);
-    turnToHeading(240, 350, {}, true);
-    moveToPoint(47, 23, 600, {.forwards = false}, true);
+    setLift(LIFT_HEIGHTS[SECOND_STACK]);
+    turnToHeading(240, 400, {}, true);
+    moveToPoint(47, 24.5, 500, {.forwards = false}, true);
+    moveToPoint(47, 23.5, 600, {.forwards = false, .maxSpeed = 60}, true);
+    setLift(LIFT_HEIGHTS[IDLE_HEIGHT], 127.0f);
     wait(600);
-    setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
-    moveToPoint(47, 23.5, 500, {.forwards = false, .maxSpeed = 50}, true);
-    wait(400);
     openClaw(150, 127);
     // reverseClawIntake(20);
-    wait(100);
+    wait(500);
 
     // Grab third pin
     moveToPoint(38, 39, 900, {}, true);
@@ -93,7 +92,7 @@ void leftGeneralStart() {
     moveToPoint(47.5, 47.5, 600, {.forwards = false, .maxSpeed = 50}, true);
     wait(100);
     startClawIntake(127);
-    clawListen(47.5, 47.5, 11.0f, 1200, 100);
+    clawListen(47.5, 47.5, 11.5f, 1500, 100);
     wait(500);
 }
 
@@ -113,7 +112,7 @@ void left5pin() {
     wait(100);
     // Grab fourth pin
     moveToPoint(47.5, 38, 800, {.maxSpeed = 80}, true);
-    wait(300);
+    wait(400);
     setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
     openClaw(100, 127);
     turnToPoint(66, 23.5, 500, {.offset = 180}, false);
@@ -163,7 +162,7 @@ void left5pinElims() {
     wait(300);
     drive(-30, -15);
     wait(400);
-    openClaw(150, 127);
+    openClaw(150, 77);
     wait(400);
     setAllianceBaseScored(2, true);
     
@@ -695,19 +694,19 @@ void right4pin() {
     setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
     // drop pin
     wait(1000);
-    drive(-15, -50);
+    drive(-25, -50);
     wait(200);
-    openClaw(150, 127);
+    openClaw(150, 60);
     wait(100);
     setAllianceBaseScored(3, true);
 
     // Grab second pin
-    turnToPoint(8, 48.5, 300, {}, true);
-    moveToPoint(8, 48.5, 600, {}, true);
+    turnToPoint(7, 48.5, 300, {}, true);
+    moveToPoint(7, 48.5, 600, {}, true);
     wait(400);
     setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
     hardResetClaw();
-    turnToPoint(23, 68, 500, {.offset = 180}, false);
+    turnToPoint(24, 68, 500, {.offset = 180}, false);
     drive(-50, -50);
     startClawIntake(127);
     openClaw(100, 127);
@@ -733,11 +732,11 @@ void right4pin() {
     wait(100);
 
     // Grab third pin
-    moveToPoint(-7, 47.5, 800, {.maxSpeed = 80}, true);
+    moveToPoint(-8, 47.5, 800, {.maxSpeed = 80}, true);
     wait(400);
     setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
     closeClaw(127);
-    turnToPoint(-23, 68, 500, {.offset = 180}, false);
+    turnToPoint(-24.5, 68, 500, {.offset = 180}, false);
     drive(-50, -50);
     startClawIntake(127);
     openClaw(100, 127);
@@ -803,12 +802,12 @@ void right4pinElims() {
 
     // Score first pin
     drive(-127, -16);
-    setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
+    setLift(LIFT_HEIGHTS[IDLE_HEIGHT]-100);
     // drop pin
-    wait(1000);
-    drive(-15, -50);
+    wait(1200);
+    drive(-25, -50);
     wait(200);
-    openClaw(150, 127);
+    openClaw(150, 40);
     wait(100);
     setAllianceBaseScored(3, true);
 
@@ -818,54 +817,54 @@ void right4pinElims() {
     wait(400);
     setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
     hardResetClaw();
-    turnToPoint(23, 68, 500, {.offset = 180}, false);
+    turnToPoint(24, 67, 500, {.offset = 180}, false);
     drive(-50, -50);
     startClawIntake(127);
     openClaw(100, 127);
-    wait(550);
+    wait(650);
     drive(-90, -15);
-    wait(240);
+    wait(400);
     closeClaw(127);
     wait(300);
 
     // Score second pin
-    turnToHeading(260, 400, {}, true);
-    moveToPoint(0, 50, 600, {}, true);
+    turnToHeading(260, 400, {});
+    moveToPoint(0, 50, 600, {});
     setLift(LIFT_HEIGHTS[GRAB_HEIGHT]);
-    turnToPoint(23.5, 47.5, 800, {.offset = 180}, true);
+    turnToPoint(23.5, 46, 800, {.offset = 180}, true);
     wait(400);
-    setLift(LIFT_HEIGHTS[SECOND_STACK]);
-    moveToPoint(23.5, 47.5, 1200, {.forwards = false, .maxSpeed = 60}, true);
+    setLift(LIFT_HEIGHTS[FIRST_STACK]);
+    moveToPoint(24, 46, 1200, {.forwards = false, .maxSpeed = 60}, true);
     wait(600);
     setLift(800.0f);
     wait(500);
     openClaw(130, 127);
-    reverseClawIntake(20);
-    wait(100);
+    // reverseClawIntake(20);
+    wait(200);
 
     // Grab third pin
-    moveToPoint(-7, 47.5, 1600, {}, true);
+    moveToPoint(-10, 46, 1600, {}, true);
     wait(400);
     setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
     closeClaw(127);
-    turnToPoint(-23, 68, 800, {.offset = 180}, false);
+    turnToPoint(-21.5 , 66, 1200, {.offset = 180}, false);
     drive(-50, -50);
     startClawIntake(127);
     openClaw(100, 127);
-    wait(550);
-    drive(-15, -90);
-    wait(240);
+    wait(700);
+    drive(-25, -90);
+    wait(650);
     closeClaw(127);
     wait(300);
 
     // Score third pin
     turnToHeading(100, 400, {}, true);
     moveToPoint(0, 50, 600, {}, true);
-    setLift(LIFT_HEIGHTS[GRAB_HEIGHT]);
-    turnToPoint(23.5, 47.5, 600, {.offset = 180}, true);
+    setLift(LIFT_HEIGHTS[IDLE_HEIGHT]);
+    turnToPoint(23.5, 46, 600, {.offset = 180}, true);
     wait(400);
     setLift(LIFT_HEIGHTS[SECOND_STACK]);
-    moveToPoint(23.5, 47.5, 1200, {.forwards = false, .maxSpeed = 60}, true);
+    moveToPoint(23.5, 46, 1200, {.forwards = false, .maxSpeed = 60}, true);
     wait(600);
     setLift(800.0f);
     wait(500);

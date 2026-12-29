@@ -191,6 +191,14 @@ inline void draw_clear(const std::string& layer) {
     test::draw("clear " + layer);
 }
 
+inline void draw_point(const std::string& layer, double x, double y, Color color = Color::violet, double size_px = 3) {
+    test::draw("point", layer, {x, y, size_px}, color);
+}
+
+inline void draw_pose(const std::string& layer, double x, double y, double theta_deg, Color color = Color::violet) {
+    test::draw("pose", layer, {x, y, 90.0 - theta_deg}, color);
+}
+
 inline void draw_line(const std::string& layer, double x1, double y1, double x2, double y2, Color color = Color::violet) {
     test::draw("line", layer, {x1, y1, x2, y2}, color);
 }

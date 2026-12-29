@@ -1,9 +1,11 @@
-# The 2026-27 field as this robot's distance sensors see it, as the vexsim simulator models it
-# (https://github.com/jiazegao/vexsim).
-# Copied from vexsim's examples/fields/1239e_six_bar_as_logged.yaml (its commit 1d14dbd). The
-# notes below are that file's, and the "PLAN.md", "docs/" and other files they name are
-# vexsim's. Copy it again when vexsim's model of this field changes. sim/README.md says how
-# it is used.
+# The 2026-27 field for the vexsim simulator (https://github.com/jiazegao/vexsim), as this robot's
+# distance sensors see it. sim/README.md says how it is used. This file is FBLib's own: change it
+# here, when the field changes or the team's logs say more.
+#
+# It began as a copy of vexsim's examples/fields/1239e_six_bar_as_logged.yaml (at its commit
+# 1d14dbd), which vexsim has dropped since. The notes below are that file's: the "PLAN.md",
+# "docs/" and other files they name are vexsim's as they were then. What vexsim has of the game's
+# field now is examples/fields/v5rc_override.yaml, every element in its real shape and height.
 #
 # The six-bar's field (1239e_six_bar.yaml) as team 1239E's distance sensors see it (PLAN.md
 # section 21, phase 25.6), for the robot as logged (examples/robots/1239e_six_bar_as_logged.yaml).
@@ -25,7 +27,7 @@
 #   have for it (the packet, 4.8: walls 89, stacks 58, loaders 49, pins and cups 37, alliance
 #   bases 20); the neutral bases and the center weren't measured, and stay a wall's.
 #
-# Changed here since, not in vexsim's file: no distance sensor sees an alliance base with nothing on
+# Changed here since: no distance sensor sees an alliance base with nothing on
 # it (seen_within_in), as 1239E finds: in the team's MCL logs of 11/29, 0-9% of the beams that meet
 # one give a reading the code uses (vexsim's docs/mcl-replay.md). The robot's calibration runs of
 # 2026-12-26 say less: within 20 in the sensors then noted as low looked past two of them in 21

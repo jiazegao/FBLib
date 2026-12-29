@@ -33,6 +33,9 @@ namespace FBLIB {
 // own lift or claw), 3 low confidence, 4 its beam crosses a disabling
 // obstacle, 5 the wall-angle gate.
 //
+// The estimate is of where the robot was as the update began, about
+// COMPUTE_MS before the time; the chassis's pose in the stats is of the time.
+//
 // Each sensor's line has the sensor where the estimate *before* this update
 // puts it, at this update's heading, as 1239E's logs have it. (The filter
 // itself compares the reading from where the robot was when it was taken,

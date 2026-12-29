@@ -1,6 +1,7 @@
 #pragma once
 
-// 1239E's six-bar robot on FBLib: ported from 1239E_2026-27, six-bar branch (6e8f735, 12/7/26).
+// 1239E's six-bar robot on FBLib: ported from 1239E_2026-27, six-bar branch (6e8f735, 12/7/26; the
+// routes as of 686fe20, 12/8, and the sensors' places as of a145d46, 12/26).
 // LemLib's chassis, the six-bar's own MclTracking/RclTracking and its ScaledIMU are FBLib's here;
 // see "Six-bar branch" in README.md for every change made for that.
 

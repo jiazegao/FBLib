@@ -56,12 +56,33 @@ RclTracking::~RclTracking() {
 // Sensor management
 // ============================================================================
 
+namespace {
+/// The moment `ms` from now, by pros::micros()
+std::uint64_t fromNow(float ms) {
+    return pros::micros() + static_cast<std::uint64_t>(std::max(ms, 0.0f) * 1000.0f);
+}
+}  // namespace
+
+void RclTracking::expireUnlocked() {
+    const std::uint64_t now = pros::micros();
+    for (int i = 0; i < MAX_DISTANCE_SENSORS; i++) {
+        if (mDisabledUntilUs[i] != 0 && now >= mDisabledUntilUs[i]) {
+            mSensors[i].enabled = true;
+            mDisabledUntilUs[i] = 0;
+        }
+    }
+    auto over = [now](const auto& obstacle) { return obstacle.untilUs != 0 && now >= obstacle.untilUs; };
+    std::erase_if(mLineObstacles, over);
+    std::erase_if(mCircleObstacles, over);
+}
+
 void RclTracking::setSensor(int index, pros::Distance* sensor, const Pose& mountOffset) {
     if (index < 0 || index >= MAX_DISTANCE_SENSORS) return;
     std::lock_guard<pros::Mutex> lock(mMutex);
     mSensors[index].sensor = sensor;
     mSensors[index].mountOffset = mountOffset;
     mSensors[index].enabled = true;
+    mDisabledUntilUs[index] = 0;
 }
 
 void RclTracking::setSensorCalibration(const std::array<SensorCalibration, MAX_DISTANCE_SENSORS>& calibration) {
@@ -78,13 +99,13 @@ void RclTracking::configureSensors(const std::array<pros::Distance*, MAX_DISTANC
             mSensors[i].sensor       = sensors[i];
             mSensors[i].mountOffset  = mounts[i];
             mSensors[i].enabled      = true;
-            mDisableTimers[i]        = 0.0f;
+            mDisabledUntilUs[i]      = 0;
             activeCount++;
         } else {
             mSensors[i].sensor       = nullptr;
             mSensors[i].mountOffset  = {};
             mSensors[i].enabled      = false;
-            mDisableTimers[i]        = 0.0f;
+            mDisabledUntilUs[i]      = 0;
         }
     }
     // Informational only — every slot is scanned (null/disabled ones are
@@ -96,19 +117,21 @@ void RclTracking::enableSensor(int index) {
     if (index < 0 || index >= MAX_DISTANCE_SENSORS) return;
     std::lock_guard<pros::Mutex> lock(mMutex);
     mSensors[index].enabled = true;
+    mDisabledUntilUs[index] = 0;
 }
 
 void RclTracking::disableSensor(int index) {
     if (index < 0 || index >= MAX_DISTANCE_SENSORS) return;
     std::lock_guard<pros::Mutex> lock(mMutex);
     mSensors[index].enabled = false;
+    mDisabledUntilUs[index] = 0;  // (until it's enabled)
 }
 
 void RclTracking::disableSensorFor(int index, float durationMs) {
     if (index < 0 || index >= MAX_DISTANCE_SENSORS) return;
     std::lock_guard<pros::Mutex> lock(mMutex);
     mSensors[index].enabled = false;
-    mDisableTimers[index] = durationMs;
+    mDisabledUntilUs[index] = fromNow(durationMs);
 }
 
 // ============================================================================
@@ -117,12 +140,14 @@ void RclTracking::disableSensorFor(int index, float durationMs) {
 
 void RclTracking::addLineObstacle(float x1, float y1, float x2, float y2, float lifetimeMs) {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    mLineObstacles.push_back({x1, y1, x2, y2, lifetimeMs});
+    expireUnlocked();
+    mLineObstacles.push_back({{x1, y1, x2, y2, lifetimeMs}, lifetimeMs > 0.0f ? fromNow(lifetimeMs) : 0});
 }
 
 void RclTracking::addCircleObstacle(float x, float y, float radius, float lifetimeMs) {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    mCircleObstacles.push_back({x, y, radius, lifetimeMs});
+    expireUnlocked();
+    mCircleObstacles.push_back({{x, y, radius, lifetimeMs}, lifetimeMs > 0.0f ? fromNow(lifetimeMs) : 0});
 }
 
 void RclTracking::clearObstacles() {
@@ -246,6 +271,7 @@ void RclTracking::updateSensorPoses(const Pose& robotPose) {
 }
 
 void RclTracking::updateSensorPosesUnlocked(const Pose& robotPose) {
+    expireUnlocked();
     for (int i = 0; i < MAX_DISTANCE_SENSORS; i++) {
         auto& s = mSensors[i];
         if (!s.enabled || s.sensor == nullptr) {
@@ -385,6 +411,7 @@ std::pair<CoordType, float> RclTracking::getBotCoordFromSensor(int index, const 
     while (true) {
         {
             std::lock_guard<pros::Mutex> lock(mMutex);
+            expireUnlocked();
             const auto& s = mSensors[index];
             if (!s.enabled || s.sensor == nullptr) return {CoordType::INVALID, 0.0f};
             const int mm = s.sensor->get();
@@ -487,7 +514,7 @@ Pose RclTracking::estimateUnlocked(const Pose& odomPose) const {
 
 void RclTracking::update() {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    tickTimersUnlocked();
+    expireUnlocked();
 
     std::array<float, MAX_DISTANCE_SENSORS> readings;
     for (int i = 0; i < MAX_DISTANCE_SENSORS; i++) {
@@ -552,51 +579,12 @@ int RclTracking::fixUnlocked(const std::array<float, MAX_DISTANCE_SENSORS>& read
     return xCount + yCount;
 }
 
-void RclTracking::tickTimersUnlocked() {
-    // Update sensor disable timers
-    for (int i = 0; i < MAX_DISTANCE_SENSORS; i++) {
-        if (mDisableTimers[i] > 0.0f) {
-            mDisableTimers[i] -= mConfig.updatePeriodMs;
-            if (mDisableTimers[i] <= 0.0f) {
-                mSensors[i].enabled = true;
-                mDisableTimers[i] = 0.0f;
-            }
-        }
-    }
-
-    // Decrement temporary obstacle lifetimes and mark expired ones
-    // Permanent obstacles (lifetimeMs == 0) are never removed.
-    // Temporary obstacles (lifetimeMs > 0) count down each update;
-    // when they cross 0 they are set to -1.0f to flag removal.
-    for (auto& o : mLineObstacles) {
-        if (o.lifetimeMs > 0.0f) {
-            o.lifetimeMs -= mConfig.updatePeriodMs;
-            if (o.lifetimeMs <= 0.0f) o.lifetimeMs = -1.0f;
-        }
-    }
-    for (auto& o : mCircleObstacles) {
-        if (o.lifetimeMs > 0.0f) {
-            o.lifetimeMs -= mConfig.updatePeriodMs;
-            if (o.lifetimeMs <= 0.0f) o.lifetimeMs = -1.0f;
-        }
-    }
-
-    // Remove obstacles flagged for deletion
-    mLineObstacles.erase(
-        std::remove_if(mLineObstacles.begin(), mLineObstacles.end(),
-                       [](const LineObstacle& o) { return o.lifetimeMs < 0.0f; }),
-        mLineObstacles.end());
-    mCircleObstacles.erase(
-        std::remove_if(mCircleObstacles.begin(), mCircleObstacles.end(),
-                       [](const CircleObstacle& o) { return o.lifetimeMs < 0.0f; }),
-        mCircleObstacles.end());
-}
-
 // ============================================================================
 // Accumulation
 // ============================================================================
 
 void RclTracking::sampleUnlocked() {
+    expireUnlocked();
     for (int i = 0; i < MAX_DISTANCE_SENSORS; i++) {
         const auto& s = mSensors[i];
         if (!s.enabled || s.sensor == nullptr) continue;
@@ -625,6 +613,7 @@ int RclTracking::stopAccumulating(bool applyToOdometry) {
         any = any || mSamples[i] > 0;
     }
     if (!any) return 0;
+    expireUnlocked();
     const int used = fixUnlocked(readings);
     if (applyToOdometry && used > 0) {
         // Jump the odometry to the estimate (the fix moves with it)
@@ -694,7 +683,8 @@ void RclTracking::syncUnlocked() {
 
 bool RclTracking::updateBotPoseFromBestSensor() {
     std::lock_guard<pros::Mutex> lock(mMutex);
-    updateSensorPosesUnlocked(mOdom.getPose());
+    const Pose odomPose = mOdom.getPose();
+    updateSensorPosesUnlocked(odomPose);
 
     int bestIndex = -1;
     float bestDist = 999.0f;
@@ -715,8 +705,8 @@ bool RclTracking::updateBotPoseFromBestSensor() {
     if (type == CoordType::INVALID) return false;
 
     // Only update the coordinate that this sensor constrains.
-    // The other coordinate stays at the odometry value.
-    Pose odomPose = mOdom.getPose();
+    // The other coordinate stays at the odometry value. (Against the pose the
+    // sensors were placed by, so that what the robot drove since is kept.)
     if (type == CoordType::X) {
         mOdom.translate(coord - odomPose.x, 0.0f);
     } else {
@@ -750,7 +740,7 @@ void RclTracking::startTracking() {
     if (mTask == nullptr) {
         mRunning = true;
         setRclPose(mOdom.getPose());
-        mTask = new pros::Task([this]() { run(); });
+        mTask = new pros::Task([this]() { run(); }, "FBLib RCL");
     }
 }
 

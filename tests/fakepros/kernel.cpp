@@ -194,6 +194,13 @@ int liveTaskCount() {
     return static_cast<int>(K().tasks.size());
 }
 
+std::vector<std::string> liveTaskNames() {
+    Lock lk(K().m);
+    std::vector<std::string> names;
+    for (const TaskCtl* t : K().tasks) names.push_back(t->name);
+    return names;
+}
+
 }  // namespace fakepros
 
 // ---------------------------------------------------------------------------

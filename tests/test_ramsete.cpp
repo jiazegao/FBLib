@@ -620,3 +620,65 @@ TEST(MoveThrough_StartsItsPathWhereTheRobotIs) {
     // it ends the way the last stretch goes: from (30, -4) to (48, 4)
     CHECK_LT(r.trueHeadingErrorDeg(stdRadToVexDeg(std::atan2(8.0f, 18.0f))), 3.0f);
 }
+
+// A path to a point behind the robot sets off the way it faces and doubles back,
+// tighter than any robot can drive. RAMSETE's law stood still there, back and
+// forth on the spot, until the motion ended Stalled. It turns to its path now
+// and goes on, on the robot and in a preview, backwards too.
+TEST(MoveThrough_SetsOffForAPointBehindIt) {
+    for (float limit : {0.0f, 13.0f}) {
+        int stuck = 0, longest = 0;
+        float worst = 0.0f;
+        for (bool forwards : {true, false}) {
+            for (float degrees : {105.0f, 120.0f, 150.0f, 170.0f, 180.0f, -135.0f}) {
+                for (float inches : {20.0f, 36.0f, 56.0f}) {
+                    RobotOptions o;
+                    o.start = {0.0f, 0.0f, 0.0f};
+                    o.config.maxLateralAccel = limit;
+                    const float way = degToRad(degrees) + (forwards ? 0.0f : PI);
+                    const std::vector<Pose> points{{inches * std::cos(way), inches * std::sin(way)}};
+                    for (bool preview : {false, true}) {
+                        TestRobot r(o);
+                        r.chassis.setDryRun(preview);
+                        const MotionResult result = r.chassis.moveThrough(points, 0, {.forwards = forwards});
+                        const Pose end = preview ? r.chassis.getPose() : r.world.pose();
+                        r.chassis.setDryRun(false);
+                        stuck += result.exit != MotionExit::Settled;
+                        longest = std::max(longest, static_cast<int>(result.durationMs));
+                        worst = std::max(worst, distanceToPoint(end, points[0].x, points[0].y));
+                    }
+                }
+            }
+        }
+        fbtest::note(fbtest::format("limit %.0f: %d of 72 didn't settle, %.2f in off at most, %d ms the longest", limit, stuck, worst, longest));
+        CHECK_EQ(stuck, 0);
+        CHECK_LT(worst, 1.3f);
+        CHECK_LT(longest, 6500);
+    }
+    // moveRAMSETE along the same path, as poses
+    RobotOptions o;
+    o.start = {0.0f, 0.0f, 0.0f};
+    TestRobot r(o);
+    CHECK(r.chassis.moveRAMSETE(pathThrough(o.start, {{-24.0f, 20.0f}})).exit == MotionExit::Settled);
+    CHECK_LT(r.trueDistanceTo(-24.0f, 20.0f), 1.3f);
+}
+
+// It is stuck only where its own law keeps it on the spot: a robot that is held
+// on a path it could follow is told to drive on along it, as before
+TEST(Ramsete_AHeldRobotIsntLostOnItsPath) {
+    PID lateral(PIDGains{10.0f}), angular(PIDGains{170.0f});
+    MotionContext ctx{lateral, angular, 12.0f, 64.0f};
+    ctx.atRest = false;
+    const std::vector<Pose> path = pathThrough({}, {{30.0f, 0.0f}, {50.0f, 20.0f}});
+    RamseteMotion motion(path, {});
+    motion.start({}, ctx);
+    const Pose held{0.0f, 3.0f, 0.0f};  // three inches beside it
+    MotionOutput before, after;
+    for (int tick = 0; tick < 200; tick++) {
+        after = motion.update(held, 0.01f, ctx);
+        if (tick == 25) before = after;
+    }
+    CHECK_GT(after.left + after.right, before.left + before.right);  // (the path's speed rises with the time)
+    CHECK_GT(after.left - after.right, 10.0f);                       // (it steers back to it)
+    CHECK_LT(after.left - after.right, 90.0f);                       // (72; the angular PID, at the path ahead, 111)
+}

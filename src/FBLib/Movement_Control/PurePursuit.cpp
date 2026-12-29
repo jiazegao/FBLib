@@ -73,6 +73,7 @@ void PurePursuitMotion::plan(const Pose& pose, const MotionContext& ctx) {
     mDriven = std::numeric_limits<float>::infinity();  // (its first command is the path's, which goes
                                                        // on from the speed the robot has)
     mHold.reset();
+    mTurn.reset();
     mLeast = std::numeric_limits<float>::infinity();
     mShoves = 0;
     mSettling = false;
@@ -168,7 +169,7 @@ MotionOutput PurePursuitMotion::pursue(const Pose& pose, float dt, const MotionC
         forward = std::min(lateral + mHold.forward(lateral, ctx), std::max(speed.brake, lateral));
     }
 
-    MotionOutput drive = mixDrive(forward, angular, mParams.maxSpeed);
+    MotionOutput drive = mTurn.mix(forward, angular, 127.0f, mParams.maxSpeed, dt, ctx);
     drive.distanceError = distToEnd;
     drive.headingError = headingError;
     report(drive, pose, error * halfTrack);

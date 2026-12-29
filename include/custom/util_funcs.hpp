@@ -17,7 +17,9 @@ void shake(int repeats, int time);
 // is {.offset = 180} in FBLib.
 // vexsim: point(x, y)
 void moveToPoint(float x, float y, int timeout, FBLIB::MoveToPointParams params = {}, bool async = true);
+// vexsim: turn_to_point(x, y)
 void turnToPoint(float x, float y, int timeout, FBLIB::TurnToPointParams params = {}, bool async = true);
+// vexsim: turn_to_heading(theta)
 void turnToHeading(float theta, int timeout, FBLIB::TurntoHeadingParams params = {}, bool async = true);
 // pros::delay() and a direct drive command (leftMotors.move(left); rightMotors.move(right);) that a
 // selector preview skips
