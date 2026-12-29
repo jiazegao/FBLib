@@ -229,7 +229,7 @@ In the app they are a form: the run bar's *Settings*. Each box shows the value t
 
 | File | Contents |
 |---|---|
-| [robot.yaml](robot.yaml) | 1239E's six-bar robot as vexsim models it: the drive with its two 5.5 W motors, the mass, the tracking wheel, the six distance sensors with the errors the team's SD-card logs show. A copy of vexsim's `examples/robots/1239e_six_bar_as_logged.yaml`; its header says from which commit |
+| [robot.yaml](robot.yaml) | 1239E's six-bar robot: the drive with its two 5.5 W motors, the mass, the tracking wheel, the six distance sensors with the errors the team's SD-card logs show. FBLib's own file, begun as a copy of one that vexsim has dropped since; its header says what vexsim has of this robot now |
 | [field.yaml](field.yaml) | The 2026-27 field: walls, bases, and the pins and scored bases a routine can take away or add |
 | [scenarios/](scenarios) | The five benchmarks |
 | [check.py](check.py) | What a push has to keep true in the simulator (below) |
@@ -285,4 +285,4 @@ The limits are wide: they catch a change that breaks a routine, not one that mak
 - **The match robot.** `robot.yaml` has the lift's motor 19 alone; motor 20, plugged in for skills, isn't in it (vexsim says so as a run starts). The saved run *Skills* runs `skills()` by its name with the Match/Skills button off, so the lift's heights are the match's.
 - **Three-wire (ADI) devices** aren't simulated: pneumatics remember their value, inputs read 0.
 - **The brain screen** is a stand-in: the selector and the preview build and run, and nothing is drawn.
-- **The simulated robot's file is a copy.** When vexsim's model of this robot changes, copy it again.
+- **The simulated robot's file is FBLib's own.** It doesn't follow vexsim's model of this robot, `1239e_six_bar_cad_match.yaml`; its header says how the two differ.
