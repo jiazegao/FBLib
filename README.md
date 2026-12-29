@@ -513,7 +513,7 @@ The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a
 
 The mechanism functions do nothing during a selector preview, and the routes' waits (FBLib's `wait()`) are skipped there. A preview therefore takes milliseconds and moves only the simulated drivetrain.
 
-`startAutonomous()` starts the autonomous clock, puts the field's groups back as they start (alliance bases unscored, every pin there, no exclusion lines) and arms `finishOffWallAt(14700)`. The routes keep 1239E's LemLib timeline, in which the last motion only starts at about 14.1 s (left) and 14.2 s (right): in the simulator the robot is still 5-9" from the neutral base when autonomous ends at 15 s. Tighten the routes' timeouts on the robot.
+`startAutonomous()` starts the autonomous clock, puts the field's groups back as they start (alliance bases unscored, every pin there, no exclusion lines) and arms `finishOffWallAt(14700)`. The routes keep 1239E's LemLib timeline up to the fourth pin. From there on the drive's times are shorter, by 0.7 s (left) and 0.8 s (right), since the last drive ended past 15 s: in the simulator it is over by 14.6 s now, 14.9 s at the latest. Set these on your robot.
 
 Porting a LemLib route:
 - **Poses:** `chassis.setPose(x, y, deg)` becomes `chassis.setPose({x, y, vexToStdRad(deg)})`.

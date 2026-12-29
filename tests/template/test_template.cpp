@@ -125,12 +125,11 @@ TEST(Template_PreviewsComplete) {
 // it: the front sensor fixes the first at the start, and MCL has to find the
 // second.
 //
-// The routes keep 1239E's LemLib timeline (12/5/26), in which the last motion
-// only starts at about 14.1 s on the left and 14.2 s on the right: when
-// autonomous ends at 15 s the robot is still backing onto the neutral base
-// (about 8" short on the left, 6" on the right, here), and the lift move
-// after it never runs in a match. So the robot is checked at 15 s, on its way
-// and where odometry thinks it is, and again once the motion has finished.
+// The routes keep 1239E's LemLib timeline (12/5/26), but for the drive's times
+// from the fourth pin on: with those the last motion only started at about
+// 14.1 s on the left and 14.2 s on the right, and at 15 s the robot was still
+// 6 to 8" from the neutral base, with the lift move after it to come. So it
+// has to be over by then, and the robot is checked at 15 s.
 TEST(Template_RoutesRunWithinAutonomous) {
     setUpOnce();
     for (const Route& route : ROUTES) {
@@ -154,6 +153,7 @@ TEST(Template_RoutesRunWithinAutonomous) {
         });
         route.run();
         robot::chassis.waitUntilSettled();
+        const std::uint32_t overMs = robot::chassis.autonElapsedMs();
         const MclTracking::Stats stats = robot::chassis.mcl().stats();
         robot::chassis.mcl().stopTracking();
         robot::chassis.disarmFinish();
@@ -163,16 +163,18 @@ TEST(Template_RoutesRunWithinAutonomous) {
         const Pose truth = world.pose();
         const Pose believed = robot::chassis.getPose();
         const float toTargetAt15 = std::hypot(atEnd.truth.x - route.endX, atEnd.truth.y - route.endY);
-        fbtest::note(fbtest::format("%s at 15 s: (%.2f, %.2f), %.2f in from the target, odometry %.2f in off; "
+        fbtest::note(fbtest::format("%s, over after %u ms. At 15 s: (%.2f, %.2f), %.2f in from the target, odometry %.2f in off; "
                                     "settled at (%.2f, %.2f), odometry %.2f in off",
-                                    route.name, atEnd.truth.x, atEnd.truth.y, toTargetAt15,
+                                    route.name, static_cast<unsigned>(overMs), atEnd.truth.x, atEnd.truth.y, toTargetAt15,
                                     std::hypot(atEnd.truth.x - atEnd.believed.x, atEnd.truth.y - atEnd.believed.y),
                                     truth.x, truth.y, std::hypot(truth.x - believed.x, truth.y - believed.y)));
         fbtest::note(fbtest::format("  MCL: %u updates every %.0f ms (at most %.0f), %u resamples, %u collapses",
                                     stats.updates, stats.periodMedianMs, stats.periodMaxMs, stats.resamples,
                                     stats.collapses));
         // Odometry 0.2-0.6" off with MCL, 1.2-1.8" without (its correction off)
-        CHECK_LT(toTargetAt15, 16.0f);  // past the last waypoint, 23.5" out
+        CHECK_LT(overMs, 15000u);  // (at the latest when its time is up)
+        CHECK_LT(robot::chassis.lastResult().distanceError, 1.5f);
+        CHECK_LT(toTargetAt15, 1.5f);
         CHECK_LT(std::hypot(atEnd.truth.x - atEnd.believed.x, atEnd.truth.y - atEnd.believed.y), 1.0f);
         CHECK_LT(std::hypot(truth.x - route.endX, truth.y - route.endY), 1.5f);
         CHECK_LT(std::hypot(truth.x - believed.x, truth.y - believed.y), 1.0f);
