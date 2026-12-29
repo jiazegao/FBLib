@@ -47,13 +47,13 @@ The run ends with a table of the motions FBLib made (L_5P, seed 0):
 ```
   the motions the robot code reported (18), each against its own target:
       #    ended    took  motion                                       how it ended  really off        it thought        still moving
-      1     3.35    0.80  moveToPoint (35, 17)                         timeout       3.89 in           1.44 in           17.7 in/s, 350°/s
-      2     3.80    0.45  turnToPoint to face (23.5, 23.5), 180° off   timeout       83.4°             86.9°             0.8 in/s, 396°/s
+      1     3.35    0.80  moveToPoint (35, 17)                         timeout       3.58 in           1.15 in           13.7 in/s, 304°/s
+      2     3.80    0.45  turnToPoint to face (23.5, 23.5), 180° off   timeout       64.0°             69.4°             0.2 in/s, 411°/s
      ...
-      6     5.46    0.09  moveDistance (47.2532, 22.8607)              settled       0.77 in           0.73 in           0.5 in/s, 0°/s
+      6     5.59    0.28  moveDistance (47.0653, 25.3235)              settled       0.33 in           0.08 in           0.1 in/s, 4°/s
      ...
-     18    15.17    1.06  moveToPoint (47.5, -23.5)                    settled       0.61 in           0.49 in           0.7 in/s, 0°/s
-  autonomous took 14.92 s; when it ended the robot was 14.86 in from the nearest wall (clear of the perimeter)
+     18    15.73    1.08  moveToPoint (47.5, -23.5)                    settled       0.77 in           0.65 in           0.9 in/s, 0°/s
+  autonomous took 15.46 s, 0.46 s past its time; when its time was up the robot was 15.59 in from the nearest wall (clear of the perimeter)
 ```
 
 | Column | Meaning |
@@ -85,13 +85,14 @@ vexsim sweep --runs L_5P --vary FBLIB_STOP_SPEED=4,8 --seeds 10    # one that is
 [.vexsim/sweeps.yaml](../.vexsim/sweeps.yaml) has the saved ones. For each run and variation a sweep prints the autonomous time, the perimeter check, how far FBLib's pose was from the truth, and each motion over the trials:
 
 ```
-  autonomous: 14.92 / 14.92 / 14.92 s (mean / p95 / max), all within its 15 s
-  at its end: clear of the perimeter in 8 of 8 (the nearest wall 13.89 in away at the closest)
-  the code's position: off by 1.00 in on average, 0.83 / 1.08 / 1.11 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 0 of 8
+  autonomous: 15.46 / 15.46 / 15.46 s (mean / p95 / max), 8 of 8 past its 15 s
+  at its end: clear of the perimeter in 8 of 8 (the nearest wall 14.31 in away at the closest)
+  clear of the walls at 15 s in 8 of 8
+  the code's position: off by 0.88 in on average, 0.61 / 0.95 / 1.00 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 0 of 8
     #  step                                         ended (s)  really off: mean / p95 / max    it thought    how it ended
-    1  moveToPoint (35, 17)                              3.35  3.36 / 4.70 / 4.80 in           2.18 in       timeout 8
+    1  moveToPoint (35, 17)                              3.35  2.96 / 4.11 / 4.24 in           1.74 in       timeout 8
    ...
-   18  moveToPoint (47.5, -23.5)                        15.29  1.01 / 1.62 / 1.75 in           0.98 in       settled 5, stopped 3
+   18  moveToPoint (47.5, -23.5)                        15.85  0.98 / 1.44 / 1.47 in           0.96 in       stopped 4, settled 4
 ```
 
 A sweep with more than one variation ends with them ranked, by how far FBLib's position was from the truth. That ranks localization, not the routine: for gains, read each variation's motions (above) too. The result is kept in `.vexsim/sweeps/` (`result.json`, `trials.csv`, and `steps.csv` with every motion of every trial), and the app's Sweeps page shows it.
@@ -141,7 +142,7 @@ vexsim routines .             # the routines, and where each is defined
 - **Its steps.** The routines call the program's helpers ([util_funcs.hpp](../include/custom/util_funcs.hpp)), not FBLib's motions directly. A `// vexsim:` comment above a helper's declaration says how it moves the robot: `moveToPoint()` goes to (x, y), so the maker draws it and its point drags; `moveForward()` drives `inches` along the heading; `wait()` is a pause, which the selector's preview skips. `turnToPoint()`, `turnToHeading()`, `drive()` and the mechanisms' calls are calls: no such comment describes a turn to a point or a heading. An argument that isn't a number, `true`, `false` or an enum's value (`{.offset = 180}`, `LIFT_HEIGHTS[SECOND_STACK]`) is code: it can be changed as text, but not dragged.
 - **The plan** is FBLib's own dry run of the routine, what the selector previews, and each run of the routine is drawn beside it. vexsim compiles the routine's file before each run, with a call before and after each step on that step's own line.
 
-`vexsim route run . L_5P` (seed 0): 33 steps, done 15.19 s into autonomous, its last move `Settled` 0.51 in from (47.5, -23.5); FBLib's dry run of it settles that move too, after 10.35 s of motion. `--routine skills` runs `skills()` the same way: 54 motions in 52.5 s of the 60 s skills period.
+`vexsim route run . L_5P` (seed 0): 33 steps, done 15.75 s into autonomous, its last move `Settled` 0.62 in from (47.5, -23.5); FBLib's dry run of it settles that move too, after 10.39 s of motion. `--routine skills` runs `skills()` the same way: 54 motions in 52.5 s of the 60 s skills period.
 
 ## Localization
 
@@ -177,9 +178,9 @@ vexsim sweep --runs "Replay a left routine's MCL log" --follow ~/logs/mcl_log16*
 - **`brake`** `hold` holds the drive in driver control as autonomous does, so a replayed autonomous path stops as it did.
 - **`--curve 15,20,1.05`** is the program's throttle curve, which the virtual driver inverts to hold the sticks. The saved runs "Replay ..." have it.
 
-A replay follows the *estimate* the log recorded: where the robot's own localization was wrong, the replay drives the wrong path too. (vexsim's sample log `examples/logs/left40_simulated.1239e`, replayed with `localize` `left`: FBLib's position 0.82" off the truth on average; without `localize`, MCL never starts and it is 49" off.)
+A replay follows the *estimate* the log recorded: where the robot's own localization was wrong, the replay drives the wrong path too. (vexsim's sample log `examples/logs/left40_simulated.1239e`, replayed with `localize` `left`: FBLib's position 1.0" off the truth on average over 12 seeds; without `localize`, MCL never starts and it is 49" off.)
 
-**The program's own MCL log.** `initLog()` writes the team's log to the SD card, and a simulated run has a card when it is given a folder for one (`--sd card`). vexsim's `ui` doesn't read it yet: FBLib reports neither its particles nor the odometry step, which the log has as `nan`, and only vexsim's port of this program (its branch `claude/fblib-six-bar-port`) reads such a log so far.
+**The program's own MCL log.** `initLog()` writes the team's log to the SD card, and a simulated run has a card when it is given a folder for one (`--sd card`). vexsim reads it as it reads the robot's: `vexsim mcl-stats card/mcl_log1.1239e`, `--follow`, the app's log view. FBLib reports neither its particles nor the odometry step to it, so the log has `nan` for those, and `mcl-stats` leaves out what it works out from them (the sensors' lag, the estimate's jitter).
 
 ## Settings
 
@@ -239,13 +240,13 @@ In the app they are a form: the run bar's *Settings*. Each box shows the value t
 
 ## What the runs showed
 
-Simulation results on vexsim's model of the six-bar robot (`robot.yaml`), on 9 December 2026, not measurements on the robot. They say what to try first there.
+Simulation results on vexsim's model of the six-bar robot (`robot.yaml`), on 28 December 2026, not measurements on the robot. They say what to try first there.
 
-- **Both routines run to their end and localize** (`vexsim sweep Routines`, 8 placements each). L_5P: `autonomous()` returns at 14.92 s; FBLib's position is 1.00" off on average, 5.5" at worst, never lost (over 6" off). R_5P: 1.03" on average, 5.8" at worst, never lost, but `autonomous()` returns at 15.19 s in every run, past the 15 s of autonomous: under field control its last move is cut short. Both end clear of the perimeter.
-- **RCL and MCL together are what keep them on target** (`"Routines: RCL and MCL"`, 6 placements of each routine): both, 1.04" off on average and never lost; MCL alone 1.38", lost in 5 runs of 12; odometry alone 2.77", lost in 11 of 12; the wall resets alone 5.93", lost in all 12. (The robot is put down at x 62, where the routines' `setPose` says 57: without the front reset FBLib starts 5" off, which, in these runs, partly cancels the slide of the opening pivot.)
-- **Turning gains on L_5P** (`"L_5P: angular gains"`, 6 runs a variation): the last move ends 0.6 to 1.4" from its target on average whatever the gains; with kD 8 (at kP 120 or 171.9) it ends `Settled` in every run, where the program's kP 171.9, kD 11.17 settles it in 2 of 6 (1.16" off on average). Localization barely changes with them (0.91 to 1.05").
-- **MCL's sensor lag** (`"MCL: sensor lag"`, 12 runs a value): 10 to 40 ms are close (0.96 to 1.06" off on average); 0 ms is worst (1.31", lost in 3 of 12).
-- **A 90° turn** (`turn_90.yaml`, 10 trials a row): the program's gains end `Stopped` 5.0° off (0.67 s), never within the benchmark's tolerance; kD 8 in place of 11.17 settles 0.8° off in 0.54 s (9 of 10 within), and kP 240 with kD 11.17 1.0° off in 0.63 s (9 of 10).
+- **Both routines localize, and both run past the 15 s** (`vexsim sweep Routines`, 8 placements each). L_5P: FBLib's position is 0.88" off on average, 4.8" at worst, never lost (over 6" off), and `autonomous()` returns at 15.46 s in every run (at 14.92 s before the routes of 8 December). R_5P: 1.08" on average, 7.3" at worst, lost in 1 run of 8, and 15.19 s. Under field control the last move of each is cut short: it starts at 14.65 s in L_5P and at 14.18 s in R_5P. Both end clear of the perimeter.
+- **RCL and MCL together are what keep them on target** (`"Routines: RCL and MCL"`, 6 placements of each routine): both, 1.03" off on average, lost in 1 run of 12; MCL alone 1.34", lost in 4; odometry alone 2.76" and the wall resets alone 6.15", lost in all 12. (The robot is put down at x 62, where the routines' `setPose` says 57: without the front reset FBLib starts 5" off, which, in these runs, partly cancels the slide of the opening pivot.)
+- **Turning gains on L_5P** (`"L_5P: angular gains"`, 6 runs a variation): at kP 171.9 or 240 the last move ends 0.9 to 1.2" from its target on average, whatever kD; with kD 8 it ends `Settled` in 11 runs of 12, where the program's kP 171.9, kD 11.17 settles it in 2 of 6 (1.08" off on average). At kP 120 it ends 1.6 to 4.4" off, and in most runs on its timeout. Localization barely changes with them (0.90 to 1.10").
+- **MCL's sensor lag** (`"MCL: sensor lag"`, 12 runs a value): 20 and 30 ms do best (1.03 and 1.04" off on average, lost in 1 of 12 each), 10 and 40 ms are close (1.12 and 1.18"), and 0 ms is worst (1.24").
+- **A 90° turn** (`turn_90.yaml`, 10 trials a row): the program's gains end `Stopped` 4.6° off (0.67 s), never within the benchmark's tolerance; kD 8 in place of 11.17 settles 0.6° off in 0.54 s (10 of 10 within), and kP 240 with kD 11.17 1.0° off in 0.63 s (9 of 10).
 
 ## What the motions that curve show
 
