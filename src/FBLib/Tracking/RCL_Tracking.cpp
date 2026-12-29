@@ -740,7 +740,7 @@ void RclTracking::startTracking() {
     if (mTask == nullptr) {
         mRunning = true;
         setRclPose(mOdom.getPose());
-        mTask = new pros::Task([this]() { run(); });
+        mTask = new pros::Task([this]() { run(); }, "FBLib RCL");
     }
 }
 

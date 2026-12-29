@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace fakepros {
 
@@ -26,6 +28,9 @@ void setWorldStep(std::function<void(double dt)> step);
 /// Tasks that have been started and have not finished (the main thread
 /// included). Used by tests to check that a Chassis shuts its tasks down.
 int liveTaskCount();
+
+/// Their names ("task" for one without)
+std::vector<std::string> liveTaskNames();
 
 // ---------------------------------------------------------------------------
 // Device state. Every field is guarded by deviceMutex(); the pros::* fakes and

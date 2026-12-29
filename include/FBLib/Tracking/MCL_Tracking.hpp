@@ -226,7 +226,9 @@ public:
     // Lifecycle
     // ========================================================================
 
-    /// Start the background tracking task
+    /// Start the background tracking task ("FBLib MCL"). In a project with
+    /// vexsim's logger (vexsim_log.hpp, `vexsim logger add`) it tells the
+    /// logger how long each update took, for vexsim's test of a Brain's speed
     void startTracking();
 
     /// Stop the background tracking task

@@ -9,6 +9,23 @@
 #include "FBLib/Simulator.hpp"
 #include "FBLib/Util/FastTrig.hpp"
 
+// vexsim's logger, where the project has it (`vexsim logger add`), is told how
+// long each update takes: a log from the robot then says it to vexsim's test of
+// a Brain's speed. Without it, there's nothing to compile.
+#if __has_include("vexsim_log.hpp")
+#define FBLIB_TELLS_LOGGER 1
+#include "vexsim_log.hpp"
+
+namespace {
+/// What run()'s call finds where the logger is from before it took the time.
+/// (Where it isn't, the logger's own, which takes a double, fits better.)
+struct OlderLogger {
+    OlderLogger(double) {}
+};
+[[maybe_unused]] void localization_update_us(OlderLogger) {}
+}  // namespace
+#endif
+
 namespace FBLIB {
 
 namespace {
@@ -334,7 +351,7 @@ void MclTracking::startTracking() {
             mLastUpdateStartUs = 0;  // the first update isn't a period
         }
         mRunning = true;
-        mTask = new pros::Task([this]() { run(); });
+        mTask = new pros::Task([this]() { run(); }, "FBLib MCL");
     }
 }
 
@@ -375,7 +392,18 @@ void MclTracking::run() {
         // Odometry freshness is provided by the Chassis background odometry
         // task (the sole caller of mOdom.update()). Calling update() here too
         // would race on odometry state and consume delta baselines.
+#ifdef FBLIB_TELLS_LOGGER
+        const std::uint64_t begunUs = pros::micros();
         update();
+        {
+            // (Here, not in update(), whose lock what the logger logs may wait
+            // for while it holds its own)
+            using namespace vexsim_log;
+            localization_update_us(static_cast<double>(pros::micros() - begunUs));
+        }
+#else
+        update();
+#endif
 
         // Faster while driving; and never less than minPauseMs of sleep, so an
         // update that overran doesn't run straight into the next one
