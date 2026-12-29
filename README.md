@@ -487,7 +487,7 @@ The routine itself really executes, so:
 
 ## Six-bar branch
 
-On this branch, [src/main.cpp](src/main.cpp) with [include/custom/](include/custom), [src/custom/](src/custom) and [src/auton.cpp](src/auton.cpp) is team 1239E's own program for their six-bar robot: their `six-bar` branch at 6e8f735 (December 7, 2026), which ran on LemLib 0.5.6 with the team's own MCL, RCL and selector. The files, names, numbers and routes are theirs. Code was only changed where FBLib does the job differently; [What changed for FBLib](#what-changed-for-fblib) lists every such change. (`main` has FBLib's competition template instead.)
+On this branch, [src/main.cpp](src/main.cpp) with [include/custom/](include/custom), [src/custom/](src/custom) and [src/auton.cpp](src/auton.cpp) is team 1239E's own program for their six-bar robot: their `six-bar` branch at 6e8f735 (December 7, 2026), which ran on LemLib 0.5.6 with the team's own MCL, RCL and selector, with the route changes they made after their competition of December 8 (686fe20) and the sensor places of December 26 (a145d46). The files, names, numbers and routes are theirs. Code was only changed where FBLib does the job differently; [What changed for FBLib](#what-changed-for-fblib) lists every such change. (`main` has FBLib's competition template instead.)
 
 The robot: 2.75" wheels at 450 rpm with three motors a side, the first of each a 5.5 W motor; one vertical tracking wheel; six distance sensors, the back two angled 45° at the corners; a six-bar lift (motor 19, plus 20 for skills), a claw with grippers and rollers, a front intake and a wedge.
 
