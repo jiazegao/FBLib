@@ -214,6 +214,29 @@ TEST(Mcl_NearCutsIgnoreTheRobotItself) {
     CHECK(status[LEFT] == MclTracking::SensorStatus::Used);
 }
 
+// A sensor disabled for a while comes back by the clock: the time MCL is
+// stopped counts too.
+TEST(Mcl_DisabledSensorsComeBackByTheClock) {
+    TestRobot r(at({55.0f, -45.0f, 0.0f}));
+    MclTracking& mcl = r.chassis.mcl();
+    mcl.disableSensorFor(FRONT_L, 300.0f);
+    mcl.startTracking();
+    pros::delay(100);
+    CHECK(mcl.sensorStatus()[FRONT_L] == MclTracking::SensorStatus::Disabled);
+    mcl.stopTracking();
+    pros::delay(300);
+    mcl.startTracking();
+    pros::delay(20);
+    mcl.stopTracking();
+    CHECK(mcl.sensorStatus()[FRONT_L] == MclTracking::SensorStatus::Used);
+
+    mcl.disableSensorFor(FRONT_L, 100.0f);
+    mcl.disableSensor(FRONT_L);  // for good
+    pros::delay(200);
+    mcl.update();
+    CHECK(mcl.sensorStatus()[FRONT_L] == MclTracking::SensorStatus::Disabled);
+}
+
 // Particles farther than maxDistFromOdom from odometry can't be the robot.
 // If odometry jumps away from all of them (a reset the filter wasn't told
 // about), every weight collapses and the filter starts again around odometry.

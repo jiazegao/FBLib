@@ -293,7 +293,8 @@ public:
 
     void enableSensor(int index);
     void disableSensor(int index);
-    /// Ignore a sensor for a while (milliseconds)
+    /// Ignore a sensor for a while (milliseconds, by the clock: the time MCL
+    /// is stopped counts too)
     void disableSensorFor(int index, float durationMs);
 
     // ========================================================================
@@ -490,7 +491,7 @@ private:
     std::array<float, SENSOR_COUNT> mSensorReadingsInch{};
     std::array<int, SENSOR_COUNT> mSensorConfs{};
     std::array<bool, SENSOR_COUNT> mDisabledSensors{};
-    std::array<float, SENSOR_COUNT> mDisableTimers{};  // ms left
+    std::array<std::uint64_t, SENSOR_COUNT> mDisabledUntilUs{};  // by pros::micros() (0: not timed)
 
     // The field
     FieldMap mFieldMap;

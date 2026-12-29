@@ -815,11 +815,11 @@ Pose MclTracking::update() {
     }
     mLastUpdateStartUs = startUs;
 
-    // Sensor disable timers count real time
+    // disableSensorFor() runs out by the clock
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        if (mDisableTimers[i] > 0.0f) {
-            mDisableTimers[i] -= dtMs;
-            mDisabledSensors[i] = (mDisableTimers[i] > 0.0f);
+        if (mDisabledUntilUs[i] != 0 && startUs >= mDisabledUntilUs[i]) {
+            mDisabledSensors[i] = false;
+            mDisabledUntilUs[i] = 0;
         }
     }
 
@@ -1007,7 +1007,7 @@ void MclTracking::setDistanceSensors(const std::array<pros::Distance*, SENSOR_CO
     mDistanceSensors = sensors;
     for (int i = 0; i < SENSOR_COUNT; i++) {
         mDisabledSensors[i] = (sensors[i] == nullptr);
-        mDisableTimers[i] = 0.0f;
+        mDisabledUntilUs[i] = 0;
     }
 }
 
@@ -1025,21 +1025,21 @@ void MclTracking::enableSensor(int index) {
     if (index < 0 || index >= SENSOR_COUNT) return;
     std::lock_guard<pros::Mutex> lock(mMutex);
     mDisabledSensors[index] = false;
-    mDisableTimers[index] = 0.0f;
+    mDisabledUntilUs[index] = 0;
 }
 
 void MclTracking::disableSensor(int index) {
     if (index < 0 || index >= SENSOR_COUNT) return;
     std::lock_guard<pros::Mutex> lock(mMutex);
     mDisabledSensors[index] = true;
-    mDisableTimers[index] = 1e20f;
+    mDisabledUntilUs[index] = 0;  // (until it's enabled)
 }
 
 void MclTracking::disableSensorFor(int index, float durationMs) {
     if (index < 0 || index >= SENSOR_COUNT) return;
     std::lock_guard<pros::Mutex> lock(mMutex);
     mDisabledSensors[index] = true;
-    mDisableTimers[index] = durationMs;
+    mDisabledUntilUs[index] = pros::micros() + static_cast<std::uint64_t>(std::max(durationMs, 0.0f) * 1000.0f);
 }
 
 // ============================================================================

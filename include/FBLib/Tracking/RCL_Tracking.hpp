@@ -129,13 +129,16 @@ public:
     /// Enable/disable a specific sensor
     void enableSensor(int index);
     void disableSensor(int index);
+    /// Ignore a sensor for a while (milliseconds, by the clock: whether or not
+    /// the tracking task runs)
     void disableSensorFor(int index, float durationMs);
 
     // ========================================================================
     // Obstacle management
     // ========================================================================
 
-    /// Add an obstacle that can block sensor lines-of-sight
+    /// Add an obstacle that can block sensor lines-of-sight: for good, or for
+    /// `lifetimeMs` by the clock (whether or not the tracking task runs)
     void addLineObstacle(float x1, float y1, float x2, float y2, float lifetimeMs = 0.0f);
     void addCircleObstacle(float x, float y, float radius, float lifetimeMs = 0.0f);
     /// Remove the obstacles added above (not the field's elements or the
@@ -295,7 +298,10 @@ private:
     /// number of sensors used
     int fixUnlocked(const std::array<float, MAX_DISTANCE_SENSORS>& readingsInch);
     void sampleUnlocked();
-    void tickTimersUnlocked();
+    /// Enable the sensors and drop the obstacles whose time is up. Everything
+    /// that reads the sensors or tests a view calls it first, so the times run
+    /// out by the clock, with the tracking task or without it.
+    void expireUnlocked();
     void syncUnlocked();
 
     // ========================================================================
@@ -331,8 +337,15 @@ private:
     OdomTracking& mOdom;
     std::array<RclSensor, MAX_DISTANCE_SENSORS> mSensors;
     std::array<SensorCalibration, MAX_DISTANCE_SENSORS> mCalibration{};
-    std::vector<LineObstacle> mLineObstacles;
-    std::vector<CircleObstacle> mCircleObstacles;
+    // The obstacles added, each until pros::micros() reaches untilUs (0: for good)
+    struct TimedLine : LineObstacle {
+        std::uint64_t untilUs;
+    };
+    struct TimedCircle : CircleObstacle {
+        std::uint64_t untilUs;
+    };
+    std::vector<TimedLine> mLineObstacles;
+    std::vector<TimedCircle> mCircleObstacles;
 
     // The field's elements (setFieldBlockers) and exclusion zones
     std::vector<FieldBlocker> mFieldBlockers;
@@ -353,8 +366,8 @@ private:
     std::array<double, MAX_DISTANCE_SENSORS> mSumMm{};
     std::array<int, MAX_DISTANCE_SENSORS> mSamples{};
 
-    // Timed disable support
-    std::array<float, MAX_DISTANCE_SENSORS> mDisableTimers{};
+    // disableSensorFor(): until when, by pros::micros() (0: not timed)
+    std::array<std::uint64_t, MAX_DISTANCE_SENSORS> mDisabledUntilUs{};
 
     // Guards sensors, obstacles and the estimate: user tasks add/clear
     // obstacles and reconfigure sensors while the tracking task iterates them
