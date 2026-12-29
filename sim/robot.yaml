@@ -1,10 +1,12 @@
-# The robot this template is for: team 1239E's six-bar robot, with its drive and its distance
-# sensors as the team's logs show them, as the vexsim simulator models it
-# (https://github.com/jiazegao/vexsim).
-# Copied from vexsim's examples/robots/1239e_six_bar_as_logged.yaml (its commit 1d14dbd). The
-# notes below are that file's, and the "PLAN.md", "docs/" and other files they name are
-# vexsim's. Copy it again when vexsim's model of this robot changes. sim/README.md says how
-# it is used.
+# Team 1239E's six-bar robot for the vexsim simulator (https://github.com/jiazegao/vexsim), with
+# its drive and its distance sensors as the team's logs show them. sim/README.md says how it is
+# used. This file is FBLib's own: change it here, when the robot changes or its logs say more.
+#
+# It began as a copy of vexsim's examples/robots/1239e_six_bar_as_logged.yaml (at its commit
+# 1d14dbd), which vexsim has dropped since. The notes below are that file's: the "PLAN.md",
+# "docs/" and other files they name are vexsim's as they were then. What vexsim has of this robot
+# now is examples/robots/1239e_six_bar_cad_match.yaml: its shape as the CAD has it, and its wheels
+# as a calibration on the robot found them, but distance sensors without the errors the logs show.
 #
 # Team 1239E's six-bar robot (1239e_six_bar.yaml) with its distance sensors as the team's
 # SD-card logs show them (PLAN.md section 21, phase 25), one item at a time. Everything else

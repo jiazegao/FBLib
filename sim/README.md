@@ -276,7 +276,7 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 
 | File | Contents |
 |---|---|
-| [robot.yaml](robot.yaml) | 1239E's six-bar robot as vexsim models it: the drive with its two 5.5 W motors, the mass, the tracking wheel, the six distance sensors with the errors the team's SD-card logs show. A copy of vexsim's `examples/robots/1239e_six_bar_as_logged.yaml`; its header says from which commit |
+| [robot.yaml](robot.yaml) | 1239E's six-bar robot: the drive with its two 5.5 W motors, the mass, the tracking wheel, the six distance sensors with the errors the team's SD-card logs show. FBLib's own file, begun as a copy of one that vexsim has dropped since; its header says what vexsim has of this robot now |
 | [field.yaml](field.yaml) | The 2026-27 field: walls, bases, and the pins and scored bases a routine can take away or add |
 | [scenarios/](scenarios) | The five benchmarks |
 | [check.py](check.py) | What a push has to keep true in the simulator (below) |
