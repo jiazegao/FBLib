@@ -561,7 +561,7 @@ For the vexsim simulator (none of it changes the robot; [Simulating with vexsim]
 - **Benchmarks:** `autonomous()` first runs a vexsim benchmark's task (`FBLIB::simulator::runBenchmark`), which returns at once otherwise.
 - **Settings:** `tracking` (what `startMcl()` starts), `localize` (MCL started in driver control, for replaying a log) and `brake` (driver control's brake mode), each the robot's value unless a simulated run gives another.
 - **The field:** `setPinAndCupDisability()` and `setAllianceBaseScored()` tell the simulated field too (`FBLIB::simulator::setElement`).
-- **vexsim's autonomous maker:** the ten routines `AutonCollection` lists are registered beside their functions with `FBLIB_AUTON` under the same names (the selector lists a name once); `// vexsim:` comments say how `moveToPoint()`, `moveForward()` and `wait()` move the robot; and `moveToPoint()`'s own motion says what it aims for (`Motion::goal()`).
+- **vexsim's autonomous maker:** the ten routines `AutonCollection` lists are registered beside their functions with `FBLIB_AUTON` under the same names (the selector lists a name once); `// vexsim:` comments say how `moveToPoint()`, `turnToPoint()`, `turnToHeading()`, `moveForward()` and `wait()` move the robot; and `moveToPoint()`'s own motion says what it aims for (`Motion::goal()`).
 
 Porting another LemLib route into this program:
 - **Poses:** `chassis.setPose(x, y, deg)` becomes `chassis.setPose({x, y, FBLIB::vexToStdRad(deg)})`.
