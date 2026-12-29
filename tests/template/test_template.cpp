@@ -249,7 +249,8 @@ MclTracking::FieldMap fieldWithEveryBase() {
 // sensor sees: RCL keeps clear of every base, so it takes neither for the
 // wall. Without them in RCL's view it would, by 50" or more. (The review's
 // two cases: the left sensor past alliance base 2, unscored; the back sensor
-// past the centre base's low part.)
+// past the centre base's low part, the robot 0.6" further up than there, as that
+// sensor's place was corrected since.)
 TEST(Template_AWallResetSkipsTheBasesMclsMapThinksUnseen) {
     setUpOnce();
     struct Case {
@@ -261,7 +262,7 @@ TEST(Template_AWallResetSkipsTheBasesMclsMapThinksUnseen) {
     };
     const Case cases[] = {
         {"left, past alliance base 2", {51.8f, 6.4f, degToRad(5.0f)}, robot::LEFT, &robot::leftDist, 57.0f},
-        {"back, past the centre base", {-12.0f, -6.0f, degToRad(170.0f)}, robot::BACK, &robot::backDist, 76.0f},
+        {"back, past the centre base", {-12.0f, -5.4f, degToRad(170.0f)}, robot::BACK, &robot::backDist, 76.0f},
     };
     // RCL as it would be with only MCL's map
     FieldObstacles::Layout mclOnly;
