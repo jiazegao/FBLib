@@ -68,6 +68,14 @@ struct RAMSETEParams {
 // along the path (maxSpeed, maxAccel), slowed for the bends and for the end
 // (PathSpeed.hpp).
 //
+// A path sets off the way the robot faces, so one to a point behind it begins
+// with a loop or a hook, tighter than any robot can drive. The reference is
+// round that bend before the robot is, and the law drives back and forth on the
+// spot for it. So a robot that gets no further along its path, by the law and
+// not because it is held, steers at the path a little ahead with the angular
+// PID: it turns to it first and drives then, until it is on its way there and
+// RAMSETE goes on. A path the law can follow never comes to that.
+//
 // The approach: over the last approachDist inches the robot steers with the
 // angular PID at the point of the path a little ahead of it (twice
 // lookaheadDist, or 0.3 s of travel if that is more), and at the end point
@@ -126,6 +134,8 @@ private:
     float mB{0.0f};               // gain b in rad^2/in^2
     bool mSettling{false};        // reached the end: settling on the final pose
     PoseSettle mSettle;
+    bool mStuck{false};           // the law got no further: steered with the angular PID, too
+    float mStuckAt{0.0f};         // inches along the path, where that was
     bool mApproaching{false};     // the last stretch: steered with the angular PID
 };
 

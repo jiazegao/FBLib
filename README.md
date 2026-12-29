@@ -191,7 +191,7 @@ A side whose wheels go v in/s and speed up at a in/s² takes kS + kV v + kA a vo
 - **`movePlanned`** keeps nearest to the path, and takes about as long each time, whatever the robot's friction. It wants a drive model.
 - **`movePurePursuit`** is the easiest to understand, with one number. A short `lookahead` keeps closer to the path, a long one cuts corners.
 
-A path sets off the way the robot faces, so one to a point behind it starts with a loop no robot can follow. Turn first, or drive it backwards. (`movePlanned` and `movePurePursuit` swing round to it and get there; `moveThrough` may stop at its start.)
+A path sets off the way the robot faces, so one to a point behind it starts with a loop no robot can follow. All three turn to it there and go on, forwards or backwards, so there is no need to turn first. (`moveThrough` leaves the loop out once it gets no further on it, about 0.3 s after it starts.) They keep 1 to 2" from the path on their way round, `movePurePursuit` 6 to 7". Where either end of the robot may lead, driving such a path backwards saves the turn.
 
 In the simulator, on 1239E's six-bar with its limit of 13 in/s², with traction wheels in its middle (71), and as its logs show it (heavier, and with rollers that grip and scrub more: 32); 24 runs of 8 paths each, on odometry alone. The time, how far it really ended from its target, and how far it strayed from the path on the way (the mean of each run's worst):
 
