@@ -379,6 +379,7 @@ void MclTracking::stopTracking() {
         // The vexsim simulator's readout of the sensors no longer says how
         // MCL uses them (nothing on the robot)
         simulator::clearSensorUse();
+        simulator::drawParticles(*mParticles, 0, {});  // (none: they go from its field)
     }
 }
 
@@ -879,6 +880,7 @@ Pose MclTracking::update() {
         if (mConfig.autoSync) syncUnlocked();
     }
     mLastNEff = nEff;
+    simulator::drawParticles(*mParticles, mConfig.particleCount, mRawEstimate);  // (nothing on the robot)
     if (mLog.isOpen()) logUpdateUnlocked(dtMs, resampled, !held, nEff, startUs);
 
     static constexpr int REGEN_COUNT = 3;  // pairs of fresh noise values

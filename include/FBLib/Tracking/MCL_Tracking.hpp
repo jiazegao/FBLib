@@ -181,6 +181,13 @@ public:
         std::vector<CircleObstacle> universalCircles;
     };
 
+    /// One place the robot may be (its heading is odometry's), and how likely
+    struct Particle {
+        float x{0.0f};
+        float y{0.0f};
+        float weight{1.0f};
+    };
+
     /// Why a sensor's reading was or wasn't used in the last update
     enum class SensorStatus : uint8_t {
         None,           // no sensor in this slot
@@ -256,7 +263,7 @@ public:
     std::pair<Pose, float> getEstimate() const;
 
     /// Run one full iteration: predict, weigh, resample if needed, sync.
-    /// Returns the new estimate.
+    /// Returns the new estimate. (The vexsim simulator draws the particles.)
     Pose update();
 
     // ========================================================================
@@ -394,12 +401,6 @@ private:
     // ========================================================================
     // Internal types
     // ========================================================================
-
-    struct Particle {
-        float x{0.0f};
-        float y{0.0f};
-        float weight{1.0f};
-    };
 
     struct Trig {
         float cosVal, sinVal;

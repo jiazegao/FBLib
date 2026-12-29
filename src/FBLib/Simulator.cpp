@@ -3,6 +3,7 @@
 #include "FBLib/Chassis.hpp"
 
 #ifdef VEXSIM
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -10,8 +11,10 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "pros/rtos.hpp"
 #include "vexsim/sim.hpp"
 #endif
 
@@ -100,6 +103,54 @@ double vexDegrees(float thetaRad) {
 /// The drawing layer of MCL's disabling obstacles (one word, as vexsim's
 /// layers are named)
 constexpr const char* OBSTACLE_LAYER = "mcl_obstacles";
+
+/// And of its particles: how many are drawn at most, and how often
+constexpr const char* PARTICLE_LAYER = "mcl_particles";
+constexpr int CLOUD_POINTS = 128;
+constexpr std::uint32_t CLOUD_MS = 50;
+
+/// The particles to draw next (drawParticles()), which a task draws
+struct Cloud {
+    std::mutex mutex;  // (guards all of it)
+    std::vector<std::pair<float, float>> points;  // none: clear the layer, and the task is done
+    Pose estimate;
+    bool fresh{false};    // not drawn yet
+    bool running{false};  // the task
+};
+
+Cloud& cloud() {
+    static Cloud* made = new Cloud;  // (never destroyed: the task may run as the program ends)
+    return *made;
+}
+
+void drawCloud() {
+    Cloud& next = cloud();
+    while (true) {
+        std::vector<std::pair<float, float>> points;
+        Pose estimate;
+        bool fresh;
+        {
+            std::lock_guard<std::mutex> lock(next.mutex);
+            fresh = next.fresh;
+            next.fresh = false;
+            points = next.points;
+            estimate = next.estimate;
+            if (points.empty()) next.running = false;
+        }
+        if (fresh) {
+            vexsim::draw_clear(PARTICLE_LAYER);
+            // (to 0.1", under a pixel: a recording of the run is half the size for it)
+            const auto tenths = [](float v) { return std::round(static_cast<double>(v) * 10.0) / 10.0; };
+            for (const auto& [x, y] : points) vexsim::draw_point(PARTICLE_LAYER, tenths(x), tenths(y));
+            if (!points.empty()) {
+                vexsim::draw_pose(PARTICLE_LAYER, estimate.x, estimate.y, stdRadToVexDeg(estimate.theta),
+                                  vexsim::Color::blue);
+            }
+        }
+        if (points.empty()) return;
+        pros::delay(CLOUD_MS);
+    }
+}
 
 #ifdef VEXSIM_SENSOR_USE
 /// What MCL made of a sensor's reading, in vexsim's word for it; null for a
@@ -349,6 +400,27 @@ void drawObstacles(const std::vector<MclTracking::LineObstacle>* lines,
     }
 }
 
+void drawParticles(const std::array<MclTracking::Particle, MclTracking::PARTICLE_MAX>& particles, int count,
+                   const Pose& estimate) {
+    if (!vexsim::drawing()) return;
+    Cloud& next = cloud();
+    {
+        std::lock_guard<std::mutex> lock(next.mutex);
+        next.points.clear();
+        const int shown = std::min(count, CLOUD_POINTS);
+        for (int k = 0; k < shown; k++) {
+            const auto& p = particles[static_cast<std::size_t>(k) * count / shown];
+            next.points.emplace_back(p.x, p.y);
+        }
+        next.estimate = estimate;
+        next.fresh = true;
+        if (next.running || shown == 0) return;
+        next.running = true;
+    }
+    // (below every task of the program's: it only ever takes time left over)
+    pros::Task(drawCloud, TASK_PRIORITY_MIN, TASK_STACK_DEPTH_DEFAULT, "FBLib drawing");
+}
+
 bool runRoute() {
 #ifdef VEXSIM_ROUTES
     return vexsim::run_route();
@@ -567,6 +639,8 @@ void reportSensorUse(const std::array<pros::Distance*, MclTracking::SENSOR_COUNT
 void clearSensorUse() {}
 
 void drawObstacles(const std::vector<MclTracking::LineObstacle>*, const std::vector<MclTracking::CircleObstacle>*) {}
+
+void drawParticles(const std::array<MclTracking::Particle, MclTracking::PARTICLE_MAX>&, int, const Pose&) {}
 
 bool runRoute() {
     return false;

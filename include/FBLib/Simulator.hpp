@@ -29,7 +29,8 @@
 //     range, ...), so vexsim draws those beams fainter and its readout of the
 //     sensors says why;
 //   - draws MCL's disabling obstacles (MclTracking::setObstacles) on vexsim's
-//     field in red, in the drawing layer mcl_obstacles;
+//     field in red, in the drawing layer mcl_obstacles, and its particles and
+//     estimate in the layer mcl_particles;
 //   - takes settings from the run in place of ChassisConfig's values (gains,
 //     exit conditions, MCL), so a sweep changes them without a rebuild, and
 //     tells vexsim which settings it reads, each with the value the code has
@@ -148,6 +149,16 @@ void clearSensorUse();
 /// benchmark), nothing is drawn.
 void drawObstacles(const std::vector<MclTracking::LineObstacle>* lines,
                    const std::vector<MclTracking::CircleObstacle>* circles);
+
+/// MCL's particles after an update (the first `count`) and the estimate, drawn
+/// on vexsim's field in the layer mcl_particles: up to 128 of them, evenly
+/// spaced through the set, in place of the last ones; none clears the layer. A
+/// task of its own draws the latest every 50 ms, as often as vexsim's
+/// recordings keep a frame, so that what drawing takes isn't counted as MCL's
+/// in a run that measures its CPU time. Where nobody watches, nothing is drawn
+/// and there's no such task.
+void drawParticles(const std::array<MclTracking::Particle, MclTracking::PARTICLE_MAX>& particles, int count,
+                   const Pose& estimate);
 
 // ---- vexsim's autonomous maker ----------------------------------------------
 
