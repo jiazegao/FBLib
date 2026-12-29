@@ -98,6 +98,11 @@ public:
         float imeVariance = 0.05f;           // drive motor encoders (more slip)
         float horizDependentVarianceProp = 0.05f;  // no sideways wheel: x forward travel
         float horizConstantNoise = 0.10f;    // no sideways wheel: inches per update
+        float missedSlideNoise = 2.0f;       // inches per update, on each axis without a tracking
+                                             //   wheel, while a reading is longer than the wall it
+                                             //   should have met: the robot has slid (shoved, or
+                                             //   out of a bend) where odometry can't see it, and
+                                             //   the particles have to find it again (0: off)
 
         // — Sensor model —
         float maxSensorRange = 100.0f;       // inches cast along each beam
@@ -181,6 +186,13 @@ public:
         std::vector<CircleObstacle> universalCircles;
     };
 
+    /// One place the robot may be (its heading is odometry's), and how likely
+    struct Particle {
+        float x{0.0f};
+        float y{0.0f};
+        float weight{1.0f};
+    };
+
     /// Why a sensor's reading was or wasn't used in the last update
     enum class SensorStatus : uint8_t {
         None,           // no sensor in this slot
@@ -226,7 +238,9 @@ public:
     // Lifecycle
     // ========================================================================
 
-    /// Start the background tracking task
+    /// Start the background tracking task ("FBLib MCL"). In a project with
+    /// vexsim's logger (vexsim_log.hpp, `vexsim logger add`) it tells the
+    /// logger how long each update took, for vexsim's test of a Brain's speed
     void startTracking();
 
     /// Stop the background tracking task
@@ -249,11 +263,12 @@ public:
     void resample();
 
     /// Weighted mean of the particles (heading: odometry's) and the effective
-    /// number of particles, N_eff
+    /// number of particles, N_eff. The position is where the robot was as the
+    /// last update began; Chassis::getPose() has what it drove since
     std::pair<Pose, float> getEstimate() const;
 
     /// Run one full iteration: predict, weigh, resample if needed, sync.
-    /// Returns the new estimate.
+    /// Returns the new estimate. (The vexsim simulator draws the particles.)
     Pose update();
 
     // ========================================================================
@@ -292,7 +307,8 @@ public:
 
     void enableSensor(int index);
     void disableSensor(int index);
-    /// Ignore a sensor for a while (milliseconds)
+    /// Ignore a sensor for a while (milliseconds, by the clock: the time MCL
+    /// is stopped counts too)
     void disableSensorFor(int index, float durationMs);
 
     // ========================================================================
@@ -391,12 +407,6 @@ private:
     // Internal types
     // ========================================================================
 
-    struct Particle {
-        float x{0.0f};
-        float y{0.0f};
-        float weight{1.0f};
-    };
-
     struct Trig {
         float cosVal, sinVal;
     };
@@ -461,6 +471,8 @@ private:
     void scatterParticles();
     void predictUnlocked(float dtMs);
     void updateWeightsUnlocked(float dtMs);
+    /// missedSlideNoise: spread the particles on the axes no tracking wheel measures
+    void spreadUnseenUnlocked();
     void resampleUnlocked();
     std::pair<Pose, float> estimateUnlocked() const;
     /// Normalize the weights; false (after re-seeding) if they collapsed
@@ -489,7 +501,7 @@ private:
     std::array<float, SENSOR_COUNT> mSensorReadingsInch{};
     std::array<int, SENSOR_COUNT> mSensorConfs{};
     std::array<bool, SENSOR_COUNT> mDisabledSensors{};
-    std::array<float, SENSOR_COUNT> mDisableTimers{};  // ms left
+    std::array<std::uint64_t, SENSOR_COUNT> mDisabledUntilUs{};  // by pros::micros() (0: not timed)
 
     // The field
     FieldMap mFieldMap;
@@ -529,6 +541,8 @@ private:
     // Estimate and filter state
     Pose mLastResamplePose{};
     Pose mRawEstimate{};
+    Pose mOdomThen{};  // odometry's pose at the moment mRawEstimate is of (as the last
+                       // update began), with what syncing has moved it since
     float mLastNEff{0.0f};
     int mValidParticles{0};
     int mSensorsUsed{0};

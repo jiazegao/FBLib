@@ -109,6 +109,7 @@ private:
     float mTarget;
     TurntoHeadingParams mParams;
     TurnDirectionResolver mResolver;
+    SpeedHold mHold;
 };
 
 /// Turn in place to face a field coordinate (optionally with an offset).
@@ -123,6 +124,7 @@ private:
     float mTargetY;
     TurnToPointParams mParams;
     TurnDirectionResolver mResolver;
+    SpeedHold mHold;
 };
 
 /// Pivot around one stationary side of the drive to an absolute heading. That
@@ -139,6 +141,7 @@ private:
     SwingSide mSide;
     SwingParams mParams;
     TurnDirectionResolver mResolver;
+    SpeedHold mHold;
 };
 
 /// Pivot around one stationary side of the drive until the robot faces a
@@ -155,6 +158,7 @@ private:
     SwingSide mSide;
     TurnToPointParams mParams;
     TurnDirectionResolver mResolver;
+    SpeedHold mHold;
 };
 
 }  // namespace FBLIB

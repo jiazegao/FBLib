@@ -135,7 +135,7 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
     }
 
     float lateral = clamp(ctx.lateralPID.update(lateralError, dt), -mParams.maxSpeed, mParams.maxSpeed);
-    float angular = clamp(ctx.angularPID.update(angularError, dt), -mParams.maxSpeed, mParams.maxSpeed);
+    const float turn = ctx.angularPID.update(angularError, dt);
     if (!mClose || mPast) {
         // Far away, turn toward a carrot on the wrong side instead of reversing.
         lateral = mParams.forwards ? std::max(lateral, 0.0f) : std::min(lateral, 0.0f);
@@ -149,7 +149,7 @@ MotionOutput BoomerangMotion::update(const Pose& pose, float dt, const MotionCon
     }
     lateral = applyMinSpeed(mSlew(lateral, mParams.slew, dt, ctx), mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
 
-    MotionOutput out = mixDrive(lateral, angular, mParams.maxSpeed);
+    MotionOutput out = mHold.mix(lateral, clamp(turn, -mParams.maxSpeed, mParams.maxSpeed), turn, mParams.maxSpeed, dt, ctx);
     // Distance plus the turn still needed toward the current steering target
     out.remaining = dist + std::fabs(angularError) * ctx.trackWidth * 0.5f;
 

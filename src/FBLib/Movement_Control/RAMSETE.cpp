@@ -33,6 +33,16 @@ namespace {
 constexpr float APPROACH_AIM_S = 0.3f;
 /// How late a drive slows down for a bend (seconds)
 constexpr float LAG_S = 0.1f;
+/// Stuck: this many seconds with no way made along the path, and the law asks for
+/// less than this share of the path's speed (a robot that is held, or that
+/// friction holds, is asked for more)
+constexpr float STUCK_S = 0.3f;
+constexpr float STUCK_SHARE = 0.5f;
+/// It steers at the path this far ahead then (inches), until it is this much
+/// further along it and faces within this of the way it goes
+constexpr float STUCK_AIM = 8.0f;
+constexpr float FREED = 1.0f;
+constexpr float FREED_WITHIN = 45.0f * DEG_TO_RAD;
 }  // namespace
 
 RamseteMotion::RamseteMotion(const std::vector<Pose>& path, const RAMSETEParams& params)
@@ -88,6 +98,7 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
     mHolds = bendLimit(mParams.maxLateralAccel, ctx) > 0.0f;
     speed.lag = mHolds ? LAG_S : 0.0f;
     mHold.reset();
+    mTurn.reset();
     speed.push = mParams.settlePush;
     mSpeed.start(mPath, pose, speed, ctx);
 
@@ -97,6 +108,7 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
     mB = mParams.b > 0.0f ? mParams.b * (INCH_TO_METER * INCH_TO_METER)
                           : std::max(mParams.bBar, 0.0f) / (width * width);
     mSettling = false;
+    mStuck = false;
     mApproaching = false;
 
     // Direction of travel at the end: last segment with non-zero length.
@@ -134,8 +146,10 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         return out;
     }
 
-    // — Progress: searched within a lookahead-sized window —
-    const float progress = mSpeed.place(mPath, pose, mParams.lookaheadDist);
+    // — Progress: searched within a lookahead-sized window (as far as it steers,
+    //   where it leaves a loop out) —
+    const float window = mStuck ? std::max(mParams.lookaheadDist, STUCK_AIM) : mParams.lookaheadDist;
+    const float progress = mSpeed.place(mPath, pose, window);
     const float total = mSpeed.total();
 
     // — The end: errors to the final pose, reported throughout —
@@ -198,10 +212,29 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         }
     }
 
-    // — The approach (see the header): over the last stretch, steer with the
-    //   angular PID at the path a little ahead, and at the end itself once
-    //   that is past it. The speed is the profile's and the brake's, less
-    //   while the robot points away from where it is going. —
+    const auto report = [&](MotionOutput drive) {
+        drive.distanceError = out.distanceError;
+        drive.headingError = out.headingError;
+        drive.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
+        drive.underway = mSpeed.underway(drive.remaining, pose, dt);
+        drive.remaining = mSpeed.told(drive.remaining);
+        return drive;
+    };
+
+    // — Steering with the angular PID, at the path `at` inches along it (its end,
+    //   past that). The speed is the profile's and the brake's, less while the
+    //   robot points away from where it is going. —
+    const auto steer = [&](float at) {
+        const Pose aim = mSpeed.at(mPath, at);
+        const float aimError = angleDiffRad(pose.theta, std::atan2(aim.y - pose.y, aim.x - pose.x));
+        float lateral = std::min(v_d * toMotor * std::max(std::cos(aimError), 0.0f), speed.brake);
+        lateral += mSpeed.push(ctx.atRest, dt);  // (sitting still short of the end)
+        const float turn = ctx.angularPID.update(aimError, dt);
+        return report(mTurn.mix(lateral, clamp(turn, -mParams.maxSpeed, mParams.maxSpeed), turn, mParams.maxSpeed, dt, ctx));
+    };
+
+    // — The approach (see the header): over the last stretch, at the path a
+    //   little ahead, and at the end itself once that is past it —
     if (speed.stops && mParams.approachDist > 0.0f && total - progress <= mParams.approachDist) {
         if (!mApproaching) {
             mApproaching = true;
@@ -214,18 +247,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
             settle();
             return mSettle.update(pose, dt, ctx);
         }
-        const Pose aim = mSpeed.at(mPath, at);
-        const float aimError = angleDiffRad(pose.theta, std::atan2(aim.y - pose.y, aim.x - pose.x));
-        float lateral = std::min(v_d * toMotor * std::max(std::cos(aimError), 0.0f), speed.brake);
-        lateral += mSpeed.push(ctx.atRest, dt);  // (sitting still short of the end)
-        const float angular = clamp(ctx.angularPID.update(aimError, dt), -mParams.maxSpeed, mParams.maxSpeed);
-        MotionOutput approach = mixDrive(lateral, angular, mParams.maxSpeed);
-        approach.distanceError = out.distanceError;
-        approach.headingError = out.headingError;
-        approach.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
-        approach.underway = mSpeed.underway(approach.remaining, pose, dt);
-        approach.remaining = mSpeed.told(approach.remaining);
-        return approach;
+        return steer(at);
     }
 
     // — Pose error in the robot frame. The reference sits ahead of the
@@ -244,6 +266,17 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
     float v = v_d * std::cos(e_theta) + k * e_x;           // in/s
     float w = w_d + mB * v_d * sinc * e_y + k * e_theta;   // rad/s
 
+    // — Stuck where the path turns too sharply for that (see the header) —
+    if (!mStuck && mSpeed.idle() > STUCK_S && v < STUCK_SHARE * v_d) {
+        mStuck = true;
+        mStuckAt = progress;
+        ctx.angularPID.reset();
+    } else if (mStuck && progress > mStuckAt + FREED &&
+               std::fabs(angleDiffRad(pose.theta, mPath[mSpeed.closest()].theta)) < FREED_WITHIN) {
+        mStuck = false;
+    }
+    if (mStuck) return steer(progress + STUCK_AIM);
+
     // — (v, ω) → wheel speeds → motor units. CCW ω speeds up the right side. —
     float halfTrack = ctx.trackWidth * 0.5f;
     float lateral = std::min(v * toMotor, speed.brake);  // (below the reference's floor too: it brakes)
@@ -253,13 +286,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         lateral = std::min(lateral + mHold.forward(lateral, ctx), std::max(speed.brake, lateral));
         angular += mHold.turning(angular, dt, ctx);
     }
-    MotionOutput track = mixDrive(lateral, angular, mParams.maxSpeed);
-    track.distanceError = out.distanceError;
-    track.headingError = out.headingError;
-    track.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
-    track.underway = mSpeed.underway(track.remaining, pose, dt);
-    track.remaining = mSpeed.told(track.remaining);
-    return track;
+    return report(mTurn.mix(lateral, angular, 127.0f, mParams.maxSpeed, dt, ctx));
 }
 
 }  // namespace FBLIB

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "fakepros.hpp"
+#include "vexsim_log.hpp"
 #include "framework/fbtest.hpp"
 #include "support/test_robot.hpp"
 
@@ -122,6 +123,23 @@ TEST(MclLog_NumbersItsFilesAs1239EsCodeDoes) {
     CHECK_EQ(count, 2);
     // No card: nothing to write the count to
     CHECK(MclLog::nextPath((folder / "no_card").string()).empty());
+}
+
+// A project that has vexsim's logger (here its stand-in, fakepros/vexsim_log.hpp)
+// has it told how long each update of the tracking task takes
+TEST(Mcl_TellsVexsimsLoggerWhatAnUpdateTakes) {
+    auto told = [] {
+        std::lock_guard<std::mutex> lock(vexsim_log::test::mutex);
+        return vexsim_log::test::updatesUs.size();
+    };
+    TestRobot r(withDistanceSensors());
+    MclTracking& mcl = r.chassis.mcl();
+    const std::size_t before = told();
+    mcl.startTracking();
+    pros::delay(1000);
+    mcl.stopTracking();
+    CHECK_GT(mcl.stats().updates, 20u);
+    CHECK_EQ(told() - before, static_cast<std::size_t>(mcl.stats().updates));
 }
 
 // The robot sits near the south-east corner, then drives 12" north. Every
