@@ -197,7 +197,7 @@ MotionOutput ArcMotion::update(const Pose& pose, float dt, const MotionContext& 
     angular += mSign * travel * ctx.trackWidth / (2.0f * mR);
 
     float lateral = mParams.forwards ? travel : -travel;
-    MotionOutput out = mixDrive(lateral, angular, mParams.maxSpeed);
+    MotionOutput out = mHold.mix(lateral, angular, 127.0f, mParams.maxSpeed, dt, ctx);
     // Arc still to drive plus the turn still needed (e.g. lining up at the start)
     out.remaining = std::fabs(remaining) + std::fabs(angularError) * ctx.trackWidth * 0.5f;
 

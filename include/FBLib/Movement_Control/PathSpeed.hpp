@@ -99,6 +99,9 @@ public:
     /// is under 60 in/s: MotionOutput::underway. Once a tick.
     bool underway(float remaining, const Pose& pose, float dt);
 
+    /// Seconds since `remaining` last shrank
+    float idle() const { return mSince; }
+
     /// `remaining` as the stall exit should hear it: in steps of a quarter
     /// inch. A robot that a wall holds and that creeps along it, by a tenth of
     /// an inch a second, isn't getting there.

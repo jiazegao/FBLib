@@ -320,12 +320,12 @@ These are simulation results on vexsim's model of the six-bar robot (6 December 
 |---|---|---|
 | Turn 90° | ends `Stopped` 3.6° off every time (0.68 s); 3% within 2° | kD 8 in place of 11.17: `Settled` every time, 1.3° off, 0.55 s, 87% within 2°. Or kP 240: 1.2° off, 0.67 s |
 | Drive 48" | 0.7" off (1.1" at the 95th percentile), 87% within 1" | kD 0.6: 0.4" off, 100%. kP 14, kD 1.0: 0.2" off, 100% |
-| Boomerang to (30, 30) | flat out: 3.7" off, and odometry 3.9" off, because the robot slides in the curve (it has a [bend limit](#what-the-motions-that-curve-show) since) | `maxSpeed` 100: 1.5" off, 80% within 2" and 3°. At 60 it is 1.0" off when its 6 s are over, and at 40 it goes by, 24" to the side |
-| RAMSETE S-curve with a shove | flat out: `Settled` every time in 3.5 s, 1.8" off at the end, which is how far off its own position is (no sideways wheel: it slides 6.0" wide in the bends and can't see it) | `maxSpeed` 90 with `bBar` 4: strays 3.1", `Settled` in 3.9 s, 1.3" off at the end |
+| Boomerang to (30, 30) | flat out: 3.7" off, and odometry 3.8" off, because the robot slides in the curve (it has a [bend limit](#what-the-motions-that-curve-show) since) | `maxSpeed` 60: 1.1" off, 97% within 2" and 3°, in 3.2 s. At 40 1.0" and 97%, in 5.6 s |
+| RAMSETE S-curve with a shove | flat out: `Settled` every time in 3.5 s, 1.8" off at the end, which is how far off its own position is (no sideways wheel: it slides 6.0" wide in the bends and can't see it) | `maxSpeed` 90 with `bBar` 4: strays 3.2", `Settled` in 3.7 s, 1.5" off at the end |
 
 Two things in the first results looked like the library's:
 - **The stall exit could end a motion that was moving.** RAMSETE did, at 17 in/s on the S-curve; it slows for the end now and settles ([below](#what-the-makers-first-routes-showed)).
-- **The boomerang and RAMSETE don't finish at low speed limits** (boomerang at 60 and below, RAMSETE at 50). That is the robot: `maxSpeed` caps the output a side gets, and this drive needs about 4 V between its sides to turn at all. At 50 (4.7 V) a bend leaves RAMSETE 6 in/s. At 40 (3.8 V) the boomerang hardly turns: it drives past its target, and stalls once it gets no nearer.
+- **The boomerang and RAMSETE didn't finish at low speed limits.** `maxSpeed` caps the output a side gets, the turn's with the drive's, and this robot takes 3.2 V a side to turn at all: a boomerang at 60 was still turning when its 6 s were over, at 40 it drove past its target, 24" to the side, and RAMSETE at 50 always ran out of time. A turn that is held back so gets more than `maxSpeed` now ([README](../README.md#slow-motions)): the boomerang settles in 3.2 s at 60 and 5.6 s at 40, and the S-curve in 6.6 s at 50.
 
 ## What the motions that curve show
 
@@ -355,19 +355,20 @@ The sample, a route with every motion, and paths (`moveThrough`). Simulation, no
 - **Some targets don't work on an ideal drive either:** `moveBoomerang` from (47, 22) facing 68° to (38, 38) facing 0°, lead 0.4, ends `Stalled` 6.6" to the side of its target in FBLib's own dry run. The maker marks such a step before anything is simulated.
 - **An exported routine drives as its route did:** with ideal sensors, each of eight motions ended within 0.11" of where the route's run ended it, and the same way. A path is the same call in both (`moveThrough`), made where the robot is.
 
-**Paths** (`moveThrough` alone on the simulated robot, with odometry only; four seeds a row; the dry run settles on every one). *Before* is the library as it was when the maker first drove a path (`70a0577`); the three things it showed are fixed in the library, below the table.
+**Paths** (`moveThrough` alone on the simulated robot, with odometry only; eight seeds a row; the dry run settles on every one). *Before* is the library as it was when the maker first drove a path (`70a0577`); the three things it showed are fixed in the library, below the table.
 
 | Path and settings | Before | Now |
 |---|---|---|
-| 57" through two points, the defaults | `Stalled` after 3.1 s, facing 159° off the path's end heading, 2.3" off its end | `Settled` in 2.7 s, 2.1" off |
-| the same, `max_speed` 90 | `Stalled` after 3.6 s, 3.1 to 3.3" off | `Settled` in 3.0 s, 1.5" off |
+| 57" through two points, the defaults | `Stalled` after 3.1 s, facing 159° off the path's end heading, 2.3" off its end | `Settled` in 2.7 s, 2.0" off |
+| the same, `max_speed` 90 | `Stalled` after 3.6 s, 3.1 to 3.3" off | `Settled` in 3.0 s, 1.9" off |
 | the same, `max_speed` 90, `max_accel` 50 | `Stalled` after 4.0 s, 1.5" off | `Settled` in 3.8 s, 1.0" off |
-| the same, `max_speed` 90, `max_accel` 50, `b_bar` 4 | `Settled` in one run, `Stalled` in two, 0.9 to 1.0" off | `Settled` in 3.6 s, 0.9" off |
-| the same, `max_accel` 40 | `Settled` in 4.7 s, 2.1" off | `Settled` in 3.9 s, 0.9" off |
-| the same, `max_speed` 60 | on its 5 s timeout, 5.0 to 5.3" off | on its 5 s timeout, 1.0" off and still turning to the end heading |
-| the sample's 18" path, the defaults | (with `max_accel` 60, `b_bar` 4) `Stopped` after 2.7 s, 1.0 to 1.5" off | `Settled` in 1.8 s, 0.5" off |
-| the same, `max_speed` 80 | `Stalled` after 1 s, without having moved | `Settled` in 1.8 s, 0.7" off |
-| the same, `max_speed` 50 | | on its 2.5 s timeout, 6" short: given 6 s it is 0.6" off by then |
+| the same, `max_speed` 90, `max_accel` 50, `b_bar` 4 | `Settled` in one run, `Stalled` in two, 0.9 to 1.0" off | `Settled` in 3.5 s, 0.9" off |
+| the same, `max_accel` 40 | `Settled` in 4.7 s, 2.1" off | `Settled` in 4.2 s, 1.0" off |
+| the same, `max_speed` 60 | on its 5 s timeout, 5.0 to 5.3" off | `Settled` in 3.9 s, 1.0" off |
+| the same, `max_speed` 40 | | `Settled` in 5.7 s, 0.5" off, given 8 s |
+| the sample's 18" path, the defaults | (with `max_accel` 60, `b_bar` 4) `Stopped` after 2.7 s, 1.0 to 1.5" off | `Settled` in 1.7 s, 0.6" off |
+| the same, `max_speed` 80 | `Stalled` after 1 s, without having moved | `Settled` in 1.8 s, 0.6" off |
+| the same, `max_speed` 50 | | on its 2.5 s timeout, 0.5" off and still turning to the end heading: given 6 s it is `Settled` in 2.9 s, 0.3" off |
 
 What the first paths showed, and what the library does now ([RAMSETE.hpp](../include/FBLib/Movement_Control/RAMSETE.hpp) has each in full):
 
@@ -380,9 +381,9 @@ What the first paths showed, and what the library does now ([RAMSETE.hpp](../inc
 
 What is still the robot's, with this model of it:
 
-- **A low `max_speed` is no gentler, it is weaker.** The cap is on the output a side gets, and turning takes about 4 V between the sides: at 60 the 57" path still times out, and at 50 the sample's crawls. A slower, more exact path wants `max_accel` lowered, not `max_speed`; on a short path with a tight bend that costs time too (the sample's, in its route, at `max_accel` 50: settled in 25 runs of 40, the rest on its 2.5 s timeout).
-- **Its position slides.** Flat out through the 57" path's bend the robot ends 2.1" from the end while FBLib believes it is within an inch: no sideways wheel, and no MCL in these runs. `max_accel` 40 brings that to 0.9".
-- **RAMSETE's steering runs wide below about half speed** on this drive (`b_bar` 4 pulls it back harder). A larger `approach` steers more of the path with the angular PID: on the sample's route, `approach: 100` ends 0.7" from the end in truth at the median of 40 runs, where the default's 12" ends 1.7".
+- **A slower path is a more exact one,** by a lower `max_accel` or a lower `max_speed`: flat out the 57" path ends 2.0" off, at `max_accel` 40 or `max_speed` 60 1.0" (in 4.2 and 3.9 s), at `max_speed` 40 0.5" (5.7 s). On a short path with a tight bend a lower `max_accel` costs more time than it may have (the sample's, in its route, at `max_accel` 50: settled in 25 runs of 40, the rest on its 2.5 s timeout).
+- **Its position slides.** Flat out through the 57" path's bend the robot ends 2.0" from the end while FBLib believes it is within an inch: no sideways wheel, and no MCL in these runs. `max_accel` 40 brings that to 1.0".
+- **RAMSETE's steering runs wide in bends** on this drive with no bend limit set: 3.8" at most in a run flat out, 2.6" at `max_speed` 80 and 1.5" at 60, on average over 8 paths (`b_bar` 4 pulls it back harder). A larger `approach` steers more of the path with the angular PID: on the sample's route, `approach: 100` ends 0.7" from the end in truth at the median of 40 runs, where the default's 12" ends 1.7".
 
 ## Checked on every push
 
