@@ -195,3 +195,30 @@ TEST(Rcl_AccumulateForAveragesTheReadings) {
     CHECK_NEAR(est.y, -50.0f, 0.2f);
     CHECK_NEAR(r.chassis.getPose().x, 22.0f, 0.01f);  // not applied
 }
+
+// A sensor disabled for a while, and an obstacle with a lifetime, come back
+// and go by the clock: in a program that never starts RCL's tracking, and only
+// resets by the sensors, too.
+TEST(Rcl_TimesRunOutWithoutTheTrackingTask) {
+    TestRobot r(at({60.0f, 0.0f, 0.0f}));  // the front sensors see the east wall
+    RclTracking& rcl = r.chassis.rcl();
+    CHECK(!rcl.isTracking());
+    rcl.disableSensorFor(FRONT_L, 300.0f);
+    rcl.addLineObstacle(66.0f, -10.0f, 66.0f, 0.0f, 300.0f);  // in the front-right sensor's way
+    pros::delay(250);
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::INVALID);
+    CHECK(r.chassis.resetFromSensor(FRONT_R).first == CoordType::INVALID);
+    CHECK_EQ(rcl.accumulateFor(20), 2);  // the left and the right one
+    pros::delay(40);
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::X);
+    CHECK(r.chassis.resetFromSensor(FRONT_R).first == CoordType::X);
+    CHECK_EQ(rcl.accumulateFor(20), 4);
+
+    // One disabled for good stays so, whatever time an earlier call gave it
+    rcl.disableSensorFor(FRONT_L, 100.0f);
+    rcl.disableSensor(FRONT_L);
+    pros::delay(200);
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::INVALID);
+    rcl.enableSensor(FRONT_L);
+    CHECK(r.chassis.resetFromSensor(FRONT_L).first == CoordType::X);
+}

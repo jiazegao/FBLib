@@ -235,9 +235,15 @@ OdomDelta OdomTracking::getLastDelta() const {
 }
 
 OdomDelta OdomTracking::consumeDelta() {
+    Pose pose;
+    return consumeDelta(pose);
+}
+
+OdomDelta OdomTracking::consumeDelta(Pose& pose) {
     std::lock_guard<pros::Mutex> lock(mMutex);
     OdomDelta out = mAccumDelta;
     mAccumDelta = {};
+    pose = mPose;
     return out;
 }
 

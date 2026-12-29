@@ -214,6 +214,65 @@ TEST(Mcl_NearCutsIgnoreTheRobotItself) {
     CHECK(status[LEFT] == MclTracking::SensorStatus::Used);
 }
 
+// Shoved 16" sideways, where odometry has no wheel to see it: every particle is
+// left behind, and none explains the readings better than another. The right
+// sensor's, longer than the wall it should meet, says so, and the particles
+// spread out until they find the robot (Config::missedSlideNoise). A short
+// reading says no such thing: a robot may be in the beam.
+TEST(Mcl_FindsTheRobotAgainAfterASlideOdometryMissed) {
+    float off[2];
+    for (int spreading = 0; spreading < 2; spreading++) {
+        RobotOptions o = at({50.0f, -30.0f, 0.0f});  // facing the east wall, the south one on its right
+        o.config.mclConfig.seed = 1;
+        if (!spreading) o.config.mclConfig.missedSlideNoise = 0.0f;
+        TestRobot r(o);
+        r.chassis.mcl().startTracking();
+        pros::delay(1000);
+        r.world.shove(0.0, 16.0);
+        pros::delay(2000);
+        off[spreading] = r.trueDistanceTo(r.chassis.getPose().x, r.chassis.getPose().y);
+        r.chassis.mcl().stopTracking();
+    }
+    fbtest::note(fbtest::format("2 s after a 16 in shove: %.1f in off without it, %.2f with", off[0], off[1]));
+    CHECK_GT(off[0], 10.0f);
+    CHECK_LT(off[1], 1.0f);
+
+    TestRobot r(at({50.0f, -30.0f, 0.0f}));
+    r.chassis.mcl().startTracking();
+    pros::delay(1000);
+    r.world.setObjects({{47.0, -54.0, 2.0}});  // in the right sensor's beam, 16" short of the wall
+    pros::delay(2000);
+    const auto [x, y] = r.chassis.mcl().spread();
+    fbtest::note(fbtest::format("a robot in the right beam: %.2f in off, particles %.2f and %.2f in wide",
+                                r.trueDistanceTo(r.chassis.getPose().x, r.chassis.getPose().y), x, y));
+    CHECK_LT(r.trueDistanceTo(r.chassis.getPose().x, r.chassis.getPose().y), 1.0f);
+    CHECK_LT(y, 4.0f);  // (nothing sees Y now: they drift apart a little; spreading, some 15" in this time)
+    r.chassis.mcl().stopTracking();
+}
+
+// A sensor disabled for a while comes back by the clock: the time MCL is
+// stopped counts too.
+TEST(Mcl_DisabledSensorsComeBackByTheClock) {
+    TestRobot r(at({55.0f, -45.0f, 0.0f}));
+    MclTracking& mcl = r.chassis.mcl();
+    mcl.disableSensorFor(FRONT_L, 300.0f);
+    mcl.startTracking();
+    pros::delay(100);
+    CHECK(mcl.sensorStatus()[FRONT_L] == MclTracking::SensorStatus::Disabled);
+    mcl.stopTracking();
+    pros::delay(300);
+    mcl.startTracking();
+    pros::delay(20);
+    mcl.stopTracking();
+    CHECK(mcl.sensorStatus()[FRONT_L] == MclTracking::SensorStatus::Used);
+
+    mcl.disableSensorFor(FRONT_L, 100.0f);
+    mcl.disableSensor(FRONT_L);  // for good
+    pros::delay(200);
+    mcl.update();
+    CHECK(mcl.sensorStatus()[FRONT_L] == MclTracking::SensorStatus::Disabled);
+}
+
 // Particles farther than maxDistFromOdom from odometry can't be the robot.
 // If odometry jumps away from all of them (a reset the filter wasn't told
 // about), every weight collapses and the filter starts again around odometry.
@@ -260,6 +319,38 @@ TEST(Mcl_CompensatesSensorLagWhileDriving) {
     // stays at 76 in/s (0.7-1.0" over runs, against 2.1-2.4" without)
     CHECK_LT(worst[1], 1.3f);
     CHECK_LT(worst[1], worst[0] * 0.55f);
+}
+
+// An update takes a Brain 10-25 ms, and its estimate is of where the robot was
+// as it began. So it's compared with odometry's pose then: what the robot has
+// driven since is no error, and isn't pulled back out. (No time passes in a
+// test's update, so here it passes between the update and its sync.)
+TEST(Mcl_ComparesWithOdometryAsTheUpdateBegan) {
+    RobotOptions o;  // no distance sensors: the estimate is odometry's motion
+    o.start = {0.0f, 0.0f, 0.0f};
+    o.config.mclConfig.resampleJitter = 1e-4f;  // start as a point
+    o.config.mclConfig.autoSync = false;
+    TestRobot r(o);
+    MclTracking& mcl = r.chassis.mcl();
+    r.chassis.moveDistance(48.0f, 3000, {}, true);
+    pros::delay(400);
+    mcl.update();
+    const float before = r.chassis.getPose().x;
+    pros::delay(20);
+    const float since = r.chassis.getPose().x - before;
+    mcl.syncToOdometry();
+    const float kept = r.chassis.getPose().x - before;
+    fbtest::note(fbtest::format("%.2f in driven since the update began, %.2f of it kept", since, kept));
+    CHECK_GT(since, 0.5f);
+    CHECK_NEAR(kept, since, 0.05f);
+
+    // Nor is a pose set meanwhile taken back towards the old one
+    r.chassis.waitUntilSettled();
+    mcl.update();
+    r.chassis.odom().setPosition(-40.0f, 30.0f);
+    mcl.syncToOdometry();
+    CHECK_NEAR(r.chassis.getPose().x, -40.0f, 0.1f);
+    CHECK_NEAR(r.chassis.getPose().y, 30.0f, 0.1f);
 }
 
 // A sensor that reads 3% long and 1" over: a fit from readings at three

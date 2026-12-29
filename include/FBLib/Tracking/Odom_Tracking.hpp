@@ -142,6 +142,8 @@ public:
     // MCL uses to propagate particles — it never misses motion regardless of
     // how many update() ticks ran between MCL iterations.
     OdomDelta consumeDelta();
+    // The same, and in `pose` where odometry had the robot at that moment
+    OdomDelta consumeDelta(Pose& pose);
 
     // Whether horizontal tracking is available (dedicated wheel, not zero-fallback).
     bool hasHorizontalTracking() const {
