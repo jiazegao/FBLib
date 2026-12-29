@@ -49,6 +49,7 @@ void PoseSettle::start(const Pose& end, const Options& options, bool there) {
     mRestartProgress = true;  // the settle counts turning, which what led to it may not have
     mDrivePush = {};
     mTurnPush = {};
+    mHold.reset();
 }
 
 void PoseSettle::aim(float along, const MotionContext& ctx) {
@@ -141,9 +142,12 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
     // robot that this doesn't move needs on top
     const float turnMost = std::min(TURN_SPEED, mOptions.maxSpeed);
     const float rollMost = turningSpeed(mOptions.maxLateralAccel, ctx);  // (as it turns now)
+    float most = 0.0f;  // what it turns with where maxSpeed doesn't hold it back
     auto turn = [&](float error, float tolerance) {
-        return clamp(ctx.angularPID.update(error, dt), -turnMost, turnMost) +
-               push(mTurnPush, error, tolerance, ctx.atRest, dt);
+        const float asked = ctx.angularPID.update(error, dt);
+        const float pushed = push(mTurnPush, error, tolerance, ctx.atRest, dt);
+        most = clamp(asked, -TURN_SPEED, TURN_SPEED) + pushed;
+        return clamp(asked, -turnMost, turnMost) + pushed;
     };
 
     float lateral = 0.0f;
@@ -170,6 +174,7 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         if (mArriving && way > STEERS_TO) mHeading = mBackwards ? wrapRad(bearing + PI) : bearing;
         lateral = clamp(ctx.lateralPID.update(along, dt) + push(mDrivePush, along, tol, ctx.atRest, dt), -rollMost, rollMost);
         angular = ctx.angularPID.update(angleDiffRad(pose.theta, mHeading), dt);
+        most = mArriving ? clamp(angular, -TURN_SPEED, TURN_SPEED) : angular;
         if (mArriving) angular = clamp(angular, -turnMost, turnMost);
         // (it may have to turn to it first, away from the final heading)
         remaining = way + (std::fabs(angleDiffRad(pose.theta, mHeading)) + std::fabs(angleDiffRad(mHeading, mEnd.theta))) * halfTrack;
@@ -184,8 +189,8 @@ MotionOutput PoseSettle::update(const Pose& pose, float dt, const MotionContext&
         remaining = std::fabs(along) + std::fabs(headingError) * halfTrack;
     }
 
-    MotionOutput out = mixDrive(clamp(lateral, -mOptions.maxSpeed, mOptions.maxSpeed),
-                                clamp(angular, -mOptions.maxSpeed, mOptions.maxSpeed), mOptions.maxSpeed);
+    MotionOutput out = mHold.mix(clamp(lateral, -mOptions.maxSpeed, mOptions.maxSpeed),
+                                 clamp(angular, -mOptions.maxSpeed, mOptions.maxSpeed), most, mOptions.maxSpeed, dt, ctx);
     out.remaining = remaining;
     out.restartProgress = mRestartProgress;
     mRestartProgress = false;

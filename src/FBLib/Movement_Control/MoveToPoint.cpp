@@ -85,6 +85,8 @@ namespace {
 /// Inside MOTION_CLOSE_RANGE the heading is only locked once the robot points
 /// within this of the target; until then it turns in place toward it.
 constexpr float AIM_TOLERANCE = 10.0f * DEG_TO_RAD;
+/// It turns to a target further off its heading than this before all else
+constexpr float FACES_AWAY = 30.0f * DEG_TO_RAD;
 }  // namespace
 
 MotionOutput MoveToPointMotion::update(const Pose& pose, float dt, const MotionContext& ctx) {
@@ -108,14 +110,13 @@ MotionOutput MoveToPointMotion::update(const Pose& pose, float dt, const MotionC
     }
 
     float lateral = clamp(ctx.lateralPID.update(lateralError, dt), -mParams.maxSpeed, mParams.maxSpeed);
-    float angular;
+    float turn;  // what the angular PID asks for
     if (mLocked) {
         // Stop steering at the point (see MOTION_CLOSE_RANGE); just hold the
         // heading it was aimed with, so a bump doesn't send it off sideways.
-        angular = clamp(ctx.angularPID.update(angleDiffRad(pose.theta, mLockedHeading), dt),
-                        -mParams.maxSpeed, mParams.maxSpeed);
+        turn = ctx.angularPID.update(angleDiffRad(pose.theta, mLockedHeading), dt);
     } else {
-        angular = clamp(ctx.angularPID.update(angularError, dt), -mParams.maxSpeed, mParams.maxSpeed);
+        turn = ctx.angularPID.update(angularError, dt);
         if (close) {
             // Close but not aimed (e.g. started a few inches beside the target):
             // turn in place first. Rotating doesn't move the bearing, so this is
@@ -131,7 +132,16 @@ MotionOutput MoveToPointMotion::update(const Pose& pose, float dt, const MotionC
     }
     lateral = applyMinSpeed(mSlew(lateral, mParams.slew, dt, ctx), mParams.minSpeed, mParams.forwards ? 1.0f : -1.0f);
 
-    MotionOutput out = mixDrive(lateral, angular, mParams.maxSpeed);
+    const float angular = clamp(turn, -mParams.maxSpeed, mParams.maxSpeed);
+    // Facing well away from the target, it gets nowhere before it has turned,
+    // however little maxSpeed leaves of that (see the header)
+    if (close || std::fabs(angularError) < AIM_TOLERANCE) {
+        mTurning = false;
+    } else if (std::fabs(angularError) > FACES_AWAY) {
+        mTurning = true;
+    }
+    MotionOutput out = mTurning ? mHold.mix(lateral, angular, turn, mParams.maxSpeed, dt, ctx)
+                                : mixDrive(lateral, angular, mParams.maxSpeed);
     // Remaining wheel travel: distance plus the turn still needed
     out.remaining = (mLocked ? std::fabs(lateralError) : dist) +
                     (mLocked ? 0.0f : std::fabs(angularError) * ctx.trackWidth * 0.5f);

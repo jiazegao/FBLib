@@ -238,8 +238,9 @@ float steeringSpeed(float limit, float distance, float error, const MotionContex
 class SpeedHold {
 public:
     /// `turning`: added for each unit a side lacks in a turn. `scrub`: and a
-    /// second, until the robot turns as it should however hard that is.
-    explicit SpeedHold(float turning = 1.0f, float scrub = 0.0f) : mTurning(turning), mScrub(scrub) {}
+    /// second, until the robot turns as it should however hard that is. (The
+    /// simulated six-bar starts to swing past 8 for the first.)
+    explicit SpeedHold(float turning = 3.0f, float scrub = 10.0f) : mTurning(turning), mScrub(scrub) {}
 
     /// What to add to a forward command for the robot to go `speed`: as much
     /// again as it lacks. Never less than 0: it doesn't brake.
@@ -257,9 +258,27 @@ public:
     /// overshoot, and only wants to get there. Once a tick.
     float within(float command, float most, float share, float dt, const MotionContext& ctx);
 
+    /// mixDrive(), for a motion that has to turn under a low `maxSpeed` too.
+    /// That caps what the sides are told, the turn with the drive, and at 40
+    /// what is left of the turn can be less than its scrub takes: the robot
+    /// drives past its target. So wheels that turn it at less than half the
+    /// speed they are told get more, past maxSpeed: up to `most`, what the
+    /// motion would turn with at 127 (127 for one that works out speeds), and
+    /// to the battery's 127 a side. A robot that turns easily drives as it
+    /// would without. From half of 127 up, where a turn has more left of its
+    /// own, it is held to less than that, and at 127 to nothing: that is
+    /// mixDrive(). Once a tick, on a hold that turning() isn't called on.
+    MotionOutput mix(float lateral, float angular, float most, float maxSpeed, float dt, const MotionContext& ctx);
+
+    /// The same for a swing, which only `side` turns: its command
+    float swing(float side, float most, float maxSpeed, float dt, const MotionContext& ctx);
+
     void reset() { mAdded = mFriction = 0.0f; }
 
 private:
+    /// What mix() adds to a turn of `turn` a side, toward it: at most `spare`
+    float more(float turn, float spare, float maxSpeed, float dt, const MotionContext& ctx);
+
     float mTurning;
     float mScrub;
     float mAdded{0.0f};     // against the scrub, so far

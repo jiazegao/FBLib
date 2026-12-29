@@ -98,7 +98,7 @@ chassis.moveToPoint(24, 24, 2000, {.forwards = false, .maxSpeed = 80});
 | Field | Default | Meaning | Used by |
 |---|---|---|---|
 | `forwards` | `true` | `false` drives backwards | all but the turns |
-| `maxSpeed` | 127 | output limit | all but the planned |
+| `maxSpeed` | 127 | output limit, for the drive and the turn together; a turn it leaves too little for gets more ([below](#slow-motions)) | all but the planned |
 | `minSpeed` | 0 | if > 0, never slows below this and ends as soon as it passes the target (motion chaining) | all but the planned; for a path it is the slowest profiled speed |
 | `maxLateralAccel` | 0 | how hard it may go round a bend, in/s² sideways; 0 = the robot's own (`ChassisConfig`), negative = no limit. See [Bends](#bends) | all that curve |
 | `targetTolerance` | 1" or 2° | how close counts as arrived: true distance to the target (along the start heading for `moveDistance`), or heading error for turns | all |
@@ -120,6 +120,14 @@ chassis.moveToPoint(24, 24, 2000, {.forwards = false, .maxSpeed = 80});
 `MoveToPointParams::lead` and `ArcParams::lead` have no effect. Use `moveBoomerang()` for a curved approach.
 
 The shape of a path through points is `PathParams`: `endHeading` (NaN = the way its last stretch goes), `spacing` (0.5" between its poses), and `smooth`, a rounder curve whose bends change gradually at the points too, for a little more way. Points that nearly coincide count as one: within 0.5" of the one before, or 1.5" of where the path starts.
+
+### Slow motions
+
+`maxSpeed` caps what the two sides are told, so it holds a turn back with the drive. On a robot whose wheels scrub hard sideways that leaves too little: 1239E's six-bar, as its logs show it, doesn't turn at all under a cap of about 34. So where the drive motors show that the wheels turn the robot at less than half the speed they are told, the turn gets more than `maxSpeed`, up to what the motion would turn with at 127. There is nothing to set: a robot that turns easily drives as it would without. From half speed up it is held to less than that, and at 127 to nothing.
+
+In the simulator at a `maxSpeed` of 40, on that robot: `moveToPoint` takes 3.6 s, `moveBoomerang` 6.0, `moveArc` 2.9 and `moveThrough` 5.9, each 0.5 to 0.9" off its target. With traction wheels in the middle, and rollers that scrub less: 2.5, 3.9, 2.3 and 4.7 s, 0.5 to 0.6" off. (Means over 5 to 8 targets, with no bend limit.)
+
+`moveToPoint` does so only for a target more than 30° off to the side, until it faces it, and not in its last 7.5". Otherwise it drives as it always has, since routines have their timeouts tuned to that.
 
 ### Bends
 

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -486,6 +487,99 @@ TEST(Curve_PathsAreHeldAgainstTheWheelsScrub) {
             CHECK_LT(result.durationMs, 5200.0f);
         }
     }
+}
+
+// A low maxSpeed holds back the turn with the drive, to less than some robots'
+// wheels take to turn at all. The motions that have to turn get there all the
+// same, on a robot that turns easily and on one that doesn't.
+TEST(Curve_ASlowMotionTurnsToo) {
+    struct Way {
+        const char* name;
+        std::function<MotionResult(Chassis&, float cap)> go;
+        Pose target;
+    };
+    const std::vector<Pose> points = {{24.0f, 0.0f}, {30.0f, 24.0f}};
+    const std::vector<Way> ways = {
+        {"moveToPoint", [](Chassis& c, float cap) { return c.moveToPoint(0.0f, 36.0f, 9000, {.maxSpeed = cap}); }, {0.0f, 36.0f}},
+        {"moveBoomerang", [](Chassis& c, float cap) { return c.moveBoomerang(30.0f, 30.0f, 0.0f, 9000, {.maxSpeed = cap}); }, {30.0f, 30.0f}},
+        {"moveArc", [](Chassis& c, float cap) { return c.moveArc(20.0f, 20.0f, 20.0f, 9000, {.maxSpeed = cap}); }, {20.0f, 20.0f}},
+        {"moveThrough", [&](Chassis& c, float cap) { return c.moveThrough(points, 9000, {.maxSpeed = cap}); }, points[1]},
+        {"movePurePursuit", [&](Chassis& c, float cap) { return c.movePurePursuit(points, 9000, {.maxSpeed = cap}); }, points[1]},
+    };
+    for (const auto& [name, go, target] : ways) {
+        for (double scrub : {0.0, 2.4}) {
+            for (float cap : {40.0f, 60.0f}) {
+                RobotOptions o = facingX();
+                o.drive.scrubVolts = scrub;
+                TestRobot r(o);
+                const MotionResult result = go(r.chassis, cap);
+                fbtest::note(fbtest::format("%s at %.0f, %.1f V of scrub: %s after %.1f s, truly %.2f in off", name, cap, scrub,
+                                            toString(result.exit), result.durationMs / 1000.0f, r.trueDistanceTo(target.x, target.y)));
+                CHECK(result.exit == MotionExit::Settled);
+                CHECK_LT(result.durationMs, (cap < 50.0f ? 7000.0f : 5000.0f));
+                CHECK_LT(r.trueDistanceTo(target.x, target.y), 1.5f);
+            }
+        }
+    }
+    // A turn, and a swing, which takes as much of one side as a turn of both
+    for (bool swings : {false, true}) {
+        RobotOptions o = facingX();
+        o.drive.scrubVolts = 2.4;
+        TestRobot r(o);
+        const MotionResult result = swings ? r.chassis.swingToHeading(180.0f, SwingSide::Left, 5000, {.maxSpeed = 25.0f})
+                                           : r.chassis.turnToHeading(180.0f, 5000, {.maxSpeed = 25.0f});
+        fbtest::note(fbtest::format("%s at 25: %s after %.1f s, %.1f deg off", swings ? "a swing" : "a turn", toString(result.exit),
+                                    result.durationMs / 1000.0f, result.headingError));
+        CHECK(result.exit == MotionExit::Settled || result.exit == MotionExit::Stopped);
+        CHECK_LT(result.headingError, 6.0f);
+    }
+}
+
+// What a turn gets past maxSpeed is what its wheels lack: up to the command it
+// would have at 127 and to the battery, and nothing at 127, in a preview, where
+// the wheels' speeds aren't known, or on a robot that turns well enough.
+TEST(Curve_ATurnGetsPastMaxSpeedWhatItLacks) {
+    PID lateral(PIDGains{10.0f}), angular(PIDGains{170.0f});
+    MotionContext ctx{lateral, angular, 12.0f, 64.0f};
+    const float unit = 64.0f / 127.0f;  // in/s
+    auto turning = [&](float maxSpeed, float most, float goes, int ticks = 1) {  // each side's part in its turn, motor units
+        ctx.leftSpeed = -goes * unit;
+        ctx.rightSpeed = goes * unit;
+        SpeedHold hold;
+        MotionOutput out;
+        for (int i = 0; i < ticks; i++) out = hold.mix(maxSpeed, maxSpeed, most, maxSpeed, 0.01f, ctx);
+        CHECK_LE(std::max(std::fabs(out.left), std::fabs(out.right)), 127.001f);
+        CHECK_NEAR(0.5f * (out.left + out.right), 0.5f * maxSpeed, 0.01f);  // (the drive's is as it was)
+        return 0.5f * (out.right - out.left);
+    };
+    CHECK_GT(turning(40.0f, 127.0f, 0.0f), 30.0f);                 // 20 each for the drive and the turn: it doesn't turn
+    CHECK_GT(turning(40.0f, 127.0f, 5.0f, 100), turning(40.0f, 127.0f, 5.0f));  // it goes on growing until it does
+    CHECK_NEAR(turning(40.0f, 127.0f, 11.0f, 100), 20.0f, 0.01f);  // half as fast as it is told is enough
+    CHECK_NEAR(turning(40.0f, 25.0f, 0.0f, 100), 25.0f, 0.01f);    // it asks for no more at 127
+    CHECK_NEAR(turning(100.0f, 127.0f, 0.0f, 100), 77.0f, 0.01f);  // the battery's
+    CHECK_EQ(turning(127.0f, 127.0f, 0.0f, 100), 63.5f);
+    ctx.preview = true;
+    CHECK_EQ(turning(40.0f, 127.0f, 0.0f, 100), 20.0f);
+    ctx.preview = false;
+    CHECK_EQ(turning(40.0f, 127.0f, std::numeric_limits<float>::quiet_NaN(), 100), 20.0f);
+}
+
+// moveToPoint does so for a target well off to the side. Where it only has to
+// put a few degrees right, and close in, it drives as it always has: routines
+// have their timeouts tuned to that.
+TEST(Curve_ASlowMoveToPointIsAsItWasOnceItIsAimed) {
+    auto turns = [](float x, float y, bool known) {
+        PID lateral(PIDGains{10.0f}), angular(PIDGains{170.0f});
+        MotionContext ctx{lateral, angular, 12.0f, 64.0f};
+        if (known) ctx.leftSpeed = ctx.rightSpeed = 0.0f;  // the wheels stand (unknown, nothing is added)
+        MoveToPointMotion motion(x, y, {.maxSpeed = 50.0f});
+        motion.start({}, ctx);
+        const MotionOutput out = motion.update({}, 0.01f, ctx);
+        return out.right - out.left;
+    };
+    CHECK_GT(turns(0.0f, 36.0f, true), turns(0.0f, 36.0f, false) + 20.0f);
+    CHECK_EQ(turns(36.0f, 9.0f, true), turns(36.0f, 9.0f, false));  // 14 degrees off
+    CHECK_EQ(turns(0.0f, 6.0f, true), turns(0.0f, 6.0f, false));    // on the spot
 }
 
 // A path starts at the speed the robot has: behind a chained motion it doesn't

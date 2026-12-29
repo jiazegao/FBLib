@@ -88,6 +88,7 @@ void RamseteMotion::plan(const Pose& pose, const MotionContext& ctx) {
     mHolds = bendLimit(mParams.maxLateralAccel, ctx) > 0.0f;
     speed.lag = mHolds ? LAG_S : 0.0f;
     mHold.reset();
+    mTurn.reset();
     speed.push = mParams.settlePush;
     mSpeed.start(mPath, pose, speed, ctx);
 
@@ -218,8 +219,8 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         const float aimError = angleDiffRad(pose.theta, std::atan2(aim.y - pose.y, aim.x - pose.x));
         float lateral = std::min(v_d * toMotor * std::max(std::cos(aimError), 0.0f), speed.brake);
         lateral += mSpeed.push(ctx.atRest, dt);  // (sitting still short of the end)
-        const float angular = clamp(ctx.angularPID.update(aimError, dt), -mParams.maxSpeed, mParams.maxSpeed);
-        MotionOutput approach = mixDrive(lateral, angular, mParams.maxSpeed);
+        const float turn = ctx.angularPID.update(aimError, dt);
+        MotionOutput approach = mTurn.mix(lateral, clamp(turn, -mParams.maxSpeed, mParams.maxSpeed), turn, mParams.maxSpeed, dt, ctx);
         approach.distanceError = out.distanceError;
         approach.headingError = out.headingError;
         approach.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);
@@ -253,7 +254,7 @@ MotionOutput RamseteMotion::track(const Pose& pose, float dt, const MotionContex
         lateral = std::min(lateral + mHold.forward(lateral, ctx), std::max(speed.brake, lateral));
         angular += mHold.turning(angular, dt, ctx);
     }
-    MotionOutput track = mixDrive(lateral, angular, mParams.maxSpeed);
+    MotionOutput track = mTurn.mix(lateral, angular, 127.0f, mParams.maxSpeed, dt, ctx);
     track.distanceError = out.distanceError;
     track.headingError = out.headingError;
     track.remaining = std::max(total - progress, 0.0f) + (mSpeed.closest() == n - 1 ? distToEnd : 0.0f);

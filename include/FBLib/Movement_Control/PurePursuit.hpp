@@ -89,7 +89,8 @@ private:
     PurePursuitParams mParams;
     std::vector<Pose> mPath;
     PathSpeed mSpeed;             // where it is along the path, and how fast it drives there
-    SpeedHold mHold{3.0f, 10.0f};  // (the simulated six-bar starts to swing past 8 for the first)
+    SpeedHold mHold;              // its wheels to the arc's speeds
+    SpeedHold mTurn;              // to turn under a low maxSpeed
     float mDriven{0.0f};          // the last forward command, motor units
     float mLeast{0.0f};           // the least travel left since it last counted afresh, inches
     int mShoves{0};               // how often it did

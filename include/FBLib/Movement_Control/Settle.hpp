@@ -107,6 +107,7 @@ private:
     bool mRestartProgress{false};  // a phase began: tell Chassis (MotionOutput)
     Push mDrivePush;               // the pushes along the heading
     Push mTurnPush;                //   and about it
+    SpeedHold mHold;               // to turn under a low maxSpeed
 };
 
 }  // namespace FBLIB

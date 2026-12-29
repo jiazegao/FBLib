@@ -72,6 +72,12 @@ private:
 // target, then stops steering and drives straight, holding that heading, so
 // overshooting backs the robot up instead of spinning it around the point.
 // Arrival is judged on the true distance to the point.
+//
+// Under a low maxSpeed a target well off to the side needs a turn that maxSpeed
+// alone may not leave it (SpeedHold::mix()): it gets that from 30 degrees off
+// until it is aimed within 10. Not for less, nor close in: there it drives as
+// it always has, since routines have their timeouts, and their short second
+// approaches onto a goal, tuned to that.
 // ============================================================================
 
 class MoveToPointMotion : public Motion {
@@ -87,7 +93,8 @@ private:
     MoveToPointParams mParams;
     bool mLocked{false};         // aimed at the target inside MOTION_CLOSE_RANGE: heading held
     float mLockedHeading{0.0f};  // the heading held once locked (rad)
-    SpeedHold mHold;             // on its way round to the point at the bend limit
+    bool mTurning{false};        // it faces well away from the target: turning to it
+    SpeedHold mHold;             // on its way round to the point: at the bend limit, and to turn at all
     Slew mSlew;
 };
 
