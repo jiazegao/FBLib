@@ -47,6 +47,10 @@ constexpr float IMPOSSIBLE_WEIGHT = 1e-35f;
 
 /// The V5 distance sensor only rates readings beyond this
 constexpr int RATED_MM = 200;
+
+/// A reading this many sigmas (of an inch at least) longer than the wall the
+/// estimate puts in its beam says that the robot isn't where the estimate is
+constexpr float SLID_SIGMAS = 3.0f;
 }  // namespace
 
 // ============================================================================
@@ -541,6 +545,30 @@ void MclTracking::predictUnlocked(float dtMs) {
     }
 }
 
+// A robot that is shoved, or slides out of a bend, moves where odometry has no
+// wheel to see it. The particles' own noise keeps up with a slow slide (some
+// 40 in/s). A faster one leaves them all behind: then no particle explains the
+// readings better than another, and the estimate stays wrong for good, a foot or
+// two off. A reading longer than the wall it should have met gives that away: a
+// beam can't pass through a wall, where a short one may be a robot in the way
+// (spreading for those too, MCL lost its place more often than it found it).
+void MclTracking::spreadUnseenUnlocked() {
+    const float side = mOdom.hasHorizontalTracking() ? 0.0f : mConfig.missedSlideNoise;
+    const float ahead = mOdom.hasVerticalTrackingWheel() ? 0.0f : mConfig.missedSlideNoise;
+    if (side <= 0.0f && ahead <= 0.0f) return;
+    const float c = std::cos(mRawEstimate.theta);
+    const float s = std::sin(mRawEstimate.theta);
+    mNoiseBase = static_cast<int>(mGen() & NOISE_MASK);
+    auto& particles = *mParticles;
+    for (int i = 0; i < mConfig.particleCount; i++) {
+        seekNoise(i);
+        const float vert = nextNoise() * ahead;
+        const float horiz = nextNoise() * side;
+        particles[i].x += vert * c - horiz * s;
+        particles[i].y += vert * s + horiz * c;
+    }
+}
+
 // ============================================================================
 // updateWeights() — sensor update
 // ============================================================================
@@ -571,9 +599,17 @@ void MclTracking::updateWeightsUnlocked(float dtMs) {
     const float logCos = std::cos(mRawEstimate.theta);
     const float logSin = std::sin(mRawEstimate.theta);
 
+    // A reading's sigma, on its own (sensorCountScaling comes on top)
+    auto sigmaOf = [this](int i) {
+        if (mSensorReadingsMm[i] <= RATED_MM) return mConfig.nearSigma;
+        return mSensorReadingsInch[i] * mConfig.farSigmaFraction * 32.0f /
+               std::max(static_cast<float>(mSensorConfs[i]), 1.0f);
+    };
+
     Beam beams[SENSOR_COUNT];
     int used[SENSOR_COUNT];
     int usedCount = 0;
+    bool slid = false;  // a reading is longer than the wall it should have met
     for (int i = 0; i < SENSOR_COUNT; i++) {
         mValidSensors[i] = false;
         pros::Distance* sensor = mDistanceSensors[i];
@@ -635,7 +671,11 @@ void MclTracking::updateWeightsUnlocked(float dtMs) {
                     const bool sideWall = std::fabs(std::fabs(hx) - Field::FIELD_HALF_WALL) <
                                           std::fabs(std::fabs(hy) - Field::FIELD_HALF_WALL);
                     const float cosOffSquare = std::fabs(sideWall ? beam.cosVal : beam.sinVal);
-                    if (cosOffSquare < cosMaxWallAngle) status = SensorStatus::WallAngle;
+                    if (cosOffSquare < cosMaxWallAngle) {
+                        status = SensorStatus::WallAngle;
+                    } else if (mSensorReadingsInch[i] - hit.distance > SLID_SIGMAS * std::max(sigmaOf(i), 1.0f)) {
+                        slid = true;
+                    }
                 }
             }
         }
@@ -660,18 +700,14 @@ void MclTracking::updateWeightsUnlocked(float dtMs) {
         }
     }
     mSensorsUsed = usedCount;
+    if (slid) spreadUnseenUnlocked();
 
     // — Each reading's sigma —
     float invSigmas[SENSOR_COUNT] = {};
     const float countMult = (usedCount > 0) ? std::sqrt(static_cast<float>(usedCount) * mConfig.sensorCountScaling) : 1.0f;
     for (int k = 0; k < usedCount; k++) {
         const int i = used[k];
-        float sigma = mConfig.nearSigma;
-        if (mSensorReadingsMm[i] > RATED_MM) {
-            sigma = mSensorReadingsInch[i] * mConfig.farSigmaFraction * 32.0f /
-                    std::max(static_cast<float>(mSensorConfs[i]), 1.0f);
-        }
-        invSigmas[i] = 1.0f / std::max(sigma * countMult, 1e-3f);
+        invSigmas[i] = 1.0f / std::max(sigmaOf(i) * countMult, 1e-3f);
     }
 
     // — Which particles can be the robot, and the box around them —

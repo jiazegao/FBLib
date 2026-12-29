@@ -287,6 +287,7 @@ ChassisConfig configured(const ChassisConfig& given) {
     mcl.maxDistFromOdom = number("mcl_max_dist_from_odom", mcl.maxDistFromOdom);
     mcl.trackingWheelVariance = number("mcl_tracking_wheel_variance", mcl.trackingWheelVariance);
     mcl.imeVariance = number("mcl_ime_variance", mcl.imeVariance);
+    mcl.missedSlideNoise = number("mcl_missed_slide_noise", mcl.missedSlideNoise);
     mcl.confidenceThreshold =
         static_cast<int>(number("mcl_confidence_threshold", static_cast<float>(mcl.confidenceThreshold)));
     mcl.nearSigma = number("mcl_near_sigma", mcl.nearSigma);

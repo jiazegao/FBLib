@@ -98,6 +98,11 @@ public:
         float imeVariance = 0.05f;           // drive motor encoders (more slip)
         float horizDependentVarianceProp = 0.05f;  // no sideways wheel: x forward travel
         float horizConstantNoise = 0.10f;    // no sideways wheel: inches per update
+        float missedSlideNoise = 2.0f;       // inches per update, on each axis without a tracking
+                                             //   wheel, while a reading is longer than the wall it
+                                             //   should have met: the robot has slid (shoved, or
+                                             //   out of a bend) where odometry can't see it, and
+                                             //   the particles have to find it again (0: off)
 
         // — Sensor model —
         float maxSensorRange = 100.0f;       // inches cast along each beam
@@ -466,6 +471,8 @@ private:
     void scatterParticles();
     void predictUnlocked(float dtMs);
     void updateWeightsUnlocked(float dtMs);
+    /// missedSlideNoise: spread the particles on the axes no tracking wheel measures
+    void spreadUnseenUnlocked();
     void resampleUnlocked();
     std::pair<Pose, float> estimateUnlocked() const;
     /// Normalize the weights; false (after re-seeding) if they collapsed
