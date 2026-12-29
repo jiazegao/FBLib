@@ -49,12 +49,12 @@ The run ends with a table of the motions FBLib made:
 ```
   the motions the robot code reported (18), each against its own target:
       #    ended    took  motion                                       how it ended  really off        it thought        still moving
-      1     2.60    0.50  moveToPoint (35, 14)                         timeout       7.04 in           9.36 in           53.7 in/s, 8°/s
-      2     3.05    0.45  turnToPoint to face (23.5, 23.5), 180° off   timeout       4.5°              3.3°              2.3 in/s, 16°/s
+      1     2.60    0.50  moveToPoint (35, 14)                         timeout       7.04 in           7.85 in           51.8 in/s, 22°/s
+      2     3.05    0.45  turnToPoint to face (23.5, 23.5), 180° off   timeout       3.0°              4.0°              3.1 in/s, 29°/s
      ...
-     17    13.86    0.53  turnToPoint to face (47.5, -23.5), 180° off  stopped       4.5°              5.4°              0.0 in/s, 4°/s
-     18    15.42    1.29  moveToPoint (47.5, -23.5)                    settled       0.59 in           0.70 in           1.7 in/s, 0°/s
-  autonomous took 14.94 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)
+     17    13.44    0.70  turnToPoint to face (47.5, -23.5), 180° off  timeout       2.5°              4.9°              0.0 in/s, 10°/s
+     18    14.51    1.07  moveToPoint (47.5, -23.5)                    settled       0.53 in           0.27 in           1.9 in/s, 0°/s
+  autonomous took 14.25 s; when it ended the robot was 15.27 in from the nearest wall (clear of the perimeter); it touched wall
 ```
 
 | Column | Meaning |
@@ -92,12 +92,12 @@ vexsim sweep --runs "Left 5 pin AWP" --vary FBLIB_STOP_SPEED=4,8 --seeds 10    #
 
 ```
 Left 5 pin AWP, on: 8 trials
-  autonomous: 14.94 / 14.94 / 14.94 s (mean / p95 / max), all within its 15 s
-  at its end: clear of the perimeter in 8 of 8 (the nearest wall 12.56 in away at the closest)
-  the code's position: off by 0.95 in on average, 0.73 / 1.09 / 1.11 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 0 of 8
+  autonomous: 14.25 / 14.25 / 14.25 s (mean / p95 / max), all within its 15 s
+  at its end: clear of the perimeter in 8 of 8 (the nearest wall 15.13 in away at the closest)
+  the code's position: off by 1.04 in on average, 0.81 / 1.11 / 1.13 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 1 of 8
     #  step                                         ended (s)  really off: mean / p95 / max    it thought    how it ended
    ...
-   18  moveToPoint (47.5, -23.5)                        15.47  1.02 / 1.60 / 1.61 in           1.00 in       stopped 4, settled 4
+   18  moveToPoint (47.5, -23.5)                        14.55  0.80 / 0.94 / 0.94 in           0.42 in       settled 8 (settled while moving 2)
 ```
 
 The result is kept in `.vexsim/sweeps/` (`result.json`, `trials.csv`, and `steps.csv` with every motion of every trial). The app's Sweeps page shows it: the variations ranked, each one's autonomous time and perimeter check, and every motion over the trials with the variations side by side. Its *Vary* box offers the settings by name, each with the code's value.
@@ -288,14 +288,13 @@ Your own code can read a setting of its own the same way: `simulator::number("in
 
 These are simulation results on vexsim's model of the six-bar robot (6 December 2026), not measurements on the robot. They say what to try first there.
 
-**Routes** (8 runs each, the robot put down 0.5" and 1° off):
-- **Both routes run out of time on their last drive.** It starts at about 14.1 s and needs until 15.4-15.5 s; left to finish, it ends 1.0" from its target on both (1.6" at worst).
-- **Left, under field control** (`--mode match`): `autonomous()` returns at 14.94 s, the drive goes on, and at 15 s it is cut 4.6" from its target on average (1.8-9.6"), still at 20 in/s.
-- **Right, under field control:** `autonomous()` is still running at 15 s (it would return at 15.19 s), and the drive is cut 3.8" from its target on average (0.1-9.0").
-- **The perimeter:** the robot is 12.6" or more from the walls when autonomous ends.
-- **MCL is what keeps the routes on target.** With it, FBLib's position is 0.9-1.1" off on average. With `mcl` off it is 6-8" off in every run, and the last drive "settles" 3.6" (left) and 8.3" (right) from its target while FBLib believes it is 0.6-0.8" away. Most of that error is there within 3 s, after the opening swing and the first fast drive: a robot sliding sideways is what one forward tracking wheel can't see.
+**Routes** (28 December, the robot put down 0.5" and 1° off):
+- **Both routes ran out of time on their last drive,** which started at 14.1 s and needed until 15.4 s: under field control, 15 s cut it about 4" short. From the fourth pin on, the drive's times are 0.7 s (left) and 0.8 s (right) shorter now: the last drive starts at 13.4 s and is over by 14.6 s on average and 14.9 s at the latest, 40 runs each.
+- **It ends as near its target as before:** 0.8" on the left and 1.0" on the right (1.7" and 2.5" at worst), `Settled` in 39 and 27 of the 40. The rest came to rest a little over 1" to the side, `Stopped` or on the timeout: the turn before it ends some 5° short, less than this robot's wheels answer.
+- **The perimeter:** the robot is 14" or more from the walls when autonomous ends.
+- **MCL is what keeps the routes on target.** With it, FBLib's position is 1.0-1.2" off on average. With `mcl` off it is 7-8" off, and the last drive "settles" 9.2" (left) and 12.7" (right) from its target while FBLib believes it is 0.8-0.9" away. Most of that error is there within 3 s, after the opening swing and the first fast drive: a robot sliding sideways is what one forward tracking wheel can't see.
 
-(These numbers, and the ones before them, are from before the library finished its first preview ahead of a simulated autonomous: see [What the library does in a simulated run](#what-the-library-does-in-a-simulated-run). That moves when autonomous starts by a few hundredths of a second, which changes a run as another seed does. The averages hold: on 8 placements each, the routes' position error is 1.02" and 1.14" where it was 0.95" and 1.12". "Lost" counts runs that were ever 6" off, and the template's worst moment is 5.4 to 6.6", on either side of that line: it is 1 run of 8 on each route now, where it was none. Read "never lost" below as "about 6" off at its worst".)
+(The numbers below without a date, and the ranking of MCL's constants [above](#localization), are from before the library finished its first preview ahead of a simulated autonomous: see [What the library does in a simulated run](#what-the-library-does-in-a-simulated-run). That moves when autonomous starts by a few hundredths of a second, which changes a run as another seed does. The averages hold: on 8 placements each, the routes' position error is 1.02" and 1.14" where it was 0.95" and 1.12". "Lost" counts runs that were ever 6" off, and the template's worst moment is 5.4 to 6.6", on either side of that line: it is 1 run of 8 on each route now, where it was none. Read "never lost" below as "about 6" off at its worst".)
 
 **Where the side sensors sit** (26 December; the routes, 24 runs each, on the robot as it is): with the place the code had for them, 0.3" ahead of the robot's middle, FBLib's position is 1.27" (left) and 1.60" (right) off on average. With the place measured on the robot, 4.5" behind it, 0.95" and 1.12".
 
@@ -348,7 +347,7 @@ Two things in the first results looked like the library's:
 
 The sample, a route with every motion, and paths (`moveThrough`). Simulation, not the robot.
 
-- **The sample runs to the end of its path:** 8.0 to 9.3 s on six seeds. It scores 0.4 to 0.9" from the alliance base at (47, 23.5). Its path, at FBLib's defaults, ends `Settled` 1.3 to 1.6 s after it starts, within its 1" and 2° by FBLib's own position and 0.8 to 2.0" from (38, 38) in truth: the difference is how far FBLib's position is from the robot's at that moment. Over 40 seeds it settles in 39. (Since 26 December the side sensors are where the robot has them, 4.5" behind its middle: 1.9" from (38, 38) in the middle one of 48 runs, 3.0 to 3.4" in six. With the code's old place for them it was 2.3" in the middle one, and 3" or more in seven.)
+- **The sample runs to the end of its path:** 6.2 to 9.4 s over 48 seeds, 8.1 s in the middle one. It scores 0.8" from the alliance base at (47, 23.5) in the middle one. Its path, at FBLib's defaults, takes 1.5 s and ends `Settled` in 42 of the 48, within its 1" and 2° by FBLib's own position and 1.9" from (38, 38) in truth in the middle one, 3" or more in six: the difference is how far FBLib's position is from the robot's at that moment.
 - **A backwards `moveToPoint` turns much further than its dry run:** the first step, 23" backwards from the start, ends facing 172 to 198° where the dry run ends it at 113°, and 1.9 to 3.5" from its target: on its 2 s timeout in two runs of three, `Stopped` in the third.
 - **Some targets don't work on an ideal drive either:** `moveBoomerang` from (47, 22) facing 68° to (38, 38) facing 0°, lead 0.4, ends `Stalled` 6.6" to the side of its target in FBLib's own dry run. The maker marks such a step before anything is simulated.
 - **An exported routine drives as its route did:** with ideal sensors, each of eight motions ended within 0.11" of where the route's run ended it, and the same way. A path is the same call in both (`moveThrough`), made where the robot is.

@@ -154,6 +154,12 @@ void startAutonomous() {
 //
 // Ported from 1239E's six-bar code (LemLib). leftGeneralStart() and
 // rightGeneralStart() are the shared openings of their 4- and 5-pin routes.
+//
+// From the fourth pin on, the drive's times are shorter than 1239E's, by 0.7 s
+// on the left and 0.8 s on the right: the last drive ended past the 15 s of
+// autonomous. In the simulator it is over by 14.9 s now, as near its goal as
+// before. The lift's and the claw's times are 1239E's. Set the drive's on the
+// robot.
 
 namespace {
 
@@ -291,9 +297,9 @@ void left5pinAWP() {
     wait(100);
 
     // Grab the fourth pin from against the wall
-    moveTo(47.5f, 38.0f, 1200, {.maxSpeed = 80.0f});
+    moveTo(47.5f, 38.0f, 1000, {.maxSpeed = 80.0f});
     closeClaw();
-    turnTo(66.0f, 21.0f, 800, {.offset = BACK_TO});
+    turnTo(66.0f, 21.0f, 600, {.offset = BACK_TO});
     timeline.finish();  // a blocking call in the original
     drive(-50.0f, -50.0f);
     startClawIntake(127);
@@ -306,12 +312,12 @@ void left5pinAWP() {
 
     // Score the fourth pin on the neutral base at (47.5, -23.5)
     turnToHeading(10.0f, 400);
-    moveTo(47.5f, 0.0f, 900, {.forwards = false});
+    moveTo(47.5f, 0.0f, 700, {.forwards = false});
     wait(700);
     setLift(GRAB_HEIGHT);
     turnToHeading(180.0f, 400, {.direction = TurnDirection::CCW});
-    turnTo(47.5f, -23.5f, 800, {.direction = TurnDirection::CCW, .offset = BACK_TO});
-    moveTo(47.5f, -23.5f, 1600, {.forwards = false, .maxSpeed = 50.0f});
+    turnTo(47.5f, -23.5f, 700, {.direction = TurnDirection::CCW, .offset = BACK_TO});
+    moveTo(47.5f, -23.5f, 1500, {.forwards = false, .maxSpeed = 50.0f});
     setLift(SECOND_STACK);
     wait(800);
     setLift(800.0f);
@@ -333,9 +339,9 @@ void right5pinAWP() {
     wait(100);
 
     // Grab the fourth pin from against the wall
-    moveTo(38.0f, 47.5f, 1200, {.maxSpeed = 80.0f});
+    moveTo(38.0f, 47.5f, 1000, {.maxSpeed = 80.0f});
     closeClaw();
-    turnTo(21.0f, 66.0f, 800, {.offset = BACK_TO});
+    turnTo(21.0f, 66.0f, 600, {.offset = BACK_TO});
     timeline.finish();  // a blocking call in the original
     drive(-50.0f, -50.0f);
     startClawIntake(127);
@@ -348,12 +354,12 @@ void right5pinAWP() {
 
     // Score the fourth pin on the neutral base at (-23.5, 47.5)
     turnToHeading(80.0f, 400);
-    moveTo(0.0f, 47.5f, 1000, {.forwards = false});
+    moveTo(0.0f, 47.5f, 700, {.forwards = false});
     wait(700);
     setLift(GRAB_HEIGHT);
     turnToHeading(270.0f, 500, {.direction = TurnDirection::CW});
-    turnTo(-23.5f, 47.5f, 700, {.direction = TurnDirection::CW, .offset = BACK_TO});
-    moveTo(-23.5f, 47.5f, 1600, {.forwards = false, .maxSpeed = 60.0f});
+    turnTo(-23.5f, 47.5f, 600, {.direction = TurnDirection::CW, .offset = BACK_TO});
+    moveTo(-23.5f, 47.5f, 1500, {.forwards = false, .maxSpeed = 60.0f});
     setLift(SECOND_STACK);
     wait(1000);
     setLift(800.0f);
