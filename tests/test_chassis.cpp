@@ -1,8 +1,12 @@
 // Chassis on the simulated robot: odometry against the true pose, the motion
 // queue (blocking, async, cancel, timeout, stall) and dry-run previews.
 
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <mutex>
+#include <string>
+#include <vector>
 
 #include "fakepros.hpp"
 #include "framework/fbtest.hpp"
@@ -193,4 +197,24 @@ TEST(Chassis_DestructorStopsItsTasks) {
         pros::delay(100);
     }
     CHECK_EQ(fakepros::liveTaskCount(), before);
+}
+
+// Each task the library starts has a name of its own, for whatever lists the
+// program's tasks: vexsim's CPU report, or the kernel's own on the robot.
+// Only MCL's has "MCL" in it: vexsim takes that one for the updates' time.
+TEST(Chassis_ItsTasksHaveNames) {
+    TestRobot r(fbtest::withDistanceSensors());
+    const std::string path = (std::filesystem::temp_directory_path() / "fblib_task_names.1239e").string();
+    REQUIRE(r.chassis.mcl().startLog(path));
+    r.chassis.mcl().startTracking();
+    r.chassis.rcl().startTracking();
+    r.chassis.finishOffWallAt(14000);
+    std::vector<std::string> names = fakepros::liveTaskNames();
+    r.chassis.mcl().stopTracking();
+    r.chassis.rcl().stopTracking();
+    r.chassis.mcl().stopLog();
+    std::sort(names.begin(), names.end());
+    const std::vector<std::string> expected = {"FBLib MCL",    "FBLib RCL",      "FBLib finish", "FBLib log",
+                                               "FBLib motion", "FBLib odometry", "main"};
+    CHECK(names == expected);
 }

@@ -46,6 +46,8 @@ namespace {
 constexpr float MOST_HELD = 50.0f;
 /// ... against friction, for each unit the robot goes slower, a second
 constexpr float FRICTION = 5.0f;
+/// The share of a turn's speed that mix() holds the wheels to, at most
+constexpr float LEAST_TURN = 0.5f;
 
 /// Motor units for an in/s of the wheels; 0 where they aren't to be compared
 /// with what they're told (see SpeedHold)
@@ -84,6 +86,29 @@ float SpeedHold::within(float command, float most, float share, float dt, const 
     const float lacks = share * most - way * 0.5f * (ctx.leftSpeed + ctx.rightSpeed) * units;
     mFriction = clamp(mFriction + FRICTION * lacks * dt, 0.0f, MOST_HELD);
     return way * std::min(asked, most + std::max(lacks, 0.0f) + mFriction);
+}
+
+float SpeedHold::more(float turn, float spare, float maxSpeed, float dt, const MotionContext& ctx) {
+    if (std::fabs(maxSpeed) >= 127.0f || turn == 0.0f) return 0.0f;
+    const float way = turn < 0.0f ? -1.0f : 1.0f;
+    const float share = std::min(LEAST_TURN, 1.0f - std::fabs(maxSpeed) / 127.0f);
+    return way * clamp(way * turning(share * turn, dt, ctx), 0.0f, std::max(spare, 0.0f));
+}
+
+MotionOutput SpeedHold::mix(float lateral, float angular, float most, float maxSpeed, float dt, const MotionContext& ctx) {
+    MotionOutput out = mixDrive(lateral, angular, maxSpeed);
+    const float turn = 0.5f * (out.right - out.left);
+    const float battery = 127.0f - std::max(std::fabs(out.left), std::fabs(out.right));
+    const float added = more(turn, std::min(std::fabs(most) - std::fabs(turn), battery), maxSpeed, dt, ctx);
+    out.left -= added;
+    out.right += added;
+    return out;
+}
+
+float SpeedHold::swing(float side, float most, float maxSpeed, float dt, const MotionContext& ctx) {
+    // (one side's speed is a turn of half of it about the robot's middle)
+    const float spare = std::min(std::fabs(most), 127.0f) - std::fabs(side);
+    return side + 2.0f * more(0.5f * side, 0.5f * spare, maxSpeed, dt, ctx);
 }
 
 float Slew::operator()(float command, float own, float dt, const MotionContext& ctx) {

@@ -1,16 +1,19 @@
 // FBLib in the vexsim simulator (FBLib/Simulator.hpp), built as vexsim builds
 // it (-DVEXSIM) against a stand-in for vexsim's header that keeps the calls:
 // a run's settings, the pose and each motion reported, the benchmark's task
-// run with FBLib's motion for it, MCL's use of its sensors and its obstacles
-// drawn. The rest of the tests build the library as the robot has it, where
+// run with FBLib's motion for it, MCL's use of its sensors, and its obstacles
+// and particles drawn. The rest of the tests build the library as the robot has it, where
 // all of this does nothing.
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "fakepros.hpp"
 #include "framework/fbtest.hpp"
 #include "support/test_robot.hpp"
 #include "vexsim/sim.hpp"
@@ -85,7 +88,7 @@ TEST(Simulator_TheSettingsItReadsAreToldToVexsim) {
     CHECK(is("FBLIB_MCL_PARTICLES", "number", "2048", "mcl_particles", "MCL"));
     CHECK(said("FBLIB_MCL_SEED") != nullptr);
     const std::size_t count = calls().settings.size();
-    CHECK_EQ(count, static_cast<std::size_t>(52));  // the selector's 3, 7 for each PID, 7 exits, 9 on bends and the drive, MCL's 19
+    CHECK_EQ(count, static_cast<std::size_t>(53));  // the selector's 3, 7 for each PID, 7 exits, 9 on bends and the drive, MCL's 20
 
     // told once: reading one again tells nothing more
     simulator::configured(given);
@@ -566,4 +569,67 @@ TEST(Simulator_MclsObstaclesAreDrawnOnTheField) {
     mcl.setObstacles(&lines, &circles);
     CHECK(drawn().empty());
     vexsim::test::forget();  // (drawings shown again)
+}
+
+// MCL's particles are drawn on vexsim's field with the estimate, thinned, in a
+// layer of their own: the latest every 50 ms, by a task that goes with the
+// tracking. Where nobody watches there's neither.
+TEST(Simulator_MclsParticlesAreDrawnOnTheField) {
+    const int before = fakepros::liveTaskCount();
+    RobotOptions o = fbtest::withDistanceSensors();
+    o.start = {55.0f, -45.0f, 0.0f};  // three sensors see a wall
+    TestRobot r(o);
+    MclTracking& mcl = r.chassis.mcl();
+    const auto drawing = [] {
+        const std::vector<std::string> names = fakepros::liveTaskNames();
+        return std::count(names.begin(), names.end(), "FBLib drawing");
+    };
+    const auto drawn = [] {
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        std::vector<std::string> made;
+        made.swap(calls().drawn);
+        return made;
+    };
+    vexsim::test::forget();
+    mcl.startTracking();
+    pros::delay(1010);
+    CHECK_EQ(drawing(), 1);
+    const Pose estimate = mcl.getRawEstimate();
+    mcl.stopTracking();
+    pros::delay(100);
+    CHECK_EQ(drawing(), 0);
+
+    const std::vector<std::string> made = drawn();
+    REQUIRE(made.size() > 130u);
+    CHECK_EQ((made.size() - 1) % 130, 0u);  // each time: clear, 128 points and the estimate
+    const std::size_t times = (made.size() - 1) / 130;
+    fbtest::note(fbtest::format("%u updates, %d clouds drawn", mcl.stats().updates, static_cast<int>(times)));
+    CHECK_GE(times, 18u);  // in a second
+    CHECK_LE(times, 22u);
+    float x = 0.0f, y = 0.0f, sumX = 0.0f, sumY = 0.0f;
+    const std::size_t last = (times - 1) * 130;
+    CHECK(made[last] == "clear mcl_particles");
+    for (std::size_t k = last + 1; k <= last + 128; k++) {
+        REQUIRE(std::sscanf(made[k].c_str(), "point mcl_particles %f %f 3 violet", &x, &y) == 2);
+        sumX += x / 128.0f;
+        sumY += y / 128.0f;
+    }
+    REQUIRE(std::sscanf(made[last + 129].c_str(), "pose mcl_particles %f %f", &x, &y) == 2);
+    CHECK_NEAR(x, estimate.x, 0.3f);
+    CHECK_NEAR(y, estimate.y, 0.3f);
+    CHECK_NEAR(sumX, x, 0.5f);  // the cloud is around it
+    CHECK_NEAR(sumY, y, 0.5f);
+    CHECK(made.back() == "clear mcl_particles");  // (tracking stopped)
+
+    {
+        std::lock_guard<std::mutex> lock(calls().mutex);
+        calls().drawing = false;
+    }
+    mcl.startTracking();
+    pros::delay(200);
+    CHECK_EQ(drawing(), 0);
+    mcl.stopTracking();
+    CHECK(drawn().empty());
+    vexsim::test::forget();  // (drawings shown again)
+    CHECK_EQ(fakepros::liveTaskCount(), before + 2);  // the chassis's two
 }

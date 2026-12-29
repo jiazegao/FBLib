@@ -116,14 +116,13 @@ inline FBLIB::ChassisConfig chassisConfig = {
     .distanceSensors = {&frontDist, &backDist, &leftDist, &rightDist, &backLeftDist, &backRightDist,
                         nullptr, nullptr},
     // Mount offsets: x forward, y left (inches from the tracking centre),
-    // theta = direction the sensor points (radians, CCW from forward).
-    // Heights: front 3.33", back 3.03", sides 2.08", back corners 5.53".
-    // The side sensors' x was measured on the robot (12/26); it was 0.289449 here.
+    // theta = direction the sensor points (radians, CCW from forward). All
+    // six sit 5.3" to 5.5" up. As 1239E corrected them on 12/26.
     .sensorMounts = {{
-        {2.754921f, 6.500079f, 0.0f},                   // FRONT
-        {-5.374094f, -4.756890f, FBLIB::PI},            // BACK
-        {-4.5f, 6.759719f, FBLIB::HALF_PI},             // LEFT
-        {-4.5f, -6.759720f, -FBLIB::HALF_PI},           // RIGHT
+        {2.754921f, 6.510890f, 0.0f},                   // FRONT
+        {-5.374094f, -4.243109f, FBLIB::PI},            // BACK
+        {-4.256890f, 6.757952f, FBLIB::HALF_PI},        // LEFT
+        {-4.256890f, -6.757952f, -FBLIB::HALF_PI},      // RIGHT
         {-5.833577f, 6.104867f, 0.75f * FBLIB::PI},     // BACK_LEFT
         {-5.833577f, -6.104868f, -0.75f * FBLIB::PI},   // BACK_RIGHT
     }},

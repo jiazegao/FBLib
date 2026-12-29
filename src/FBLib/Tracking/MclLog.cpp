@@ -36,7 +36,8 @@ bool MclLog::open(const std::string& path) {
     mRunning = true;
     mTaskDone = false;
     mOpen = true;
-    mTask = new pros::Task([this]() { run(); }, "MCL log");
+    // (not "MCL" in its name: vexsim takes a task named so for the updates' own)
+    mTask = new pros::Task([this]() { run(); }, "FBLib log");
     return true;
 }
 

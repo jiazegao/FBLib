@@ -68,7 +68,7 @@ private:
     bool mPast{false};   // chained: it is past the carrot, and goes for the target itself
     bool mFaced{false};  // ... which it has faced since
     PoseSettle mSettle;  // once it is close
-    SpeedHold mHold;     // on its curve at the bend limit
+    SpeedHold mHold;     // on its curve: at the bend limit, and to turn at all
     Slew mSlew;
 };
 

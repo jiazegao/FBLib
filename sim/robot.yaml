@@ -1,10 +1,12 @@
-# The robot this template is for: team 1239E's six-bar robot, with its drive and its distance
-# sensors as the team's logs show them, as the vexsim simulator models it
-# (https://github.com/jiazegao/vexsim).
-# Copied from vexsim's examples/robots/1239e_six_bar_as_logged.yaml (its commit 1d14dbd). The
-# notes below are that file's, and the "PLAN.md", "docs/" and other files they name are
-# vexsim's. Copy it again when vexsim's model of this robot changes. sim/README.md says how
-# it is used.
+# Team 1239E's six-bar robot for the vexsim simulator (https://github.com/jiazegao/vexsim), with
+# its drive and its distance sensors as the team's logs show them. sim/README.md says how it is
+# used. This file is FBLib's own: change it here, when the robot changes or its logs say more.
+#
+# It began as a copy of vexsim's examples/robots/1239e_six_bar_as_logged.yaml (at its commit
+# 1d14dbd), which vexsim has dropped since. The notes below are that file's: the "PLAN.md",
+# "docs/" and other files they name are vexsim's as they were then. What vexsim has of this robot
+# now is examples/robots/1239e_six_bar_cad_match.yaml: its shape as the CAD has it, and its wheels
+# as a calibration on the robot found them, but distance sensors without the errors the logs show.
 #
 # Team 1239E's six-bar robot (1239e_six_bar.yaml) with its distance sensors as the team's
 # SD-card logs show them (PLAN.md section 21, phase 25), one item at a time. Everything else
@@ -132,16 +134,18 @@ sensors:
     reversed: true
     tracking_wheel: {pos_in: [0, 0], heading_deg: 0, diameter_in: 2.75}
   # Distance sensors: DISTANCE_COLLECTION's ports, RclSensor(h, v, a) and MCL's
-  # sensor_mounts for where they point, and the heights in configs.hpp's notes on them. The left
-  # and right ones' place front to back was measured on the robot on 12/26 (the notes had 0.289449).
-  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front
+  # sensor_mounts for where they point, and the heights in configs.hpp's notes on them, as
+  # the team corrected them on 12/26. How each reads (occlusion, bias and the rest) was fitted to
+  # their earlier logs with the places noted then: the front, back and side ones 2 to 3.4 in lower,
+  # and the side ones 4.5 in further forward.
+  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.510890], heading_deg: 0,    height_in: 5.327048,  # front
      occlusion: {share: 0.12}, glancing_short: [0.00, 0.23], size_gain: 1.15, scale: 0.026, offset_in: -0.65,
      occluders: [{when: {lift: [180, 714]}, mm: 140, size: [10, 12], confidence: 11}]}
-  - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004,  # back
+  - {type: distance, port: 21, pos_in: [-5.374094, -4.243109], heading_deg: 180,  height_in: 5.525003,  # back
      occlusion: {share: 0.06}, glancing_short: [0.00, 0.25], size_gain: 0.89, scale: 0.019, offset_in: -0.37}
-  - {type: distance, port: 3,  pos_in: [-4.5,       6.759719], heading_deg: 90,   height_in: 2.077872,  # left
+  - {type: distance, port: 3,  pos_in: [-4.256890,  6.757952], heading_deg: 90,   height_in: 5.525,     # left
      occlusion: {share: 0.40}, glancing_short: [0.26, 0.48], scale: -0.069, offset_in: 1.42}
-  - {type: distance, port: 5,  pos_in: [-4.5,      -6.759720], heading_deg: -90,  height_in: 2.077872,  # right
+  - {type: distance, port: 5,  pos_in: [-4.256890, -6.757952], heading_deg: -90,  height_in: 5.525,     # right
      occlusion: {share: 0.05}, glancing_short: [0.50, 0.64], scale: -0.018, offset_in: 0.45}
   - {type: distance, port: 4,  pos_in: [-5.833577,  6.104867], heading_deg: 135,  height_in: 5.525,     # back left
      occlusion: {share: 0.12}, glancing_short: [0.10, 0.00], scale: 0.005, offset_in: 0.16}
