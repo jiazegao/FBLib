@@ -402,5 +402,5 @@ The limits are wide: they catch a change that breaks a route, not one that makes
 - **Mechanisms don't handle game pieces.** The lift and claw move, but nothing is picked up or scored; the routine tells the field what changed.
 - **Three-wire (ADI) devices** aren't simulated: pneumatics remember their value, inputs read 0.
 - **The brain screen** is a stand-in: the selector and the preview build and run, and nothing is drawn.
-- **The simulated robot's file is a copy.** When vexsim's model of this robot changes, copy it again.
+- **The simulated robot's file is FBLib's own.** It doesn't follow vexsim's model of this robot, `1239e_six_bar_cad_match.yaml`; its header says how the two differ.
 - **A route is steps one after another.** It has no `if`, no loop and no open-loop push (`drivetrain.setVoltage`), which the template's own routes use: put those in a function and call it from a step.
